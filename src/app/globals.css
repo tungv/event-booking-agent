@@ -1,0 +1,270 @@
+@import "@ui-sdk/core/layer.css";
+@import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
+
+@theme {
+  --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-heading), var(--font-sans);
+
+  --color-paper: #f3f4f7;
+  --color-card: #ffffff;
+  --color-ink: #181a21;
+  --color-soft: #575d6b;
+  --color-line: #d9dce3;
+  --color-edge: #82899a;
+  --color-curtain: #8c1c3a;
+  --color-curtain-deep: #6d132b;
+  --color-curtain-wash: #f9ebef;
+  --color-open: #17694a;
+  --color-open-wash: #e4f3ec;
+  --color-few: #8a4700;
+  --color-few-wash: #fdf0dc;
+  --color-gone: #5a6070;
+  --color-gone-wash: #e9ebf0;
+}
+
+:root {
+  color-scheme: light;
+  --ui-background: var(--color-card);
+  --ui-foreground: var(--color-ink);
+  --ui-muted: var(--color-paper);
+  --ui-muted-foreground: var(--color-soft);
+  --ui-border: var(--color-line);
+  --ui-input: var(--color-edge);
+  --ui-primary: var(--color-curtain);
+  --ui-primary-foreground: #ffffff;
+  --ui-destructive: #b3261e;
+  --ui-ring: var(--color-curtain);
+  --ui-ring-border: var(--color-curtain);
+  --ui-overlay: rgb(24 26 33 / 0.45);
+  --ui-radius: 0.5rem;
+  --ui-font-sans: var(--font-sans);
+}
+
+@layer base {
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-curtain);
+    outline-offset: 2px;
+  }
+  /* Tailwind resets the pointer; these all do something when pressed. */
+  button:not(:disabled),
+  summary,
+  label:has(input[type="radio"], input[type="checkbox"]) {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  /* web.css underlines every link. Here, only links in running text are. */
+  a {
+    text-decoration: none;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    height: 2.5rem;
+    padding-inline: 1rem;
+    border: 1px solid var(--color-edge);
+    border-radius: 0.5rem;
+    background: var(--color-card);
+    color: var(--color-ink);
+    font-size: 0.875rem;
+    font-weight: 550;
+    white-space: nowrap;
+  }
+  .btn:hover {
+    background: var(--color-paper);
+  }
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    opacity: 0.55;
+  }
+  .btn-primary {
+    border-color: var(--color-curtain);
+    background: var(--color-curtain);
+    color: #fff;
+  }
+  .btn-primary:hover {
+    background: var(--color-curtain-deep);
+  }
+  .btn-danger {
+    border-color: var(--color-curtain);
+    color: var(--color-curtain);
+  }
+  .btn-danger:hover {
+    background: var(--color-curtain-wash);
+  }
+  .btn-small {
+    height: 2rem;
+    padding-inline: 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  .field {
+    width: 100%;
+    border: 1px solid var(--color-edge);
+    border-radius: 0.5rem;
+    background: var(--color-card);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+  .field[aria-invalid="true"] {
+    border-color: var(--ui-destructive);
+  }
+
+  .panel {
+    border: 1px solid var(--color-line);
+    border-radius: 0.75rem;
+    background: var(--color-card);
+  }
+
+  .link {
+    color: var(--color-curtain);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset: 0.2em;
+  }
+  .link:hover {
+    text-decoration-color: currentColor;
+  }
+
+  .skeleton {
+    border-radius: 0.375rem;
+    background: var(--color-line);
+    animation: skeleton 1.4s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes skeleton {
+  to {
+    opacity: 0.45;
+  }
+}
+
+/* A ticket: the body, then a stub you could tear off along the dashes. */
+.ticket {
+  --notch: 0.5rem;
+  --stub: 10.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--stub);
+  filter: drop-shadow(0 1px 1px rgb(24 26 33 / 0.1));
+}
+.ticket-body,
+.ticket-stub {
+  background: var(--color-card);
+  border-radius: 0.75rem;
+}
+.ticket-body {
+  mask:
+    radial-gradient(
+      circle at 100% 0,
+      transparent var(--notch),
+      #000 calc(var(--notch) + 0.5px)
+    )
+    top / 100% 51% no-repeat,
+    radial-gradient(
+      circle at 100% 100%,
+      transparent var(--notch),
+      #000 calc(var(--notch) + 0.5px)
+    )
+    bottom / 100% 51% no-repeat;
+}
+.ticket-stub {
+  position: relative;
+  mask:
+    radial-gradient(
+      circle at 0 0,
+      transparent var(--notch),
+      #000 calc(var(--notch) + 0.5px)
+    )
+    top / 100% 51% no-repeat,
+    radial-gradient(
+      circle at 0 100%,
+      transparent var(--notch),
+      #000 calc(var(--notch) + 0.5px)
+    )
+    bottom / 100% 51% no-repeat;
+}
+.ticket-stub::before {
+  content: "";
+  position: absolute;
+  inset: 0.875rem auto 0.875rem 0;
+  border-left: 2px dashed var(--color-line);
+}
+
+@media (max-width: 40rem) {
+  .ticket {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ticket-body {
+    mask:
+      radial-gradient(
+        circle at 0 100%,
+        transparent var(--notch),
+        #000 calc(var(--notch) + 0.5px)
+      )
+      left / 51% 100% no-repeat,
+      radial-gradient(
+        circle at 100% 100%,
+        transparent var(--notch),
+        #000 calc(var(--notch) + 0.5px)
+      )
+      right / 51% 100% no-repeat;
+  }
+  .ticket-stub {
+    mask:
+      radial-gradient(
+        circle at 0 0,
+        transparent var(--notch),
+        #000 calc(var(--notch) + 0.5px)
+      )
+      left / 51% 100% no-repeat,
+      radial-gradient(
+        circle at 100% 0,
+        transparent var(--notch),
+        #000 calc(var(--notch) + 0.5px)
+      )
+      right / 51% 100% no-repeat;
+  }
+  .ticket-stub::before {
+    inset: 0 0.875rem auto;
+    border-left: 0;
+    border-top: 2px dashed var(--color-line);
+  }
+}
+
+/* The support chat opens from the side on wide screens. */
+.chat-sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(27rem, 100vw);
+  height: 100dvh;
+  background: var(--color-card);
+  border-radius: 0;
+  padding: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}

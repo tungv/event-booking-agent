@@ -1,0 +1,84 @@
+import { describe, expect, test } from "bun:test";
+import { areaOf, mayEnter } from "@/lib/areas";
+import { buildIcs } from "@/lib/calendar";
+import { formatMoney, slugify, toMinor } from "@/lib/format";
+import { fromLocalInput, toLocalInput } from "@/lib/time";
+
+describe("store time zones", () => {
+  test.each([
+    ["2027-01-08T19:00", "Asia/Ho_Chi_Minh", "2027-01-08T12:00:00.000Z"],
+    ["2027-01-08T19:00", "Australia/Sydney", "2027-01-08T08:00:00.000Z"],
+    ["2027-07-08T19:00", "Australia/Sydney", "2027-07-08T09:00:00.000Z"],
+    // Sydney's clocks go back at 03:00 on this day.
+    ["2027-04-04T01:30", "Australia/Sydney", "2027-04-03T14:30:00.000Z"],
+    ["2027-04-04T04:00", "Australia/Sydney", "2027-04-03T18:00:00.000Z"],
+  ])("%s in %s", (local, zone, utc) => {
+    const date = fromLocalInput(local, zone);
+    expect(date.toISOString()).toBe(utc);
+    expect(toLocalInput(date, zone)).toBe(local);
+  });
+
+  test("rejects nonsense", () => {
+    expect(Number.isNaN(+fromLocalInput("", "UTC"))).toBe(true);
+  });
+});
+
+test("money follows the currency's own decimals", () => {
+  expect(toMinor(45.5, "AUD")).toBe(4550);
+  expect(toMinor(350000, "VND")).toBe(350000);
+  expect(formatMoney(4550, "AUD")).toBe("$45.50");
+  expect(formatMoney(350000, "VND")).toContain("350,000");
+  expect(formatMoney(0, "AUD")).toBe("Free");
+});
+
+test("slugs handle Vietnamese", () => {
+  expect(slugify("Phở & Đêm Sài Gòn!")).toBe("pho-dem-sai-gon");
+});
+
+test("calendar files escape and fold text", () => {
+  const ics = buildIcs({
+    uid: "1@test",
+    title: "Clay, wheels; and more",
+    description: `Line one\nLine two ${"é".repeat(80)}`,
+    location: "1 Main St, Sydney",
+    url: "https://example.com",
+    startsAt: new Date("2027-01-08T12:00:00Z"),
+    endsAt: new Date("2027-01-08T14:00:00Z"),
+    cancelled: false,
+    updatedAt: new Date("2026-12-23T00:00:00Z"),
+  });
+  expect(ics).toContain("SUMMARY:Clay\\, wheels\\; and more\r\n");
+  expect(ics).toContain("DTSTART:20270108T120000Z\r\n");
+  expect(ics).toContain("Line one\\nLine two");
+  for (const line of ics.split("\r\n")) {
+    expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+  }
+});
+
+describe("what the proxy guards", () => {
+  test.each([
+    ["/s/clay/admin", "admin"],
+    ["/s/clay/admin/bookings", "admin"],
+    ["/s/clay/%61dmin", "admin"],
+    ["/s/clay/ADMIN/events", "admin"],
+    ["/s/clay/admin.rsc", "admin"],
+    ["/s/clay/bookings/1/calendar.ics", "account"],
+    ["/s/clay/support", "support"],
+  ])("%s", (path, kind) => {
+    expect(areaOf(path)).toEqual({ store: "clay", kind } as never);
+  });
+
+  test("leaves public pages alone", () => {
+    for (const path of ["/", "/s/clay", "/s/admin", "/s/clay/events/admin"]) {
+      expect(areaOf(path)).toBeNull();
+    }
+  });
+
+  test("only staff enter the back office", () => {
+    const admin = { store: "clay", kind: "admin" } as const;
+    expect(mayEnter(admin, "owner")).toBe(true);
+    expect(mayEnter(admin, "staff")).toBe(true);
+    expect(mayEnter(admin, "customer")).toBe(false);
+    expect(mayEnter(admin, undefined)).toBe(false);
+  });
+});

@@ -1,0 +1,27 @@
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
+
+## This project
+
+- Read README.md first. It explains the tenant and authorization model.
+- Query only through `withTenant` in `src/db/client.ts`. Never export the Drizzle instance or connect some other way: Neon's default role bypasses row-level security.
+- In a server action, take the store from `requireStaff(slug)` or `requireAccount(slug)`. Bound arguments are untrusted.
+- Rules about who may change what belong in Postgres. Add a migration with `bun run db:generate` (or `--custom` for triggers), then a test in `tests/authorization.test.ts`.
+- After changing events, sessions, hosts or media, call `updateTag(tags.storeEvents(store.id))`. Never put seat counts in a cached function.
+- Before using UI SDK, read `node_modules/@ui-sdk/react/docs/llms.txt` and the page of each component you use.
+- Check with `bun run lint`, `bun run typecheck`, `bun run test` and `bun run build`. Also open changed pages under `bun run dev`: it reports prerendering mistakes that a build can miss.

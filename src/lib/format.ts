@@ -1,0 +1,77 @@
+const locale = "en-AU";
+
+function fractionDigits(currency: string): number {
+  return (
+    new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency,
+    }).resolvedOptions().maximumFractionDigits ?? 2
+  );
+}
+
+export function formatMoney(minor: number, currency: string): string {
+  if (minor === 0) return "Free";
+  return new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency,
+    currencyDisplay: "narrowSymbol",
+  }).format(minor / 10 ** fractionDigits(currency));
+}
+
+export function toMinor(major: number, currency: string): number {
+  return Math.round(major * 10 ** fractionDigits(currency));
+}
+
+export function toMajor(minor: number, currency: string): number {
+  return minor / 10 ** fractionDigits(currency);
+}
+
+export function formatDate(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone,
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}
+
+export function formatTime(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+export function formatSession(
+  session: { startsAt: Date; endsAt: Date },
+  timeZone: string,
+): string {
+  return `${formatDate(session.startsAt, timeZone)}, ${formatTime(session.startsAt, timeZone)} – ${formatTime(session.endsAt, timeZone)}`;
+}
+
+export function dateParts(date: Date, timeZone: string) {
+  const part = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(locale, { timeZone, ...options }).format(date);
+  return {
+    weekday: part({ weekday: "short" }),
+    day: part({ day: "numeric" }),
+    month: part({ month: "short" }),
+  };
+}
+
+export function seats(count: number): string {
+  return `${count} ${count === 1 ? "seat" : "seats"}`;
+}
+
+export function slugify(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+}

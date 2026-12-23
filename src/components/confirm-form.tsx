@@ -1,0 +1,83 @@
+"use client";
+
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@ui-sdk/react/alert-dialog";
+import { toast } from "@ui-sdk/react/toast";
+import { type ReactNode, useActionState, useState } from "react";
+import { idle } from "@/lib/form-state";
+import { type FormAction, FormContext, FormError, SubmitButton } from "./form";
+
+/** Asks before running a server action. The dialog holds a native form. */
+export function ConfirmForm({
+  action,
+  trigger,
+  title,
+  description,
+  confirm,
+  dismiss = "Keep it",
+  hidden = {},
+  small = false,
+  children,
+}: {
+  action: FormAction;
+  trigger: string;
+  title: string;
+  description: string;
+  confirm: string;
+  dismiss?: string;
+  hidden?: Record<string, string>;
+  small?: boolean;
+  children?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [state, formAction] = useActionState<typeof idle, FormData>(
+    async (previous, form) => {
+      const next = await action(previous, form);
+      if (next.status === "success") {
+        setOpen(false);
+        toast.success(next.message);
+      }
+      return next;
+    },
+    idle,
+  );
+
+  return (
+    <AlertDialog open={open} onOpenChange={setOpen}>
+      <AlertDialogTrigger
+        className={`btn btn-danger ${small ? "btn-small" : ""}`}
+      >
+        {trigger}
+      </AlertDialogTrigger>
+      <AlertDialogBackdrop />
+      <AlertDialogContent className="w-[min(28rem,calc(100vw-2rem))] p-6">
+        <AlertDialogTitle className="font-display text-xl font-semibold">
+          {title}
+        </AlertDialogTitle>
+        <AlertDialogDescription className="text-[0.9375rem] text-soft">
+          {description}
+        </AlertDialogDescription>
+        <FormContext value={state}>
+          <form action={formAction} className="grid gap-4">
+            {Object.entries(hidden).map(([name, value]) => (
+              <input key={name} type="hidden" name={name} value={value} />
+            ))}
+            {children}
+            <FormError />
+            <div className="flex flex-wrap justify-end gap-2">
+              <AlertDialogClose className="btn">{dismiss}</AlertDialogClose>
+              <SubmitButton>{confirm}</SubmitButton>
+            </div>
+          </form>
+        </FormContext>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

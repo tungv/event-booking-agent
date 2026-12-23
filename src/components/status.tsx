@@ -1,0 +1,91 @@
+import type { BookingStatus, EventStatus, PaymentStatus } from "@/db/schema";
+
+const tones = {
+  open: "bg-open-wash text-open",
+  few: "bg-few-wash text-few",
+  gone: "bg-gone-wash text-gone",
+  curtain: "bg-curtain-wash text-curtain",
+};
+
+function Badge({
+  tone,
+  children,
+}: {
+  tone: keyof typeof tones;
+  children: string;
+}) {
+  return (
+    <span
+      className={`inline-flex items-center rounded-md px-2 py-0.5 text-[0.8125rem] font-medium whitespace-nowrap ${tones[tone]}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+type Label = [keyof typeof tones, string];
+
+const booking: Record<BookingStatus, Label> = {
+  pending: ["few", "Awaiting confirmation"],
+  confirmed: ["open", "Confirmed"],
+  rejected: ["gone", "Declined"],
+  cancelled: ["gone", "Cancelled"],
+};
+const payment: Record<PaymentStatus, Label | null> = {
+  not_required: null,
+  unpaid: ["few", "Unpaid"],
+  paid: ["open", "Paid"],
+  refund_requested: ["curtain", "Refund requested"],
+  refunded: ["gone", "Refunded"],
+  refund_declined: ["gone", "Refund declined"],
+};
+const event: Record<EventStatus, Label> = {
+  draft: ["few", "Draft"],
+  published: ["open", "Published"],
+  cancelled: ["gone", "Cancelled"],
+};
+
+export function BookingBadges({
+  status,
+  paymentStatus,
+}: {
+  status: BookingStatus;
+  paymentStatus: PaymentStatus;
+}) {
+  const [tone, label] = booking[status];
+  // An unpaid booking that's closed has nothing left to pay.
+  const closed = status === "cancelled" || status === "rejected";
+  const money =
+    closed && paymentStatus === "unpaid" ? null : payment[paymentStatus];
+  return (
+    <span className="inline-flex flex-wrap gap-1.5">
+      <Badge tone={tone}>{label}</Badge>
+      {money && <Badge tone={money[0]}>{money[1]}</Badge>}
+    </span>
+  );
+}
+
+export function EventBadge({ status }: { status: EventStatus }) {
+  const [tone, label] = event[status];
+  return <Badge tone={tone}>{label}</Badge>;
+}
+
+export function SeatsLeft({
+  remaining,
+  capacity,
+}: {
+  remaining: number;
+  capacity: number;
+}) {
+  if (remaining === 0) {
+    return <span className="font-medium text-gone">Sold out</span>;
+  }
+  const few = remaining <= Math.max(3, capacity * 0.2);
+  return (
+    <span className={`font-medium ${few ? "text-few" : "text-open"}`}>
+      {few ? "Only " : ""}
+      <span className="tabular-nums">{remaining}</span> of{" "}
+      <span className="tabular-nums">{capacity}</span> left
+    </span>
+  );
+}

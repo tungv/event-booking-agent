@@ -1,0 +1,392 @@
+import { relations, sql } from "drizzle-orm";
+import {
+  check,
+  foreignKey,
+  index,
+  integer,
+  pgEnum,
+  pgPolicy,
+  pgRole,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+/**
+ * Every tenant table carries `store_id`, and every foreign key between tenant
+ * tables includes it. A booking in store A therefore cannot point at a session
+ * in store B, whatever the application does.
+ *
+ * The policies call functions from `drizzle/0000_authorization.sql`. Wrapping
+ * them in `(select …)` makes Postgres evaluate them once per query, not per row.
+ */
+
+// Created in 0000_authorization.sql. It cannot log in and cannot bypass RLS.
+export const appUser = pgRole("app_user").existing();
+
+const inStore = sql`store_id = (select app.current_store_id())`;
+const isStaff = sql`(select app.is_staff())`;
+const isOwner = sql`(select app.is_owner())`;
+const currentUser = sql`(select app.current_user_id())`;
+const currentAccount = sql`(select app.current_account_id())`;
+
+export const accountRole = pgEnum("account_role", [
+  "owner",
+  "staff",
+  "customer",
+]);
+export const eventStatus = pgEnum("event_status", [
+  "draft",
+  "published",
+  "cancelled",
+]);
+export const sessionStatus = pgEnum("session_status", [
+  "scheduled",
+  "cancelled",
+]);
+export const bookingStatus = pgEnum("booking_status", [
+  "pending",
+  "confirmed",
+  "rejected",
+  "cancelled",
+]);
+export const paymentStatus = pgEnum("payment_status", [
+  "not_required",
+  "unpaid",
+  "paid",
+  "refund_requested",
+  "refunded",
+  "refund_declined",
+]);
+
+const createdAt = timestamp("created_at", { withTimezone: true })
+  .notNull()
+  .defaultNow();
+
+const staffManages = (table: string) =>
+  pgPolicy(`${table}_staff_all`, {
+    for: "all",
+    to: appUser,
+    using: sql`${inStore} and ${isStaff}`,
+    withCheck: sql`${inStore} and ${isStaff}`,
+  });
+
+// Child rows are visible when their event is. The subquery runs under the
+// caller's own policies, so a draft event hides everything attached to it.
+const visibleWithEvent = (table: string) =>
+  pgPolicy(`${table}_public_read`, {
+    for: "select",
+    to: appUser,
+    using: sql`${inStore} and exists (select 1 from events e where e.id = event_id)`,
+  });
+
+export const stores = pgTable(
+  "stores",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    slug: text("slug").notNull().unique(),
+    name: text("name").notNull(),
+    tagline: text("tagline").notNull().default(""),
+    timezone: text("timezone").notNull(),
+    currency: text("currency").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt,
+  },
+  () => [
+    pgPolicy("stores_public_read", {
+      for: "select",
+      to: appUser,
+      using: sql`true`,
+    }),
+    pgPolicy("stores_insert_own", {
+      for: "insert",
+      to: appUser,
+      withCheck: sql`created_by = ${currentUser}`,
+    }),
+    pgPolicy("stores_owner_update", {
+      for: "update",
+      to: appUser,
+      using: sql`id = (select app.current_store_id()) and ${isOwner}`,
+      withCheck: sql`id = (select app.current_store_id()) and ${isOwner}`,
+    }),
+  ],
+);
+
+/** One person (a Clerk user) has a separate account, and role, in each store. */
+export const storeAccounts = pgTable(
+  "store_accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull(),
+    role: accountRole("role").notNull().default("customer"),
+    name: text("name").notNull().default(""),
+    email: text("email").notNull().default(""),
+    createdAt,
+  },
+  (t) => [
+    unique("store_accounts_store_user").on(t.storeId, t.userId),
+    unique("store_accounts_store_id_id").on(t.storeId, t.id),
+    index("store_accounts_user").on(t.userId),
+    pgPolicy("store_accounts_read", {
+      for: "select",
+      to: appUser,
+      using: sql`user_id = ${currentUser} or (${inStore} and ${isStaff})`,
+    }),
+    pgPolicy("store_accounts_join", {
+      for: "insert",
+      to: appUser,
+      withCheck: sql`${inStore} and user_id = ${currentUser} and role = 'customer'`,
+    }),
+    pgPolicy("store_accounts_update", {
+      for: "update",
+      to: appUser,
+      using: sql`${inStore} and (user_id = ${currentUser} or ${isOwner})`,
+      withCheck: sql`${inStore} and (user_id = ${currentUser} or ${isOwner})`,
+    }),
+  ],
+);
+
+export const hosts = pgTable(
+  "hosts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    title: text("title").notNull().default(""),
+    bio: text("bio").notNull().default(""),
+    createdAt,
+  },
+  (t) => [
+    unique("hosts_store_id_id").on(t.storeId, t.id),
+    pgPolicy("hosts_public_read", {
+      for: "select",
+      to: appUser,
+      using: inStore,
+    }),
+    staffManages("hosts"),
+  ],
+);
+
+export const events = pgTable(
+  "events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    slug: text("slug").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull().default(""),
+    description: text("description").notNull().default(""),
+    location: text("location").notNull().default(""),
+    priceMinor: integer("price_minor").notNull().default(0),
+    status: eventStatus("status").notNull().default("draft"),
+    createdAt,
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique("events_store_slug").on(t.storeId, t.slug),
+    unique("events_store_id_id").on(t.storeId, t.id),
+    check("events_price_not_negative", sql`${t.priceMinor} >= 0`),
+    pgPolicy("events_public_read", {
+      for: "select",
+      to: appUser,
+      using: sql`${inStore} and status <> 'draft'`,
+    }),
+    staffManages("events"),
+  ],
+);
+
+export const eventMedia = pgTable(
+  "event_media",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    eventId: uuid("event_id").notNull(),
+    url: text("url").notNull(),
+    alt: text("alt").notNull().default(""),
+    createdAt,
+  },
+  (t) => [
+    foreignKey({
+      name: "event_media_event_fk",
+      columns: [t.storeId, t.eventId],
+      foreignColumns: [events.storeId, events.id],
+    }).onDelete("cascade"),
+    index("event_media_event").on(t.storeId, t.eventId),
+    visibleWithEvent("event_media"),
+    staffManages("event_media"),
+  ],
+);
+
+export const eventHosts = pgTable(
+  "event_hosts",
+  {
+    storeId: uuid("store_id").notNull(),
+    eventId: uuid("event_id").notNull(),
+    hostId: uuid("host_id").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.eventId, t.hostId] }),
+    foreignKey({
+      name: "event_hosts_event_fk",
+      columns: [t.storeId, t.eventId],
+      foreignColumns: [events.storeId, events.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "event_hosts_host_fk",
+      columns: [t.storeId, t.hostId],
+      foreignColumns: [hosts.storeId, hosts.id],
+    }).onDelete("cascade"),
+    visibleWithEvent("event_hosts"),
+    staffManages("event_hosts"),
+  ],
+);
+
+/** A bookable time slot. `seats_taken` is maintained by a trigger on bookings. */
+export const eventSessions = pgTable(
+  "event_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    eventId: uuid("event_id").notNull(),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    capacity: integer("capacity").notNull(),
+    seatsTaken: integer("seats_taken").notNull().default(0),
+    status: sessionStatus("status").notNull().default("scheduled"),
+  },
+  (t) => [
+    unique("event_sessions_store_id_id").on(t.storeId, t.id),
+    foreignKey({
+      name: "event_sessions_event_fk",
+      columns: [t.storeId, t.eventId],
+      foreignColumns: [events.storeId, events.id],
+    }).onDelete("cascade"),
+    index("event_sessions_event").on(t.storeId, t.eventId, t.startsAt),
+    // This constraint is what makes overselling impossible under concurrency.
+    check(
+      "event_sessions_not_oversold",
+      sql`${t.seatsTaken} between 0 and ${t.capacity}`,
+    ),
+    check("event_sessions_ends_after_start", sql`${t.endsAt} > ${t.startsAt}`),
+    visibleWithEvent("event_sessions"),
+    staffManages("event_sessions"),
+  ],
+);
+
+/** Status rules live in the `bookings_guard` trigger, not in the application. */
+export const bookings = pgTable(
+  "bookings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    sessionId: uuid("session_id").notNull(),
+    accountId: uuid("account_id").notNull(),
+    reference: text("reference")
+      .notNull()
+      .default(
+        sql`upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8))`,
+      ),
+    seats: integer("seats").notNull(),
+    totalMinor: integer("total_minor").notNull().default(0),
+    status: bookingStatus("status").notNull().default("pending"),
+    paymentStatus: paymentStatus("payment_status").notNull().default("unpaid"),
+    note: text("note").notNull().default(""),
+    cancelReason: text("cancel_reason").notNull().default(""),
+    refundReason: text("refund_reason").notNull().default(""),
+    createdAt,
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique("bookings_store_reference").on(t.storeId, t.reference),
+    foreignKey({
+      name: "bookings_session_fk",
+      columns: [t.storeId, t.sessionId],
+      foreignColumns: [eventSessions.storeId, eventSessions.id],
+    }),
+    foreignKey({
+      name: "bookings_account_fk",
+      columns: [t.storeId, t.accountId],
+      foreignColumns: [storeAccounts.storeId, storeAccounts.id],
+    }),
+    index("bookings_account").on(t.storeId, t.accountId),
+    index("bookings_session").on(t.storeId, t.sessionId),
+    index("bookings_status").on(t.storeId, t.status, t.paymentStatus),
+    check("bookings_seats_range", sql`${t.seats} between 1 and 20`),
+    pgPolicy("bookings_read", {
+      for: "select",
+      to: appUser,
+      using: sql`${inStore} and (account_id = ${currentAccount} or ${isStaff})`,
+    }),
+    pgPolicy("bookings_create_own", {
+      for: "insert",
+      to: appUser,
+      withCheck: sql`${inStore} and account_id = ${currentAccount}`,
+    }),
+    pgPolicy("bookings_update", {
+      for: "update",
+      to: appUser,
+      using: sql`${inStore} and (account_id = ${currentAccount} or ${isStaff})`,
+      withCheck: sql`${inStore} and (account_id = ${currentAccount} or ${isStaff})`,
+    }),
+  ],
+);
+
+export const eventsRelations = relations(events, ({ many }) => ({
+  media: many(eventMedia),
+  hosts: many(eventHosts),
+  sessions: many(eventSessions),
+}));
+
+export const eventMediaRelations = relations(eventMedia, ({ one }) => ({
+  event: one(events, {
+    fields: [eventMedia.eventId],
+    references: [events.id],
+  }),
+}));
+
+export const eventHostsRelations = relations(eventHosts, ({ one }) => ({
+  event: one(events, {
+    fields: [eventHosts.eventId],
+    references: [events.id],
+  }),
+  host: one(hosts, { fields: [eventHosts.hostId], references: [hosts.id] }),
+}));
+
+export const eventSessionsRelations = relations(eventSessions, ({ one }) => ({
+  event: one(events, {
+    fields: [eventSessions.eventId],
+    references: [events.id],
+  }),
+}));
+
+export const bookingsRelations = relations(bookings, ({ one }) => ({
+  session: one(eventSessions, {
+    fields: [bookings.sessionId],
+    references: [eventSessions.id],
+  }),
+  account: one(storeAccounts, {
+    fields: [bookings.accountId],
+    references: [storeAccounts.id],
+  }),
+}));
+
+export type Store = typeof stores.$inferSelect;
+export type StoreAccount = typeof storeAccounts.$inferSelect;
+export type Role = (typeof accountRole.enumValues)[number];
+export type BookingStatus = (typeof bookingStatus.enumValues)[number];
+export type PaymentStatus = (typeof paymentStatus.enumValues)[number];
+export type EventStatus = (typeof eventStatus.enumValues)[number];

@@ -24,5 +24,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Rules about who may change what belong in Postgres. Add a migration with `bun run db:generate` (or `--custom` for triggers), then a test in `tests/authorization.test.ts`.
 - After changing events, sessions, hosts or media, call `updateTag(tags.storeEvents(store.id))`. Never put seat counts in a cached function.
 - Before using UI SDK, read `node_modules/@ui-sdk/react/docs/llms.txt` and the page of each component you use.
+- To work on how something looks, run `bun run design`. It needs no network, secrets or sign-in, and its data is disposable. The app shows what's in `design/current.json`: edit it to reach any state, and reload. `bun run design pages` lists the pages to open. See "Design mode" in README.md.
+- When you import something new from `@clerk/nextjs` or `@vercel/blob`, add it to `design/stand-ins` too. When you add a column that changes what a page shows, add it to `design/state.ts`.
 - Check with `bun run lint`, `bun run typecheck`, `bun run test` and `bun run build`. Also open changed pages under `bun run dev`: it reports prerendering mistakes that a build can miss.
 - After changing the assistant's instructions, tools or model, also run `bun run eval`. When it fails, read the transcript before changing either side: the scenario can be wrong too. A new scenario needs a `reference` that passes, and `bun run test` checks that.

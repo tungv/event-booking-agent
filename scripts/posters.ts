@@ -61,6 +61,7 @@ const art = {
 };
 
 export type Poster = keyof typeof art;
+export const posters = Object.keys(art) as Poster[];
 
 export async function renderPoster(name: Poster): Promise<Buffer> {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800">${art[name]}</svg>`;

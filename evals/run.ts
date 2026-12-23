@@ -5,7 +5,7 @@
 import { mkdir } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { gateway, generateText } from "ai";
-import { defaultModel } from "@/agent/support-agent";
+import { defaultModel } from "@/agent/model";
 import { pool, runTrial } from "./harness";
 import { askJudge, type Rubric, rubrics, transcript } from "./judge";
 import { describeError, patient } from "./patient";

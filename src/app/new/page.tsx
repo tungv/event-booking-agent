@@ -8,13 +8,12 @@ import {
 } from "@/components/form";
 import { SiteHeader } from "@/components/site-header";
 import { Lines } from "@/components/skeleton";
+import { TimeZoneField } from "@/components/time-zone-field";
 import { requireUser } from "@/lib/session";
 import { currencies } from "@/lib/validation";
 import { createStoreAction } from "./actions";
 
 export const metadata: Metadata = { title: "Open a store" };
-
-const timeZones = Intl.supportedValuesOf("timeZone");
 
 export default function NewStorePage() {
   return (
@@ -58,25 +57,12 @@ async function NewStoreForm() {
         hint="One line about what you put on."
         maxLength={140}
       />
-      <div className="grid gap-5 sm:grid-cols-2">
-        <TextField
-          name="timezone"
-          label="Time zone"
-          list="time-zones"
-          placeholder="Asia/Ho_Chi_Minh"
-          required
-        />
-        <SelectField name="currency" label="Currency" defaultValue="AUD">
-          {currencies.map((currency) => (
-            <option key={currency}>{currency}</option>
-          ))}
-        </SelectField>
-      </div>
-      <datalist id="time-zones">
-        {timeZones.map((zone) => (
-          <option key={zone} value={zone} />
+      <TimeZoneField name="timezone" label="Time zone" />
+      <SelectField name="currency" label="Currency" defaultValue="AUD">
+        {currencies.map((currency) => (
+          <option key={currency}>{currency}</option>
         ))}
-      </datalist>
+      </SelectField>
       <SubmitButton pending="Opening…">Open store</SubmitButton>
     </ActionForm>
   );

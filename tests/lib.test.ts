@@ -2,7 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { areaOf, mayEnter } from "@/lib/areas";
 import { buildIcs } from "@/lib/calendar";
 import { formatMoney, slugify, toMinor } from "@/lib/format";
-import { fromLocalInput, toLocalInput } from "@/lib/time";
+import {
+  fromLocalInput,
+  isTimeZone,
+  offsetName,
+  toLocalInput,
+} from "@/lib/time";
+import {
+  dots,
+  listedZone,
+  pathOf,
+  pointOf,
+  zoneNear,
+  zones,
+} from "@/lib/time-zone-map";
 
 describe("store time zones", () => {
   test.each([
@@ -80,5 +93,38 @@ describe("what the proxy guards", () => {
     expect(mayEnter(admin, "staff")).toBe(true);
     expect(mayEnter(admin, "customer")).toBe(false);
     expect(mayEnter(admin, undefined)).toBe(false);
+  });
+});
+
+describe("time zone map", () => {
+  test("the server accepts every zone on it", () => {
+    expect(zones.filter((zone) => !isTimeZone(zone))).toEqual([]);
+  });
+
+  test("pointing at a dot finds its zone", () => {
+    const wrong = [...dots].filter(
+      ([dot, zone]) => zoneNear(...pointOf(dot)) !== zone,
+    );
+    expect(wrong).toEqual([]);
+    // The middle of the Atlantic.
+    expect(zoneNear(103, 47)).toBeUndefined();
+  });
+
+  test("only Antarctica is missing", () => {
+    const missing = zones.filter((zone) => !pathOf(zone));
+    expect(missing.length).toBeGreaterThan(0);
+    expect(missing.every((zone) => zone.startsWith("Antarctica/"))).toBe(true);
+  });
+
+  test("a browser can report an old name", () => {
+    expect(listedZone("Asia/Saigon")).toBe("Asia/Ho_Chi_Minh");
+    expect(listedZone("Europe/Kiev")).toBe("Europe/Kyiv");
+    expect(listedZone("Asia/Tokyo")).toBe("Asia/Tokyo");
+    expect(listedZone("UTC")).toBeNull();
+  });
+
+  test("offsets", () => {
+    expect(offsetName("Asia/Kolkata")).toBe("GMT+5:30");
+    expect(offsetName("Asia/Atlantis")).toBe("");
   });
 });

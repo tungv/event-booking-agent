@@ -1,0 +1,5 @@
+{
+  "stores": [
+    { "people": { "owner": { "role": "owner" } }, "hosts": [], "events": [] }
+  ]
+}

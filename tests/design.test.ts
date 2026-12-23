@@ -1,0 +1,164 @@
+/** Design mode has to reach states that the app itself would refuse to create. */
+import { beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import {
+  PHASE_DEVELOPMENT_SERVER,
+  PHASE_PRODUCTION_BUILD,
+} from "next/constants";
+import { Pool } from "pg";
+import { readState, stateNames } from "../design/files";
+import { openDatabase } from "../design/postgres";
+import { startServer } from "../design/server";
+import { apply, expand, type State } from "../design/state";
+import nextConfig from "../next.config";
+
+const names = await stateNames();
+
+let db: PGlite;
+beforeAll(async () => {
+  db = await openDatabase();
+});
+
+const use = async (state: State) => {
+  const expanded = expand(state);
+  await apply(drizzle(db), expanded);
+  return expanded;
+};
+const query = async (sql: string) => (await db.query(sql)).rows;
+
+// One after the other, because they share a database.
+describe.serial("states", () => {
+  for (const name of names) {
+    test(`"${name}" can be stored`, async () => {
+      const { rows } = await use(await readState(name));
+      const [stored] = await query(
+        `select (select count(*)::int from stores) as stores,
+                (select count(*)::int from events) as events,
+                (select count(*)::int from bookings) as bookings`,
+      );
+      expect(stored).toEqual({
+        stores: rows.stores.length,
+        events: rows.events.length,
+        bookings: rows.bookings.length,
+      });
+    });
+  }
+
+  test("any booking status goes with any payment, at any time", async () => {
+    await use(await readState("everything"));
+    const [{ combinations }] = (await query(
+      `select count(distinct (b.status, b.payment_status, s.status,
+                s.starts_at > now(), s.ends_at > now()))::int as combinations
+       from bookings b join event_sessions s on s.id = b.session_id
+       join events e on e.id = s.event_id where e.slug = 'every-kind-of-booking'`,
+    )) as { combinations: number }[];
+    expect(combinations).toBe(4 * 6 * 4);
+  });
+
+  test("the rules still apply to the app afterwards", async () => {
+    await use({
+      stores: [{ events: [{ sessions: [{ starts: "-2h" }] }] }],
+    });
+    const book = db.transaction(async (tx) => {
+      await tx.query(
+        `select set_config('role', 'app_user', true),
+                set_config('app.user_id', 'customer', true),
+                set_config('app.store_id', (select id::text from stores), true)`,
+      );
+      await tx.query(
+        `insert into bookings (store_id, session_id, account_id, seats)
+         select store_id, id, app.current_account_id(), 1 from event_sessions`,
+      );
+    });
+    expect(book).rejects.toThrow("SESSION_STARTED");
+  });
+});
+
+describe("descriptions", () => {
+  test("URLs stay the same when the state changes", () => {
+    const at = (left: number) =>
+      expand({
+        stores: [{ events: [{ sessions: [{ left, bookings: [{}] }] }] }],
+      }).pages.map(({ path }) => path);
+    expect(at(0)).toEqual(at(3));
+  });
+
+  test("what's left out is filled in, and [] means none", () => {
+    expect(expand({}).rows.sessions).toHaveLength(1);
+    expect(expand({ stores: [{ events: [] }] }).rows.events).toEqual([]);
+    expect(expand({ stores: [] }).rows.stores).toEqual([]);
+  });
+
+  test("someone who books gets an account", () => {
+    const { rows } = expand({
+      stores: [
+        {
+          people: {},
+          events: [{ sessions: [{ bookings: [{ by: "ana-lu" }] }] }],
+        },
+      ],
+    });
+    expect(rows.accounts).toMatchObject([{ role: "customer", name: "Ana Lu" }]);
+  });
+
+  test.each([
+    [{ stores: [{ events: [{ sesions: [] }] }] }, "sesions"],
+    [
+      { stores: [{ events: [{ sessions: [{ starts: "soon" }] }] }] },
+      "isn't a time",
+    ],
+    [
+      {
+        stores: [{ events: [{ sessions: [{ capacity: 1, bookings: [{}] }] }] }],
+      },
+      "doesn't fit",
+    ],
+  ])("mistakes are explained: %j", (state, message) => {
+    expect(() => expand(state as State)).toThrow(message);
+  });
+});
+
+test("the app shows what's in the file, from the moment it's saved", async () => {
+  const file = join(await mkdtemp(join(tmpdir(), "design-")), "current.json");
+  const save = (content: string) => Bun.write(file, content);
+  await save('{"stores":[]}');
+  const { url, databaseUrl } = await startServer(file);
+  const pool = new Pool({ connectionString: databaseUrl });
+  // What every request does first, and then what a page does.
+  const version = async () => (await fetch(`${url}/version`)).text();
+  const names = async () => {
+    await version();
+    const { rows } = await pool.query("select name from stores");
+    return rows.map(({ name }) => name);
+  };
+  expect(await names()).toEqual([]);
+  const before = await version();
+
+  await save('{"stores":[{"name":"First"}]}');
+  expect(await names()).toEqual(["First"]);
+  expect(await version()).not.toBe(before);
+
+  // What someone does in the app stays, until the file is saved again.
+  await pool.query("update stores set name = 'Renamed'");
+  expect(await names()).toEqual(["Renamed"]);
+  await save('{"stores":[{"name":"First"}]}');
+  expect(await names()).toEqual(["First"]);
+
+  await save('{"stores":[{"nam":"Second"}]}');
+  expect(await version()).toContain('Unrecognized key: "nam"');
+  await save('{"stores":[{"name":"Second"}]}');
+  expect(await names()).toEqual(["Second"]);
+  await pool.end();
+});
+
+test("only the dev server can use the stand-ins", () => {
+  process.env.DESIGN_SERVER = "http://127.0.0.1:1";
+  const aliases = (phase: string) => nextConfig(phase).turbopack?.resolveAlias;
+  expect(aliases(PHASE_PRODUCTION_BUILD)).toBeUndefined();
+  expect(aliases(PHASE_DEVELOPMENT_SERVER)).toHaveProperty("@clerk/nextjs");
+  delete process.env.DESIGN_SERVER;
+});

@@ -7,6 +7,7 @@ import {
   tool,
 } from "ai";
 import { z } from "zod";
+import { supportModel } from "@/agent/model";
 import {
   type Booking,
   cancelBooking,
@@ -24,10 +25,6 @@ import {
 import type { PublicStore } from "@/data/stores";
 import { DomainError } from "@/db/errors";
 import { formatMoney, formatSession, seats } from "@/lib/format";
-
-// Runs on AI Gateway's free tier, which has no Claude models. With credits on
-// the account, set AGENT_MODEL to something like "anthropic/claude-haiku-5.5".
-export const defaultModel = "minimax/minimax-m3.1-flash";
 
 type Context = {
   store: PublicStore;
@@ -62,7 +59,7 @@ async function attempt<T>(run: () => Promise<T>) {
 export function createSupportAgent(
   context: Context,
   // The evals compare models, and replace them with scripted ones.
-  model: LanguageModel = process.env.AGENT_MODEL ?? defaultModel,
+  model: LanguageModel = supportModel,
 ) {
   const { store, tenant, accountId } = context;
 

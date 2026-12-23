@@ -1,17 +1,8 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
-import { Bricolage_Grotesque, Geist } from "next/font/google";
+import { fontVariables } from "@/app/fonts";
 import { Toaster } from "@/components/toaster";
 import "./globals.css";
-
-const body = Geist({
-  subsets: ["latin", "latin-ext", "vietnamese"],
-  variable: "--font-body",
-});
-const heading = Bricolage_Grotesque({
-  subsets: ["latin", "vietnamese"],
-  variable: "--font-heading",
-});
 
 export const metadata: Metadata = {
   title: { default: "Doorlist", template: "%s · Doorlist" },
@@ -20,7 +11,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${body.variable} ${heading.variable}`}>
+    <html lang="en" className={fontVariables}>
       <body>
         <ClerkProvider
           signInUrl="/sign-in"

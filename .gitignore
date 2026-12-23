@@ -50,3 +50,6 @@ next-env.d.ts
 
 # eval results
 evals/results
+
+# what design mode shows
+/design/current.json

@@ -1,4 +1,6 @@
 import type { NextConfig } from "next";
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
+import { withDesign } from "./design/next";
 
 const nextConfig: NextConfig = {
   cacheComponents: true,
@@ -23,4 +25,10 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default (phase: string) => {
+  // Set by `bun run design`. A build ignores it.
+  const design = process.env.DESIGN_SERVER;
+  return design && phase === PHASE_DEVELOPMENT_SERVER
+    ? withDesign(nextConfig, design)
+    : nextConfig;
+};

@@ -124,7 +124,7 @@ Policies decide which rows someone can touch. Triggers decide which changes they
 
 - **Cached and prerendered:** stores and events, with `"use cache"`, tagged per store and refreshed with `updateTag`.
 - **Streamed on each request:** seats left, and anything about the person signed in.
-- **Forms** are native `<form action={serverAction}>` elements with native inputs. UI SDK adds what HTML doesn't have: confirmation dialogs, the calendar menu, the seat stepper, the time zone picker, image drop, toasts and the chat sheet.
+- **Forms** are native `<form action={serverAction}>` elements with native inputs. UI SDK adds what HTML doesn't have: confirmation dialogs, the date and time picker, the calendar menu, the seat stepper, the time zone picker, image drop, toasts and the chat sheet.
 - **The time zone map** is drawn from [src/lib/time-zone-map.json](src/lib/time-zone-map.json). `bun scripts/time-zone-map.ts` makes that file, and only needs to run again when time zones change.
 
 ### The assistant

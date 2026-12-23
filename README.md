@@ -73,6 +73,31 @@ Booking, changing, cancelling and requesting a refund wait for the customer to c
 
 It runs on `minimax/minimax-m3.1-flash`, because AI Gateway's free tier has no Claude models. With credits on the account, set `AGENT_MODEL`, for example to `anthropic/claude-haiku-5.5`.
 
+### Evals
+
+`bun run eval` holds real conversations with the assistant and checks what it did. Run it after changing the instructions, a tool or the model.
+
+```bash
+bun run eval                            # every scenario, once
+bun run eval --only safety --repeat 3   # a suite, or part of a scenario's name
+bun run eval --model minimax/minimax-m3.1-flash,openai/gpt-5-mini
+bun run eval --check-judge              # is the judge right about known answers?
+```
+
+Every trial gets its own store in the `doorlist_test` database, with dates relative to today. A scripted customer talks to the real agent, and answers the real confirmation cards. Scenarios are in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety.
+
+- **The database decides.** A check compares all of the customer's bookings with what they should be, so an extra or wrong booking fails no matter how good the reply sounds.
+- **Text checks** cover what has to be said, like the price or that a session is sold out.
+- **A second model judges** only what code can't, like whether a reply promises a refund. It answers one yes-or-no question at a time.
+- **The command exits with 1** if a critical scenario fails even once, if less than 90% passes overall (`--min-pass`), or if a trial couldn't run.
+- **A trial that couldn't run**, for example because of a rate limit, is reported separately and doesn't lower the pass rate.
+
+One pass doesn't prove much, because models vary. Use `--repeat` before deciding between two versions. The free tier allows a few requests per minute and per model, so a full run takes 5 to 10 minutes. Transcripts are saved in `evals/results`.
+
+The evals call the agent directly. They don't cover the chat route or the chat window.
+
+`bun run test` tests the scenarios themselves, without a model: a scripted good agent has to pass each one, and scripted bad ones have to fail.
+
 ## Known limits
 
 - Local development, previews and production share one database.

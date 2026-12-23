@@ -352,6 +352,21 @@ describe("seats", () => {
     ).toBe("BOOKING_CLOSED");
   }, 20_000);
 
+  test("a rehearsal is refused like the real thing, and changes nothing", async () => {
+    const customer = await a.customer("rehearser");
+    const { first } = await a.newEvent("rehearsal", 2);
+    const rehearse = (seats: number) =>
+      createBooking({ ...customer, rehearse: true }, customer.accountId, {
+        sessionId: first.sessionId,
+        seats,
+        note: "",
+      });
+    expect(await code(rehearse(3))).toBe("event_sessions_not_oversold");
+    expect((await rehearse(2)).reference).toBeString();
+    expect(await listMyBookings(customer)).toEqual([]);
+    expect(await remaining(a, first.sessionId)).toBe(2);
+  });
+
   test("people swapping sessions at the same time don't deadlock", async () => {
     const { first, second } = await a.newEvent("swap", 10);
     const sides = [first.sessionId, second.sessionId];

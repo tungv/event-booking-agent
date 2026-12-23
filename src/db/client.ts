@@ -7,7 +7,17 @@ import { toDomainError } from "./errors";
 import * as schema from "./schema";
 
 /** Who is asking, and in which store. Never what they're allowed to do. */
-export type Tenant = { storeId: string | null; userId: string | null };
+export type Tenant = {
+  storeId: string | null;
+  userId: string | null;
+  /** Undo it all at the end. It still fails if doing it for real would. */
+  rehearse?: boolean;
+};
+
+/** Thrown to roll a rehearsal back. */
+class Rehearsed {
+  constructor(readonly result: unknown) {}
+}
 
 type Database = NodePgDatabase<typeof schema>;
 export type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -51,9 +61,12 @@ export async function withTenant<T>(
         select set_config('role', 'app_user', true),
                set_config('app.user_id', ${tenant.userId ?? ""}, true),
                set_config('app.store_id', ${tenant.storeId ?? ""}, true)`);
-      return run(tx);
+      const result = await run(tx);
+      if (tenant.rehearse) throw new Rehearsed(result);
+      return result;
     });
   } catch (error) {
+    if (error instanceof Rehearsed) return error.result as T;
     throw toDomainError(error);
   }
 }

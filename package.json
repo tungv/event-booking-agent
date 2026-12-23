@@ -10,6 +10,7 @@
     "format": "biome format --write",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "bun --env-file=.env.local test --concurrent --timeout 30000",
+    "eval": "bun --env-file=.env.local --conditions=react-server --preload ./evals/preload.ts evals/run.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "bun --conditions=react-server scripts/seed.ts",

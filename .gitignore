@@ -47,3 +47,6 @@ next-env.d.ts
 .turbo
 .swc
 .env*
+
+# eval results
+evals/results

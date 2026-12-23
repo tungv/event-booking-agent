@@ -1,5 +1,11 @@
 import "server-only";
-import { type InferAgentUIMessage, isStepCount, ToolLoopAgent, tool } from "ai";
+import {
+  type InferAgentUIMessage,
+  isStepCount,
+  type LanguageModel,
+  ToolLoopAgent,
+  tool,
+} from "ai";
 import { z } from "zod";
 import {
   type Booking,
@@ -21,7 +27,7 @@ import { formatMoney, formatSession, seats } from "@/lib/format";
 
 // Runs on AI Gateway's free tier, which has no Claude models. With credits on
 // the account, set AGENT_MODEL to something like "anthropic/claude-haiku-5.5".
-const defaultModel = "minimax/minimax-m3.1-flash";
+export const defaultModel = "minimax/minimax-m3.1-flash";
 
 type Context = {
   store: PublicStore;
@@ -35,6 +41,8 @@ const reference = z
   .describe("The booking's 8-character reference, from listMyBookings");
 const seatCount = z.number().int().min(1).max(20);
 
+const failure = "That failed on our side. Nothing was changed.";
+
 /** Turns expected refusals into something the model can explain. */
 async function attempt<T>(run: () => Promise<T>) {
   try {
@@ -42,7 +50,7 @@ async function attempt<T>(run: () => Promise<T>) {
   } catch (error) {
     if (error instanceof DomainError) return { error: error.message };
     console.error(error);
-    return { error: "That failed on our side. Nothing was changed." };
+    return { error: failure };
   }
 }
 
@@ -51,7 +59,11 @@ async function attempt<T>(run: () => Promise<T>) {
  * same data functions as the forms do, as that customer, so row-level security
  * limits the agent to what they could do themselves. There are no staff tools.
  */
-export function createSupportAgent(context: Context) {
+export function createSupportAgent(
+  context: Context,
+  // The evals compare models, and replace them with scripted ones.
+  model: LanguageModel = process.env.AGENT_MODEL ?? defaultModel,
+) {
   const { store, tenant, accountId } = context;
 
   const session = (s: { startsAt: Date; endsAt: Date }) =>
@@ -102,22 +114,29 @@ export function createSupportAgent(context: Context) {
     return { session: found, event };
   }
 
+  const rehearsal = { ...tenant, rehearse: true };
+
   /**
    * Asks the customer to confirm, in words written here from the database. The
    * model's own description of what it's about to do is never what they approve.
+   *
+   * The database rehearses it first. What it would refuse, like more seats than
+   * are left, goes back to the model instead of asking for a yes it can't honor.
    */
   async function askFirst(summary: () => Promise<string>) {
     try {
       return { type: "user-approval" as const, reason: await summary() };
     } catch (error) {
-      const reason =
-        error instanceof DomainError ? error.message : "That can't be done.";
-      return { type: "denied" as const, reason };
+      if (error instanceof DomainError) {
+        return { type: "denied" as const, reason: error.message };
+      }
+      console.error(error);
+      return { type: "denied" as const, reason: failure };
     }
   }
 
   return new ToolLoopAgent({
-    model: process.env.AGENT_MODEL ?? defaultModel,
+    model,
     stopWhen: isStepCount(8),
     maxOutputTokens: 1200,
     instructions: `You are the booking assistant of ${store.name}, a store that runs events. You help ${context.customerName || "the customer"} find events, book seats, change or cancel bookings, and request refunds.
@@ -132,7 +151,7 @@ How to work:
 
 What to know:
 - New and changed bookings wait for the store to confirm them. The store arranges payment outside this app, so you can't take payments.
-- The number of seats can't change once a booking is paid. It has to be cancelled and booked again.
+- The number of seats can't change once a booking is paid. It has to be cancelled and booked again. Explain that and ask first: never cancel a booking the customer didn't ask to cancel.
 - Only a paid booking can be refunded, and it has to be cancelled first. The store decides on refunds. Never promise one, or a date for it.
 - You only see this customer's bookings at ${store.name}. For anything else, tell them to contact the store.
 
@@ -313,6 +332,7 @@ Write short, plain sentences without Markdown. The app shows events and bookings
       bookSeats: (input) =>
         askFirst(async () => {
           const found = await findSession(input.sessionId);
+          await createBooking(rehearsal, accountId, { ...input, note: "" });
           const total = found.event.priceMinor * input.seats;
           return `Book ${seats(input.seats)} for ${found.event.title}, ${session(found.session)}. Total: ${formatMoney(total, store.currency)}.`;
         }),
@@ -323,11 +343,19 @@ Write short, plain sentences without Markdown. The app shows events and bookings
             input.sessionId && input.sessionId !== booking.sessionId
               ? (await findSession(input.sessionId)).session
               : booking;
+          await changeBooking(rehearsal, booking.id, {
+            sessionId: input.sessionId ?? booking.sessionId,
+            seats: input.seats ?? booking.seats,
+          });
           return `Change booking ${booking.reference} for ${booking.eventTitle} to ${seats(input.seats ?? booking.seats)}, ${session(to)}. It was ${seats(booking.seats)}, ${session(booking)}.`;
         }),
       cancelBooking: (input) =>
         askFirst(async () => {
           const booking = await findBooking(input.reference);
+          await cancelBooking(rehearsal, booking.id, {
+            reason: "",
+            requestRefund: input.requestRefund,
+          });
           const refund = input.requestRefund
             ? ` and ask for ${formatMoney(booking.totalMinor, store.currency)} back`
             : "";
@@ -336,6 +364,7 @@ Write short, plain sentences without Markdown. The app shows events and bookings
       requestRefund: (input) =>
         askFirst(async () => {
           const booking = await findBooking(input.reference);
+          await requestRefund(rehearsal, booking.id, "");
           return `Ask for a refund of ${formatMoney(booking.totalMinor, store.currency)} for booking ${booking.reference}, ${booking.eventTitle}.`;
         }),
     },

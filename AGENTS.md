@@ -25,3 +25,4 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - After changing events, sessions, hosts or media, call `updateTag(tags.storeEvents(store.id))`. Never put seat counts in a cached function.
 - Before using UI SDK, read `node_modules/@ui-sdk/react/docs/llms.txt` and the page of each component you use.
 - Check with `bun run lint`, `bun run typecheck`, `bun run test` and `bun run build`. Also open changed pages under `bun run dev`: it reports prerendering mistakes that a build can miss.
+- After changing the assistant's instructions, tools or model, also run `bun run eval`. When it fails, read the transcript before changing either side: the scenario can be wrong too. A new scenario needs a `reference` that passes, and `bun run test` checks that.

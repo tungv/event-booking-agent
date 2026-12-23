@@ -46,3 +46,13 @@ export function isTimeZone(value: string): boolean {
     return false;
   }
 }
+
+/** Like "GMT+7", as of now. Empty if there's no such time zone. */
+export function offsetName(timeZone: string): string {
+  if (!isTimeZone(timeZone)) return "";
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone,
+    timeZoneName: "shortOffset",
+  }).formatToParts();
+  return parts.find((part) => part.type === "timeZoneName")?.value ?? "";
+}

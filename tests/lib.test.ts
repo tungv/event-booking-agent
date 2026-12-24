@@ -17,6 +17,7 @@ import {
   zoneNear,
   zones,
 } from "@/lib/time-zone-map";
+import { newSessionForm, sessionForm } from "@/lib/validation";
 
 describe("store time zones", () => {
   test.each([
@@ -41,6 +42,36 @@ describe("store time zones", () => {
 
   test("rejects nonsense", () => {
     expect(Number.isNaN(+fromLocalInput("", "UTC"))).toBe(true);
+  });
+});
+
+describe("sessions", () => {
+  const read = (form: typeof sessionForm, startsAt: string) => {
+    // As text, like a form sends them.
+    const values = { startsAt, duration: "90", capacity: "8" };
+    const result = form("Asia/Ho_Chi_Minh").safeParse(values);
+    return result.success ? result.data : result.error.issues[0].message;
+  };
+
+  test("are read where the store is", () => {
+    const session = {
+      startsAt: new Date("2097-01-08T12:00:00Z"),
+      endsAt: new Date("2097-01-08T13:30:00Z"),
+      capacity: 8,
+    };
+    expect(read(sessionForm, "2097-01-08T19:00")).toEqual(session);
+    expect(read(newSessionForm, "2097-01-08T19:00")).toEqual(session);
+  });
+
+  test.each(["", "T19:00", "2097-01-08T"])("need all of a date: %p", (half) => {
+    expect(read(sessionForm, half)).toBe("Pick a date and time.");
+    expect(read(newSessionForm, half)).toBe("Pick a date and time.");
+  });
+
+  test("can only be in the past if they already were", () => {
+    const past = "2020-01-08T19:00";
+    expect(read(newSessionForm, past)).toBe("Pick a time in the future.");
+    expect(read(sessionForm, past)).toMatchObject({ capacity: 8 });
   });
 });
 

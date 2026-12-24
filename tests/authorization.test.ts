@@ -358,6 +358,15 @@ describe("what customers can't do", () => {
         ),
       ),
     ).toBe("NOT_FOUND");
+    expect(
+      await code(
+        createEvent(
+          customer,
+          { ...details, title: "x", slug: `x-${run}`, priceMinor: 0 },
+          [],
+        ),
+      ),
+    ).toBe("FORBIDDEN");
   });
 
   test("give themselves a role", async () => {
@@ -561,22 +570,28 @@ describe("seats", () => {
 });
 
 describe("back office", () => {
-  test("a new event is saved with its first session, or not at all", async () => {
+  test("a new event is saved with all of its sessions, or not at all", async () => {
     const values = { ...details, title: "First", priceMinor: 0 };
-    const session = { startsAt: inHours(24), endsAt: inHours(26), capacity: 8 };
+    const sessions = [24, 48].map((start) => ({
+      startsAt: inHours(start),
+      endsAt: inHours(start + 2),
+      capacity: 8,
+    }));
     const slugs = [`first-${run}`, `backwards-${run}`];
     const eventId = await createEvent(
       a.staff,
       { ...values, slug: slugs[0] },
       [],
-      session,
+      sessions,
     );
     expect(
       await code(
-        createEvent(a.staff, { ...values, slug: slugs[1] }, [], {
-          ...session,
-          endsAt: inHours(23),
-        }),
+        createEvent(
+          a.staff,
+          { ...values, slug: slugs[1] },
+          [],
+          [sessions[0], { ...sessions[1], endsAt: inHours(47) }],
+        ),
       ),
     ).toBe("event_sessions_ends_after_start");
 
@@ -585,8 +600,8 @@ describe("back office", () => {
     );
     expect(saved).toHaveLength(1);
     expect(saved[0].id).toBe(eventId);
-    expect(saved[0].sessions).toHaveLength(1);
-    expect(saved[0].sessions[0]).toMatchObject(session);
+    expect(saved[0].sessions).toHaveLength(2);
+    expect(saved[0].sessions).toMatchObject(sessions);
   });
 
   test("accept, pay, cancel, refund", async () => {

@@ -186,12 +186,12 @@ async function assignHosts(
   }
 }
 
-/** With its first session, if there is one. Saves both or neither. */
+/** With its first sessions, if there are any. Saves everything or nothing. */
 export async function createEvent(
   tenant: StoreTenant,
   values: EventValues,
   hostIds: string[],
-  session?: SessionValues,
+  sessions: SessionValues[] = [],
 ): Promise<string> {
   return withTenant(tenant, async (tx) => {
     const [event] = await tx
@@ -199,10 +199,14 @@ export async function createEvent(
       .values({ ...values, storeId: tenant.storeId })
       .returning({ id: events.id });
     await assignHosts(tx, tenant.storeId, event.id, hostIds);
-    if (session) {
-      await tx
-        .insert(eventSessions)
-        .values({ ...session, storeId: tenant.storeId, eventId: event.id });
+    if (sessions.length > 0) {
+      await tx.insert(eventSessions).values(
+        sessions.map((session) => ({
+          ...session,
+          storeId: tenant.storeId,
+          eventId: event.id,
+        })),
+      );
     }
     return event.id;
   });

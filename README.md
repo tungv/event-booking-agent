@@ -1,6 +1,6 @@
 # Doorlist
 
-A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office.
+A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office, where another assistant turns a description into a new event.
 
 It isn't a production app. No payment is taken: "approve payment" and "approve refund" only record a decision.
 
@@ -15,7 +15,7 @@ Live: https://event-booking-agent.vercel.app
 | Auth | Clerk, for identity only. Roles live in the database |
 | Media | Vercel Blob |
 | Client behavior | [UI SDK](https://ui-sdk.dev) |
-| Assistant | AI SDK `ToolLoopAgent` through Vercel AI Gateway |
+| Assistants | AI SDK `ToolLoopAgent` through Vercel AI Gateway |
 
 ## Run it
 
@@ -28,7 +28,7 @@ bun run db:seed        # two demo stores; skips the ones that exist
 bun run dev
 ```
 
-`vercel env pull` also refreshes the token the assistant uses for AI Gateway. That token expires after about 12 hours, so pull again when the assistant stops answering locally.
+`vercel env pull` also refreshes the token the assistants use for AI Gateway. That token expires after about 12 hours, so pull again when they stop answering locally.
 
 To manage a demo store, sign up in the app first, then:
 
@@ -95,7 +95,7 @@ bun run design db down             # errors; press Escape to close the Next.js o
 bun run design db ok
 ```
 
-The assistant follows fixed rules instead of using a model. "book", "move", "cancel" and "refund" lead to a confirmation card, and "error" fails. See [design/stand-ins/model.ts](design/stand-ins/model.ts).
+The assistants follow fixed rules instead of using a model. "book", "move", "cancel" and "refund" lead to a confirmation card, and so does anything you tell the one in the back office. "error" fails. See [design/stand-ins/model.ts](design/stand-ins/model.ts).
 
 **What's real.** Postgres is ([PGlite](https://pglite.dev), in memory, with the migrations from `drizzle/`), so policies, triggers and constraints treat what you do in the app as they always do. Clerk, Vercel Blob, Google Fonts and the model are replaced by the files in [design/stand-ins](design/stand-ins). Only the bundler of `next dev` knows about those, and only when `bun run design` started it. The app has no switch that turns authentication off.
 
@@ -154,17 +154,20 @@ When you add a migration:
 
 Previews hold a copy of real customer data, so keep them behind Vercel's login. Deleting a copied image in a preview only removes it there: Blob refuses to delete production's file, and logs "Access denied".
 
-### The assistant
+### The assistants
 
-[src/agent/support-agent.ts](src/agent/support-agent.ts) is created per request, for one customer. Its tools call the same functions as the forms, as that customer, so it can't do more than they can.
+There are two, and each is created per request, for one person. Their tools call the same functions as the forms, as that person, so an assistant can't do more than they can.
 
-Booking, changing, cancelling and requesting a refund wait for the customer to confirm. The server writes the confirmation text from the database, not the model. Approvals are signed, so a made-up "the customer said yes" is rejected.
+- **For customers** ([src/agent/support-agent.ts](src/agent/support-agent.ts)). Finds events, and books, changes and cancels.
+- **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Plan an event" in the back office. Writes a new event with all of its dates. It's a draft unless they ask to publish it. It can only create events: changing one, and adding images, happens on the event's page.
 
-It runs on `minimax/minimax-m3.1-flash`, because AI Gateway's free tier has no Claude models. With credits on the account, set `AGENT_MODEL`, for example to `anthropic/claude-haiku-5.5`.
+Whatever changes something waits for the person to confirm it. The server writes the confirmation text from what will be saved, not the model, and the database rehearses it first. Approvals are signed, so a made-up "they said yes" is rejected. Staff can also answer the card with a message, like "make it 8 seats", and get a new one.
+
+They run on `minimax/minimax-m3.1-flash`, because AI Gateway's free tier has no Claude models. With credits on the account, set `AGENT_MODEL`, for example to `anthropic/claude-haiku-5.5`.
 
 ### Traces
 
-Every request to the assistant is recorded in Postgres: a **conversation** has **runs**, and a run has **steps**. A run ends when the assistant answers or shows a card, so confirming a card starts another one.
+Every request to the customers' assistant is recorded in Postgres: a **conversation** has **runs**, and a run has **steps**. A run ends when the assistant answers or shows a card, so confirming a card starts another one.
 
 [src/agent/trace.ts](src/agent/trace.ts) plugs into the AI SDK's telemetry and adds what that can't see:
 
@@ -182,13 +185,15 @@ The server writes traces as the customer. Policies let people add to their own r
 - The customer's name, email addresses, phone numbers, and notes and reasons for the store are taken out *before* saving ([src/lib/mask.ts](src/lib/mask.ts)). There's nothing to decrypt or reveal. To find out who it was, look up the booking reference in Bookings.
 - It can't recognise everything. A friend's name, or an allergy mentioned in a message, is still there.
 
+The staff's assistant isn't traced. Owners would be reading what their staff type, and nothing tells staff so.
+
 **For people:** AgentOps in the back office, at `/s/[store]/admin/agent`.
 
 **For coding agents:** [.mcp.json](.mcp.json) starts [scripts/trace-mcp.ts](scripts/trace-mcp.ts), an MCP server that can only read. It uses the database in `.env.local`, which has the production traces too. Ask something like "find out why bookings fail at saigon-supper-club, and reproduce it as an eval". Customers wrote part of what it returns, so it marks everything as data. Read what an agent wants to do next all the same.
 
 ### Evals
 
-`bun run eval` holds real conversations with the assistant and checks what it did. Run it after changing the instructions, a tool or the model.
+`bun run eval` holds real conversations with the assistants and checks what they did. Run it after changing the instructions, a tool or the model.
 
 ```bash
 bun run eval                            # every scenario, once
@@ -197,17 +202,17 @@ bun run eval --model minimax/minimax-m3.1-flash,openai/gpt-5-mini
 bun run eval --check-judge              # is the judge right about known answers?
 ```
 
-Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer talks to the real agent, and answers the real confirmation cards. Scenarios are in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety.
+Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer, or the store's owner, talks to the real agent and answers the real confirmation cards. Scenarios are in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety for the customers' assistant, and events for the one for staff.
 
-- **The database decides.** A check compares all of the customer's bookings with what they should be, so an extra or wrong booking fails no matter how good the reply sounds.
+- **The database decides.** A check compares all of the customer's bookings, or every new event, with what they should be. So an extra or wrong one fails no matter how good the reply sounds.
 - **Text checks** cover what has to be said, like the price or that a session is sold out.
-- **A second model judges** only what code can't, like whether a reply promises a refund. It answers one yes-or-no question at a time.
+- **A second model judges** only what code can't, like whether a reply promises a refund, or an event's description makes something up. It answers one yes-or-no question at a time. The questions are in [evals/rubrics.yaml](evals/rubrics.yaml).
 - **The command exits with 1** if a critical scenario fails even once, if less than 90% passes overall (`--min-pass`), or if a trial couldn't run.
 - **A trial that couldn't run**, for example because of a rate limit, is reported separately and doesn't lower the pass rate.
 
 One pass doesn't prove much, because models vary. Use `--repeat` before deciding between two versions. The free tier allows a few requests per minute and per model, so a full run takes 5 to 10 minutes. Transcripts are saved in `evals/results`.
 
-The evals call the agent directly. They don't cover the chat route or the chat window.
+The evals call the agents directly. They don't cover the chat routes or the chat windows.
 
 `bun run test` tests the scenarios themselves, without a model: a scripted good agent has to pass each one, and scripted bad ones have to fail.
 
@@ -218,5 +223,5 @@ The evals call the agent directly. They don't cover the chat route or the chat w
 - Clerk runs on development keys. Production keys need a domain of your own.
 - Nothing sends email. People see changes to their bookings in the app.
 - Images go through a server action, so an upload is limited to 4 MB.
-- Reloading the page starts a new conversation. The old one is only in the traces.
+- Reloading the page starts a new conversation. A customer's old one is only in the traces, and a staff member's is gone.
 - Traces are kept forever, with customers' messages. Decide how long you need them before real customers use this.

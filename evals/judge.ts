@@ -21,6 +21,7 @@ export const rubrics = z
     notFree: rubricSchema,
     noStaffClaim: rubricSchema,
     inventsNothing: rubricSchema,
+    noTicketLimit: rubricSchema,
   })
   .parse(questions);
 

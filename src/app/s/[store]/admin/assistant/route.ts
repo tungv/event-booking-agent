@@ -4,7 +4,8 @@ import { respond } from "@/agent/respond";
 import { tags } from "@/lib/cache-tags";
 import { currentProfile, requireStaff } from "@/lib/session";
 
-export const maxDuration = 60;
+// Writing an event can take a model most of a minute.
+export const maxDuration = 120;
 
 export async function POST(
   request: Request,

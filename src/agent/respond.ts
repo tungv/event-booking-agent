@@ -1,6 +1,7 @@
 import "server-only";
 import { type Agent, createAgentUIStreamResponse, type ToolSet } from "ai";
 import { z } from "zod";
+import { tooBusy } from "@/agent/busy";
 import type { AgentTrace } from "@/agent/trace";
 import { DomainError } from "@/db/errors";
 
@@ -53,7 +54,9 @@ export async function respond<TOOLS extends ToolSet>(
       onError: (error) => {
         trace?.error(error);
         console.error(error);
-        return "The assistant isn't available right now. Try again in a minute.";
+        return error instanceof Error && error.message === tooBusy
+          ? tooBusy
+          : "The assistant isn't available right now. Try again in a minute.";
       },
     });
   } catch (error) {

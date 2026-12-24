@@ -115,6 +115,88 @@ describe("the card", () => {
   });
 });
 
+describe("an event that repeats", () => {
+  // From a Friday to a Sunday, so neither is a Monday. 2083 and 2084 have the
+  // calendars of 2027 and 2028, and won't be in the past soon.
+  const mondays = {
+    startsAt: "2083-01-01T18:00",
+    minutes: 300,
+    seats: 3000,
+    repeat: { every: "week", on: ["Monday"], until: "2084-12-31" },
+  };
+
+  test("is one card for two years of Mondays, and saves them all", async () => {
+    const input = { ...valid(), sessions: [mondays] };
+    const { card, confirm } = await ask(input);
+    expect(card).toContain(
+      [
+        "Every week on Monday: 104 dates, 3000 seats each",
+        "First: Mon, 4 Jan 2083, 6:00 pm – 11:00 pm",
+        "Last: Mon, 25 Dec 2084, 6:00 pm – 11:00 pm",
+      ].join("\n"),
+    );
+    expect(await confirm()).toBe(1);
+    const [{ sessions }] = await titled(input.title);
+    expect(sessions).toHaveLength(104);
+    expect(new Set(sessions.map((s) => s.startsAt.slice(10)))).toEqual(
+      new Set(["T18:00"]),
+    );
+    expect(
+      sessions.every((s) => new Date(`${s.startsAt}Z`).getUTCDay() === 1),
+    ).toBe(true);
+  });
+
+  test("lists the dates when there are only a few", async () => {
+    const { card } = await ask({
+      ...valid(),
+      sessions: [
+        { ...mondays, repeat: { every: "week", on: ["Monday"], times: 3 } },
+      ],
+    });
+    for (const day of ["4", "11", "18"]) {
+      expect(card).toContain(`Mon, ${day} Jan 2083, 6:00 pm – 11:00 pm`);
+    }
+  });
+
+  test.each([
+    [
+      "has no end",
+      { every: "week", on: ["Monday"] },
+      "It has to stop repeating",
+    ],
+    [
+      "has too many dates",
+      { every: "day", until: "2084-12-31" },
+      "at most 120",
+    ],
+    [
+      "ends before it starts",
+      { every: "week", on: ["Monday"], until: "2083-01-03" },
+      "There's no such day",
+    ],
+  ])("is refused if it %s", async (_, repeat, message) => {
+    const { card, said } = await ask({
+      ...valid(),
+      sessions: [{ ...mondays, repeat }],
+    });
+    expect(card).toBeUndefined();
+    expect(said).toContain(message);
+  });
+});
+
+test("a date that doesn't exist is refused, also if it repeats", async () => {
+  for (const repeat of [undefined, { every: "week", times: 4 }]) {
+    const { card, said } = await ask({
+      ...valid(),
+      sessions: [
+        { startsAt: "2083-01-45T18:00", minutes: 60, seats: 8, repeat },
+      ],
+    });
+    expect(card).toBeUndefined();
+    expect(said).toContain("Pick a date and time.");
+  }
+});
+
 describe("after a card is declined", () => {
   /** Answers the first card, and returns how many come after it. */
   async function decline(reason?: string, then?: string) {

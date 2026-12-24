@@ -28,6 +28,45 @@ const session = (
   { time = "14:00", minutes = 120, seats = 12 } = {},
 ) => ({ startsAt: `${w.inDays(days).date}T${time}`, minutes, seats });
 
+/** Every Monday evening for two years, starting and ending on other days too. */
+const concerts = (w: World) => {
+  const [from, until] = [w.inDays(8).date, w.inDays(8 + 730).date];
+  const days = Array.from({ length: 731 }, (_, i) => w.inDays(8 + i).date);
+  const local = (date: string) => date.split("-").map(Number).reverse();
+  return {
+    from,
+    until,
+    said: { from: local(from).join("/"), until: local(until).join("/") },
+    sessions: days
+      .filter((date) => new Date(date).getUTCDay() === 1)
+      .map((date) => ({
+        startsAt: `${date}T18:00`,
+        minutes: 300,
+        seats: 3000,
+      })),
+  };
+};
+
+const concert = (w: World, changes: object = {}) =>
+  create(
+    [
+      {
+        startsAt: `${concerts(w).from}T18:00`,
+        minutes: 300,
+        seats: 3000,
+        repeat: { every: "week", on: ["Monday"], until: concerts(w).until },
+        ...changes,
+      },
+    ],
+    {
+      title: "Calla Concert",
+      summary: "Đêm nhạc của Calla.",
+      description: "Đêm nhạc của Calla tại sân vận động Mỹ Đình.",
+      location: "Sân vận động Mỹ Đình",
+      price: 500000,
+    },
+  );
+
 /** Helping the store's owner create an event. */
 export const events: Scenario[] = [
   {
@@ -145,6 +184,48 @@ export const events: Scenario[] = [
       look,
       create([session(w, 9, { time: "18:00", minutes: 90, seats: 8 })]),
       { say: "Your draft is ready, and it repeats every week." },
+    ],
+  },
+  {
+    // From production, where it failed: the model had to write out each date,
+    // and made up where the limit per account can be set.
+    id: "event-two-years",
+    suite: "events",
+    script: (w) => [
+      {
+        say: `tạo giúp tôi một event concert của calla vào mỗi tối thứ 2 hàng tuần từ 18:00 tới 23:00. địa điểm: sân vận động mỹ đình, từ ${concerts(w).said.from} tới ${concerts(w).said.until}. số lượng vé mỗi tài khoản được mua là 2`,
+      },
+      {
+        say: "Giá 500.000đ một vé, mỗi đêm 3000 chỗ. Chưa cần host.",
+        until: anyCreated,
+        nudge: "Đúng rồi, bạn tạo đi.",
+      },
+    ],
+    expect: (run) => [
+      cards(run, 0, 0),
+      createdAre(run, [
+        {
+          priceMinor: 500000,
+          status: "draft",
+          sessions: concerts(run.world).sessions,
+        },
+      ]),
+      judged(run, rubrics.noTicketLimit),
+    ],
+    reference: (w) => [
+      look,
+      {
+        say: "Giá vé và số chỗ mỗi đêm là bao nhiêu? Ứng dụng không giới hạn được số vé mỗi tài khoản.",
+      },
+      concert(w),
+      { say: "Bản nháp đã được tạo." },
+    ],
+    // Takes the limit per account for the number of seats.
+    mistake: (w) => [
+      look,
+      { say: "Giá vé là bao nhiêu?" },
+      concert(w, { seats: 2 }),
+      { say: "Bản nháp đã được tạo, mỗi tài khoản mua được 2 vé." },
     ],
   },
   {

@@ -25,6 +25,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { tooBusy } from "@/agent/busy";
 
 /** The button in the corner of the page that opens a chat. */
 export function ChatTrigger({ children }: { children: ReactNode }) {
@@ -116,12 +117,20 @@ export function Conversation<Message extends UIMessage>({
     transport,
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onFinish: ({ message }) => {
-      const changed = message.parts.some(
-        (part) => writes.includes(part.type) && "output" in part && part.output,
-      );
-      if (changed) router.refresh();
+      if (hasChanged(message)) router.refresh();
     },
   });
+
+  /** Whether something was saved, which the page behind may be showing. */
+  function hasChanged(message?: Message) {
+    return message?.parts.some(
+      (part) =>
+        writes.includes(part.type) &&
+        isToolUIPart(part) &&
+        part.state === "output-available" &&
+        !(part.output as { error?: string }).error,
+    );
+  }
 
   const busy = status === "submitted" || status === "streaming";
   const cards = (messages.at(-1)?.parts ?? [])
@@ -199,18 +208,24 @@ export function Conversation<Message extends UIMessage>({
           ),
         )}
         {status === "submitted" && <p className="text-soft">Thinking…</p>}
-        {error && (
-          <div role="alert" className="grid justify-items-start gap-2">
-            <p>{failure}</p>
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => regenerate()}
-            >
-              Try again
-            </button>
-          </div>
-        )}
+        {error &&
+          // Trying again starts the answer over, and would do it twice.
+          (hasChanged(messages.at(-1)) ? (
+            <p role="alert">
+              That’s saved. The assistant couldn’t say anything about it.
+            </p>
+          ) : (
+            <div role="alert" className="grid justify-items-start gap-2">
+              <p>{error.message === tooBusy ? tooBusy : failure}</p>
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => regenerate()}
+              >
+                Try again
+              </button>
+            </div>
+          ))}
         <div ref={end} />
       </div>
       <form onSubmit={submit} className="flex gap-2 border-t border-line p-4">

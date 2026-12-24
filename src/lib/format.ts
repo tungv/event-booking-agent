@@ -65,6 +65,13 @@ export function seats(count: number): string {
   return `${count} ${count === 1 ? "seat" : "seats"}`;
 }
 
+/** "Booking" or "3 bookings", to start a sentence about what was done to them. */
+export function counted(what: string, count: number): string {
+  return count === 1
+    ? what[0].toUpperCase() + what.slice(1)
+    : `${count} ${what}s`;
+}
+
 export function slugify(value: string): string {
   return value
     .normalize("NFKD")

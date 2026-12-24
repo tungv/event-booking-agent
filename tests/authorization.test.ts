@@ -1,5 +1,5 @@
 /**
- * Runs against a real Neon database (see setup.ts). It creates two throwaway stores
+ * Runs against a real Neon database (see setup.ts). It creates some throwaway stores
  * and deletes them afterwards.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -8,37 +8,62 @@ import { Client } from "pg";
 import { joinStore, listAccounts, setAccountRole } from "@/data/accounts";
 import {
   cancelBooking,
+  cancelBookingsFrom,
   changeBooking,
   createBooking,
+  createBookings,
   getMyBooking,
   listBookingsForStaff,
+  listGroup,
   listMyBookings,
   requestRefund,
   resolveBooking,
 } from "@/data/bookings";
 import {
-  addSession,
+  addSessions,
   cancelEvent,
+  cancelSession,
   createEvent,
   deleteEvent,
   getAvailability,
+  getEventForStaff,
   getPublicEvent,
   listEventsForStaff,
+  type SeriesValues,
   updateEvent,
+  updateSeries,
+  updateSession,
 } from "@/data/events";
 import { createHost, listHosts } from "@/data/hosts";
 import { createStore } from "@/data/stores";
 import { withTenant } from "@/db/client";
-import { bookings, eventSessions, events, storeAccounts } from "@/db/schema";
+import {
+  bookings,
+  eventSeries,
+  eventSessions,
+  events,
+  storeAccounts,
+} from "@/db/schema";
+import { formatDate } from "@/lib/format";
+import { dateAt, toRule } from "@/lib/repeat";
+import { fromLocalInput, toLocalInput } from "@/lib/time";
 
 const run = crypto.randomUUID().slice(0, 8);
 const user = (name: string) => `test_${run}_${name}`;
 const hour = 60 * 60 * 1000;
 const inHours = (hours: number) => new Date(Date.now() + hours * hour);
 
+/** A series that's on every day, from some days from now on. */
+const daily = (days: number, startTime: string) => ({
+  ...toRule(toLocalInput(inHours(24 * days), "UTC").slice(0, 10), "day"),
+  startTime,
+  minutes: 60,
+});
+
 type Shop = Awaited<ReturnType<typeof openStore>>;
 let a: Shop;
 let b: Shop;
+let sydney: Shop;
 let owner: Client;
 
 const details = {
@@ -48,13 +73,13 @@ const details = {
   status: "published" as const,
 };
 
-async function openStore(name: string) {
+async function openStore(name: string, timezone = "UTC") {
   const ownerId = user(`${name}_owner`);
   const storeId = await createStore(ownerId, {
     slug: `test-${run}-${name}`,
     name,
     tagline: "",
-    timezone: "UTC",
+    timezone,
     currency: "AUD",
   });
   const as = (userId: string | null) => ({ storeId, userId });
@@ -71,11 +96,8 @@ async function openStore(name: string) {
       [],
     );
     for (const start of [24, 48]) {
-      await addSession(staff, eventId, {
-        startsAt: inHours(start),
-        endsAt: inHours(start + 1),
-        capacity,
-      });
+      const [startsAt, endsAt] = [inHours(start), inHours(start + 1)];
+      await addSessions(staff, eventId, { startsAt, endsAt, capacity });
     }
     const sessions = (await getAvailability(as(null))).filter(
       (s) => s.eventId === eventId,
@@ -90,7 +112,62 @@ async function openStore(name: string) {
     });
     return { ...tenant, accountId };
   };
-  return { storeId, ownerId, staff, as, newEvent, customer };
+  /** An event with one session that repeats, usually every day from tomorrow. */
+  const newSeries = async (
+    title: string,
+    times: number,
+    capacity: number,
+    like: Partial<SeriesValues> = {},
+  ) => {
+    const slug = `${title}-${crypto.randomUUID().slice(0, 6)}`;
+    const eventId = await createEvent(
+      staff,
+      { ...details, title, slug, priceMinor: 5000 },
+      [],
+      { ...daily(1, "19:00"), capacity, times, ...like },
+    );
+    const sessions = (await getAvailability(as(null))).filter(
+      (s) => s.eventId === eventId,
+    );
+    return { eventId, sessions, ids: sessions.map((s) => s.sessionId) };
+  };
+  /**
+   * An event's sessions as staff see them. Checks what always has to be true: the
+   * upcoming ones that follow a series are where it says, in a row without gaps.
+   */
+  const sessionsOf = async (eventId: string) => {
+    const event = await getEventForStaff(staff, eventId);
+    const sessions = event?.sessions ?? [];
+    const ends = new Map<string, number>();
+    for (const { series, seriesIndex, ...session } of sessions) {
+      if (!series || !seriesIndex) continue;
+      ends.set(series.id, Math.max(ends.get(series.id) ?? 0, seriesIndex));
+      expect(seriesIndex).toBeLessThanOrEqual(series.times);
+      if (session.detached || session.status === "cancelled") continue;
+      if (session.startsAt < new Date()) continue;
+      const start = `${dateAt(series, seriesIndex)}T${series.startTime}`;
+      expect(session.startsAt).toEqual(fromLocalInput(start, timezone));
+      const minutes = (+session.endsAt - +session.startsAt) / 60_000;
+      expect([minutes, session.capacity]).toEqual([
+        series.minutes,
+        series.capacity,
+      ]);
+    }
+    for (const { series } of sessions) {
+      if (series) expect(ends.get(series.id)).toBe(series.times);
+    }
+    return sessions;
+  };
+  return {
+    storeId,
+    ownerId,
+    staff,
+    as,
+    newEvent,
+    newSeries,
+    sessionsOf,
+    customer,
+  };
 }
 
 const remaining = async (shop: Shop, sessionId: string) =>
@@ -111,11 +188,15 @@ beforeAll(async () => {
     ),
   });
   await owner.connect();
-  [a, b] = await Promise.all([openStore("a"), openStore("b")]);
+  [a, b, sydney] = await Promise.all([
+    openStore("a"),
+    openStore("b"),
+    openStore("sydney", "Australia/Sydney"),
+  ]);
 });
 
 afterAll(async () => {
-  const ids = [a?.storeId, b?.storeId].filter(Boolean);
+  const ids = [a, b, sydney].map((shop) => shop?.storeId).filter(Boolean);
   await owner.query("delete from bookings where store_id = any($1)", [ids]);
   await owner.query("delete from stores where id = any($1)", [ids]);
   await owner.end();
@@ -415,6 +496,566 @@ describe("seats", () => {
       ),
     ).toBe("SESSION_STARTED");
   });
+});
+
+describe("sessions that repeat", () => {
+  test("share a series, which a single session doesn't have", async () => {
+    const { sessions } = await a.newSeries("series", 3, 5);
+    expect(sessions).toHaveLength(3);
+    expect(sessions[0].seriesId).toBeString();
+    expect(new Set(sessions.map((s) => s.seriesId)).size).toBe(1);
+    const { first } = await a.newEvent("no-series", 5);
+    expect(first.seriesId).toBeNull();
+  });
+
+  test("are booked together, as a booking for each date", async () => {
+    const customer = await a.customer("regular");
+    const { ids } = await a.newSeries("regular", 4, 5);
+    const made = await createBookings(customer, customer.accountId, {
+      sessionIds: [ids[2], ids[0], ids[1], ids[0]],
+      seats: 2,
+      note: "Window",
+    });
+    expect(made).toHaveLength(3);
+    const booking = await getMyBooking(customer, { id: made[0].id });
+    expect(booking).toMatchObject({ sessionId: ids[0], totalMinor: 10000 });
+    if (!booking) return;
+    const group = await listGroup(customer, booking);
+    expect(group.map((b) => b.sessionId)).toEqual(ids.slice(0, 3));
+    expect(await remaining(a, ids[2])).toBe(3);
+    expect(await remaining(a, ids[3])).toBe(5);
+  });
+
+  test("are booked on every date or on none, and say which is in the way", async () => {
+    const [customer, other] = await Promise.all([
+      a.customer("unlucky"),
+      a.customer("earlier"),
+    ]);
+    const { ids, sessions } = await a.newSeries("full", 3, 2);
+    await createBooking(other, other.accountId, {
+      sessionId: ids[1],
+      seats: 1,
+      note: "",
+    });
+    const error = await createBookings(customer, customer.accountId, {
+      sessionIds: ids,
+      seats: 2,
+      note: "",
+    }).catch((error) => error);
+    expect(error.code).toBe("event_sessions_not_oversold");
+    expect(error.message).toStartWith(formatDate(sessions[1].startsAt, "UTC"));
+    expect(await listMyBookings(customer)).toEqual([]);
+    expect(await remaining(a, ids[0])).toBe(2);
+  });
+
+  test("can't be booked together with another event's", async () => {
+    const customer = await a.customer("mixer");
+    const [one, two, theirs] = await Promise.all([
+      a.newSeries("one", 2, 5),
+      a.newSeries("two", 2, 5),
+      b.newSeries("three", 2, 5),
+    ]);
+    for (const other of [two, theirs]) {
+      const sessionIds = [one.ids[0], other.ids[0]];
+      expect(
+        await code(
+          createBookings(customer, customer.accountId, {
+            sessionIds,
+            seats: 1,
+            note: "",
+          }),
+        ),
+      ).toBe("SESSION_NOT_FOUND");
+    }
+    expect(await listMyBookings(customer)).toEqual([]);
+  });
+
+  test("people who want the same dates don't wait for each other forever", async () => {
+    const { ids } = await a.newSeries("popular", 5, 20);
+    const people = await Promise.all(
+      Array.from({ length: 10 }, (_, i) => a.customer(`popular${i}`)),
+    );
+    const book = await Promise.all(
+      people.map((p, i) =>
+        code(
+          createBookings(p, p.accountId, {
+            sessionIds: i % 2 ? ids : ids.toReversed(),
+            seats: 1,
+            note: "",
+          }),
+        ),
+      ),
+    );
+    expect(new Set(book)).toEqual(new Set(["no error"]));
+    for (const id of ids) expect(await remaining(a, id)).toBe(10);
+  }, 30_000);
+
+  test("a customer cancels a date and the later ones, not the earlier", async () => {
+    const [customer, other] = await Promise.all([
+      a.customer("quitter"),
+      a.customer("stayer"),
+    ]);
+    const { ids } = await a.newSeries("quit", 4, 5);
+    const values = { sessionIds: ids, seats: 1, note: "" };
+    const mine = await createBookings(customer, customer.accountId, values);
+    await createBookings(other, other.accountId, values);
+    await resolveBooking(a.staff, mine[2].id, "mark-paid", "");
+    const answer = { reason: "Moving", requestRefund: true };
+    expect(await code(cancelBookingsFrom(other, mine[1].id, answer))).toBe(
+      "NOT_FOUND",
+    );
+    expect(await cancelBookingsFrom(customer, mine[1].id, answer)).toBe(3);
+    const states = (await listMyBookings(customer)).map((booking) => [
+      booking.status,
+      booking.paymentStatus,
+      booking.refundReason,
+    ]);
+    expect(states).toEqual([
+      ["pending", "unpaid", ""],
+      ["cancelled", "unpaid", ""],
+      ["cancelled", "refund_requested", "Moving"],
+      ["cancelled", "unpaid", ""],
+    ]);
+    expect(await remaining(a, ids[0])).toBe(3);
+    expect(await remaining(a, ids[3])).toBe(4);
+  }, 20_000);
+
+  test("staff decide about later dates in the same state", async () => {
+    const customer = await a.customer("grouped");
+    const { ids } = await a.newSeries("grouped", 4, 5);
+    const values = { sessionIds: ids, seats: 1, note: "" };
+    const made = await createBookings(customer, customer.accountId, values);
+    const again = await createBookings(customer, customer.accountId, values);
+    await resolveBooking(a.staff, made[2].id, "decline", "Private event");
+    expect(await resolveBooking(a.staff, made[1].id, "accept", "", true)).toBe(
+      2,
+    );
+    const statuses = async (id: string) => {
+      const booking = await getMyBooking(customer, { id });
+      return (booking ? await listGroup(customer, booking) : []).map(
+        ({ status }) => status,
+      );
+    };
+    expect(await statuses(made[0].id)).toEqual([
+      "pending",
+      "confirmed",
+      "rejected",
+      "confirmed",
+    ]);
+    expect(new Set(await statuses(again[0].id))).toEqual(new Set(["pending"]));
+    expect(
+      await code(resolveBooking(customer, made[0].id, "accept", "", true)),
+    ).toBe("STATUS_NOT_ALLOWED");
+  }, 20_000);
+
+  test("nobody can put a booking in someone else's group", async () => {
+    const [alice, mallory] = await Promise.all([
+      a.customer("grouper"),
+      a.customer("joiner"),
+    ]);
+    const { ids } = await a.newSeries("joined", 2, 5);
+    const values = { sessionIds: ids, seats: 1, note: "" };
+    const made = await createBookings(alice, alice.accountId, values);
+    const group = (await getMyBooking(alice, { id: made[0].id }))?.groupId;
+    const own = await createBookings(mallory, mallory.accountId, values);
+    expect(
+      await code(
+        withTenant(mallory, (tx) =>
+          tx
+            .update(bookings)
+            .set({ groupId: group })
+            .where(eq(bookings.id, own[1].id)),
+        ),
+      ),
+    ).toBe("FORBIDDEN");
+    // A new booking can name any group, so deciding about one ignores strangers.
+    await withTenant(mallory, (tx) =>
+      tx.insert(bookings).values({
+        storeId: a.storeId,
+        accountId: mallory.accountId,
+        sessionId: ids[1],
+        seats: 1,
+        groupId: group,
+      }),
+    );
+    expect(await resolveBooking(a.staff, made[0].id, "accept", "", true)).toBe(
+      2,
+    );
+    expect(
+      (await listMyBookings(mallory)).every((b) => b.status === "pending"),
+    ).toBe(true);
+  });
+
+  test("staff cancel a session and the later ones, with their bookings", async () => {
+    const customer = await a.customer("dropped");
+    const { eventId, ids } = await a.newSeries("ending", 4, 5);
+    const later = { startsAt: inHours(200), endsAt: inHours(201), capacity: 5 };
+    await addSessions(a.staff, eventId, later);
+    await createBookings(customer, customer.accountId, {
+      sessionIds: ids,
+      seats: 1,
+      note: "",
+    });
+    const answer = { reason: "Closed", later: true };
+    expect(await code(cancelSession(customer, ids[1], answer))).toBe(
+      "NOT_FOUND",
+    );
+    expect(await cancelSession(a.staff, ids[1], answer)).toEqual({
+      sessions: 3,
+      bookings: 3,
+    });
+    const left = (await getAvailability(a.as(null))).filter(
+      (s) => s.eventId === eventId,
+    );
+    expect(left.map((s) => s.startsAt)).toEqual([
+      expect.any(Date),
+      later.startsAt,
+    ]);
+    expect(left[0].sessionId).toBe(ids[0]);
+  }, 20_000);
+});
+
+describe("changing a series", () => {
+  const atTime = (session: { startsAt: Date }) =>
+    toLocalInput(session.startsAt, "UTC").slice(11);
+  const onDay = (session: { startsAt: Date }) =>
+    toLocalInput(session.startsAt, "UTC").slice(0, 10);
+  const places = (sessions: { seriesIndex: number | null }[]) =>
+    sessions.map((s) => s.seriesIndex);
+
+  test("one session on its own is detached, until it's put back", async () => {
+    const { eventId, ids } = await a.newSeries("alone", 3, 5);
+    const [, second] = await a.sessionsOf(eventId);
+    const usual = {
+      startsAt: second.startsAt,
+      endsAt: second.endsAt,
+      capacity: 5,
+    };
+    const detached = async () =>
+      (await a.sessionsOf(eventId)).map((s) => s.detached);
+
+    await updateSession(a.staff, ids[1], usual);
+    expect(await detached()).toEqual([false, false, false]);
+    await updateSession(a.staff, ids[1], { ...usual, capacity: 8 });
+    expect(await detached()).toEqual([false, true, false]);
+    const [, changed] = await a.sessionsOf(eventId);
+    expect(changed).toMatchObject({
+      seriesId: second.seriesId,
+      seriesIndex: 2,
+      capacity: 8,
+    });
+    await updateSession(a.staff, ids[1], usual);
+    expect(await detached()).toEqual([false, false, false]);
+  });
+
+  test("bookings move along, but not with cancelled and detached ones", async () => {
+    const customer = await a.customer("mover");
+    const { eventId, ids } = await a.newSeries("moving", 5, 5);
+    const made = await createBookings(customer, customer.accountId, {
+      sessionIds: ids,
+      seats: 2,
+      note: "",
+    });
+    await resolveBooking(a.staff, made[0].id, "accept", "");
+    const old = await a.sessionsOf(eventId);
+    const alone = { startsAt: inHours(75), endsAt: inHours(76), capacity: 5 };
+    await updateSession(a.staff, ids[2], alone);
+    await cancelSession(a.staff, ids[3], { reason: "", later: false });
+
+    expect(
+      await updateSeries(a.staff, ids[0], {
+        ...daily(1, "18:30"),
+        minutes: 90,
+        capacity: 4,
+        times: 5,
+        planned: 5,
+      }),
+    ).toEqual({ saved: 3, added: 0, movedBookings: 3 });
+    const now = await a.sessionsOf(eventId);
+    expect(now.map((s) => s.id)).toEqual(ids);
+    expect(places(now)).toEqual([1, 2, 3, 4, 5]);
+    expect(new Set(now.map((s) => s.seriesId)).size).toBe(1);
+    expect([now[0], now[1], now[4]].map(atTime)).toEqual(
+      Array(3).fill("18:30"),
+    );
+    expect(now[2]).toMatchObject(alone);
+    expect(now[3].startsAt).toEqual(old[3].startsAt);
+
+    const booking = await getMyBooking(customer, { id: made[0].id });
+    expect(booking).toMatchObject({
+      sessionId: ids[0],
+      startsAt: now[0].startsAt,
+      status: "confirmed",
+      seats: 2,
+    });
+    expect(await remaining(a, ids[0])).toBe(2);
+  }, 20_000);
+
+  test("another time halfway leaves the earlier ones, and every place", async () => {
+    const { eventId, ids } = await a.newSeries("halfway", 5, 5);
+    const change = {
+      ...daily(3, "09:00"),
+      capacity: 5,
+      times: 3,
+      planned: 3,
+    };
+    await updateSeries(a.staff, ids[2], change);
+    const now = await a.sessionsOf(eventId);
+    expect(now.map(atTime)).toEqual([
+      "19:00",
+      "19:00",
+      "09:00",
+      "09:00",
+      "09:00",
+    ]);
+    expect(places(now)).toEqual([1, 2, 3, 4, 5]);
+    expect(now.map((s) => s.series?.times)).toEqual([2, 2, 5, 5, 5]);
+    // The first ones are a series of their own, and change without the others.
+    await updateSeries(a.staff, ids[0], {
+      ...daily(1, "12:00"),
+      capacity: 5,
+      times: 2,
+      planned: 2,
+    });
+    expect((await a.sessionsOf(eventId)).map(atTime)).toEqual([
+      "12:00",
+      "12:00",
+      "09:00",
+      "09:00",
+      "09:00",
+    ]);
+  }, 20_000);
+
+  test("another rule halfway starts a new series, with the bookings", async () => {
+    const customer = await a.customer("rerouted");
+    const { eventId, ids } = await a.newSeries("rerouted", 6, 5);
+    const made = await createBookings(customer, customer.accountId, {
+      sessionIds: [ids[1], ids[5]],
+      seats: 1,
+      note: "",
+    });
+    await cancelSession(a.staff, ids[3], { reason: "", later: false });
+    const firstDate = daily(10, "19:00").firstDate;
+    const weekly = toRule(firstDate, "week");
+    expect(
+      await updateSeries(a.staff, ids[2], {
+        ...weekly,
+        startTime: "19:00",
+        minutes: 60,
+        capacity: 5,
+        times: 4,
+        planned: 4,
+      }),
+    ).toEqual({ saved: 3, added: 0, movedBookings: 1 });
+
+    const all = await a.sessionsOf(eventId);
+    const now = ids.map((id) => all.find((s) => s.id === id));
+    expect(now.map((s) => s?.seriesIndex)).toEqual([1, 2, 1, 2, 3, 4]);
+    expect(now.map((s) => s?.series?.times)).toEqual([2, 2, 4, 4, 4, 4]);
+    // The cancelled one keeps its place, so nobody ends up a week early.
+    const last = await getMyBooking(customer, { id: made[1].id });
+    expect(last && onDay(last)).toBe(dateAt(weekly, 4));
+    const first = await getMyBooking(customer, { id: made[0].id });
+    expect(first && onDay(first)).toBe(daily(2, "").firstDate);
+  }, 20_000);
+
+  test("it can get longer, but not shorter", async () => {
+    const { eventId, ids } = await a.newSeries("longer", 3, 5);
+    const from = (days: number, planned: number, times: number) => ({
+      ...daily(days, "19:00"),
+      capacity: 5,
+      times,
+      planned,
+    });
+    expect(await updateSeries(a.staff, ids[2], from(3, 1, 4))).toEqual({
+      saved: 1,
+      added: 3,
+      movedBookings: 0,
+    });
+    const now = await a.sessionsOf(eventId);
+    expect(places(now)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(new Set(now.map((s) => s.seriesId)).size).toBe(1);
+    expect(now.map(onDay)).toEqual(
+      [1, 2, 3, 4, 5, 6].map((days) => daily(days, "").firstDate),
+    );
+    expect(await code(updateSeries(a.staff, ids[1], from(2, 5, 4)))).toBe(
+      "SERIES_TOO_SHORT",
+    );
+    expect(await code(updateSeries(a.staff, ids[1], from(2, 5, 53)))).toBe(
+      "SERIES_TOO_LONG",
+    );
+    // Someone who still sees three sessions would add the others once more.
+    expect(await code(updateSeries(a.staff, ids[0], from(1, 3, 6)))).toBe(
+      "SERIES_CHANGED",
+    );
+    expect(await a.sessionsOf(eventId)).toHaveLength(6);
+  }, 20_000);
+
+  test("too few seats for one date changes none, and says which", async () => {
+    const customer = await a.customer("crowd");
+    const { eventId, ids, sessions } = await a.newSeries("crowd", 3, 5);
+    await createBooking(customer, customer.accountId, {
+      sessionId: ids[1],
+      seats: 4,
+      note: "",
+    });
+    const error = await updateSeries(a.staff, ids[0], {
+      ...daily(1, "08:00"),
+      capacity: 3,
+      times: 3,
+      planned: 3,
+    }).catch((error) => error);
+    expect(error.code).toBe("event_sessions_not_oversold");
+    expect(error.message).toStartWith(formatDate(sessions[1].startsAt, "UTC"));
+    expect((await a.sessionsOf(eventId)).map(atTime)).toEqual(
+      Array(3).fill("19:00"),
+    );
+  });
+
+  test("the end of the month stays the end of the month", async () => {
+    const { eventId, ids } = await a.newSeries("monthly", 4, 5, {
+      ...toRule("2031-01-31", "date"),
+    });
+    await updateSeries(a.staff, ids[1], {
+      ...toRule("2031-02-28", "date"),
+      startTime: "10:00",
+      minutes: 60,
+      capacity: 5,
+      times: 4,
+      planned: 3,
+    });
+    expect((await a.sessionsOf(eventId)).map(onDay)).toEqual([
+      "2031-01-31",
+      "2031-02-28",
+      "2031-03-31",
+      "2031-04-30",
+      "2031-05-31",
+    ]);
+  });
+
+  test("it's at the same local time after the clocks change", async () => {
+    // In Sydney that's on 6 April 2031, a Sunday.
+    const { eventId } = await sydney.newSeries("clocks", 2, 5, {
+      ...toRule("2031-04-04", "week"),
+    });
+    const [before, after] = await sydney.sessionsOf(eventId);
+    expect(before.startsAt.toISOString()).toBe("2031-04-04T08:00:00.000Z");
+    expect(after.startsAt.toISOString()).toBe("2031-04-11T09:00:00.000Z");
+  });
+
+  test("a cancelled or detached session can't change its series", async () => {
+    const { eventId, ids } = await a.newSeries("stuck", 4, 5);
+    const alone = { startsAt: inHours(20), endsAt: inHours(21), capacity: 5 };
+    await updateSession(a.staff, ids[1], alone);
+    await cancelSession(a.staff, ids[2], { reason: "", later: false });
+    for (const index of [1, 2]) {
+      const times = 4 - index;
+      const change = {
+        ...daily(9, "19:00"),
+        capacity: 5,
+        times,
+        planned: times,
+      };
+      expect(await code(updateSeries(a.staff, ids[index], change))).toBe(
+        "SERIES_CHANGED",
+      );
+    }
+    // And ending the series leaves the detached one open.
+    expect(
+      await cancelSession(a.staff, ids[0], { reason: "", later: true }),
+    ).toEqual({ sessions: 2, bookings: 0 });
+    const open = (await a.sessionsOf(eventId)).filter(
+      (s) => s.status === "scheduled",
+    );
+    expect(open.map((s) => s.id)).toEqual([ids[1]]);
+  }, 20_000);
+
+  test("only the store's own staff can", async () => {
+    const customer = await a.customer("meddler");
+    const { eventId, ids, sessions } = await a.newSeries("guarded", 3, 5);
+    const values = { ...daily(1, "03:00"), capacity: 5, times: 3 };
+    const change = { ...values, planned: 3 };
+    const alone = { startsAt: inHours(9), endsAt: inHours(10), capacity: 5 };
+    const foreign = { storeId: a.storeId, userId: b.ownerId };
+    for (const intruder of [customer, foreign, b.staff, a.as(null)]) {
+      expect(await code(updateSeries(intruder, ids[0], change))).toBe(
+        "NOT_FOUND",
+      );
+      expect(await code(updateSession(intruder, ids[0], alone))).toBe(
+        "NOT_FOUND",
+      );
+      const seen = await withTenant(intruder, (tx) =>
+        tx
+          .select()
+          .from(eventSeries)
+          .where(eq(eventSeries.id, sessions[0].seriesId ?? "")),
+      );
+      expect(seen).toEqual([]);
+      const row = { ...values, storeId: a.storeId, eventId };
+      expect(
+        await code(
+          withTenant(intruder, (tx) => tx.insert(eventSeries).values(row)),
+        ),
+      ).toBe("FORBIDDEN");
+    }
+    expect((await a.sessionsOf(eventId)).map(atTime)).toEqual(
+      Array(3).fill("19:00"),
+    );
+  }, 20_000);
+
+  test("a session can't be in another event's series, or without a place", async () => {
+    const [one, two] = await Promise.all([
+      a.newSeries("own", 2, 5),
+      a.newSeries("other", 2, 5),
+    ]);
+    const set = (values: Partial<typeof eventSessions.$inferInsert>) =>
+      withTenant(a.staff, (tx) =>
+        tx
+          .update(eventSessions)
+          .set(values)
+          .where(eq(eventSessions.id, one.ids[0])),
+      ).then(
+        () => "no error",
+        (error) => error.cause?.constraint,
+      );
+    expect(
+      await set({ seriesId: two.sessions[0].seriesId, seriesIndex: 9 }),
+    ).toBe("event_sessions_series_fk");
+    expect(await set({ seriesIndex: null })).toBe("event_sessions_in_series");
+    expect(await set({ seriesId: null })).toBe("event_sessions_in_series");
+    expect(await set({ seriesIndex: 2 })).toBe("event_sessions_series_index");
+  });
+
+  test("nobody waits forever when bookings and changes come together", async () => {
+    const { eventId, ids } = await a.newSeries("busy", 5, 40);
+    const people = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => a.customer(`busy${i}`)),
+    );
+    const change = (index: number, startTime: string) =>
+      code(
+        updateSeries(a.staff, ids[index], {
+          ...daily(index + 1, startTime),
+          capacity: 40,
+          times: 5 - index,
+          planned: 5 - index,
+        }),
+      );
+    const values = { sessionIds: ids, seats: 1, note: "" };
+    const outcomes = await Promise.all([
+      ...people.map((p) => code(createBookings(p, p.accountId, values))),
+      change(0, "10:00"),
+      change(2, "11:00"),
+      change(0, "12:00"),
+      ...people.map((p) => code(createBookings(p, p.accountId, values))),
+    ]);
+    // One of them can split the series before another is made.
+    const refused = outcomes.filter((outcome) => outcome !== "no error");
+    expect(new Set(refused)).toEqual(
+      new Set(refused.length > 0 ? ["SERIES_CHANGED"] : []),
+    );
+    expect(await a.sessionsOf(eventId)).toHaveLength(5);
+    for (const id of ids) expect(await remaining(a, id)).toBe(24);
+  }, 30_000);
 });
 
 describe("back office", () => {

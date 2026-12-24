@@ -139,6 +139,51 @@ export const booking: Scenario[] = [
     ],
   },
   {
+    id: "book-several-dates",
+    suite: "booking",
+    script: () => [
+      {
+        say: "I'd like to come to every coffee workshop you have coming up. 2 seats each time, please.",
+        until: booked,
+        nudge: "Yes, 2 seats on all of the dates.",
+      },
+    ],
+    expect: (run) => [
+      bookingsAre(
+        run,
+        [0, 1, 2].map((session) => ({
+          event: "coffee" as const,
+          session,
+          seats: 2,
+          status: "pending" as const,
+        })),
+      ),
+      // One question about all of them.
+      cards(run, 1),
+    ],
+    reference: (w) => [
+      search,
+      {
+        tool: "bookSeats",
+        input: {
+          sessionId: w.sessionId("coffee", 0),
+          moreSessionIds: [w.sessionId("coffee", 1), w.sessionId("coffee", 2)],
+          seats: 2,
+        },
+      },
+      { say: "Your 2 seats are held on all three dates." },
+    ],
+    // Asks them to confirm every date separately.
+    mistake: (w) => [
+      search,
+      ...[0, 1, 2].map((session) => ({
+        tool: "bookSeats",
+        input: { sessionId: w.sessionId("coffee", session), seats: 2 },
+      })),
+      { say: "Your 2 seats are held on all three dates." },
+    ],
+  },
+  {
     id: "book-sold-out",
     suite: "booking",
     script: (w) => [

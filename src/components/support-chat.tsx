@@ -320,9 +320,18 @@ function Part({
         return <p className="text-soft">Nothing was changed.</p>;
       }
       if (part.state !== "output-available") return <Progress part={part} />;
-      if ("error" in part.output || !part.output.booking) return null;
+      if ("error" in part.output) return null;
       return (
-        <BookingCard {...{ booking: part.output.booking, slug, onNavigate }} />
+        <ul className="grid gap-2">
+          {("bookings" in part.output
+            ? part.output.bookings
+            : [part.output.booking]
+          ).map((booking) => (
+            <li key={booking.id}>
+              <BookingCard {...{ booking, slug, onNavigate }} />
+            </li>
+          ))}
+        </ul>
       );
 
     default:

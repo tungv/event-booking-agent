@@ -1,14 +1,27 @@
 import "server-only";
-import { and, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
-import { type Tenant, withTenant } from "@/db/client";
-import { DomainError } from "@/db/errors";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
+import { type Tenant, type Tx, withTenant } from "@/db/client";
+import { DomainError, toDomainError } from "@/db/errors";
 import {
   bookings,
   eventSessions,
   events,
   type PaymentStatus,
   storeAccounts,
+  stores,
 } from "@/db/schema";
+import { formatDate } from "@/lib/format";
 import type { BookingView, StaffIntent } from "./bookings-shared";
 
 type StoreTenant = Tenant & { storeId: string };
@@ -26,6 +39,7 @@ const columns = {
   createdAt: bookings.createdAt,
   updatedAt: bookings.updatedAt,
   accountId: bookings.accountId,
+  groupId: bookings.groupId,
   customerName: storeAccounts.name,
   customerEmail: storeAccounts.email,
   sessionId: eventSessions.id,
@@ -50,7 +64,8 @@ function findBookings(tenant: StoreTenant, where?: SQL) {
       .innerJoin(eventSessions, eq(eventSessions.id, bookings.sessionId))
       .innerJoin(events, eq(events.id, eventSessions.eventId))
       .where(and(eq(bookings.storeId, tenant.storeId), where))
-      .orderBy(desc(bookings.createdAt))
+      // Bookings made together were created at the same moment.
+      .orderBy(desc(bookings.createdAt), asc(eventSessions.startsAt))
       .limit(200),
   );
 }
@@ -76,44 +91,184 @@ export async function getMyBooking(
   return booking ?? null;
 }
 
+/** The bookings made together with one, itself included, earliest date first. */
+export async function listGroup(
+  tenant: StoreTenant,
+  { groupId, accountId }: Pick<Booking, "groupId" | "accountId">,
+): Promise<Booking[]> {
+  if (!groupId) return [];
+  return findBookings(
+    tenant,
+    and(eq(bookings.groupId, groupId), eq(bookings.accountId, accountId)),
+  );
+}
+
+/**
+ * Books the same seats in one or more sessions of an event: all of them, or none.
+ * Each gets a booking of its own. Returns them with the earliest date first.
+ */
+export async function createBookings(
+  tenant: StoreTenant,
+  accountId: string,
+  {
+    sessionIds,
+    ...values
+  }: { sessionIds: string[]; seats: number; note: string },
+) {
+  const wanted = new Set(sessionIds);
+  const several = wanted.size > 1;
+  const groupId = several ? crypto.randomUUID() : null;
+  return withTenant(tenant, async (tx) => {
+    const sessions = await tx
+      .select({
+        id: eventSessions.id,
+        eventId: eventSessions.eventId,
+        startsAt: eventSessions.startsAt,
+        timeZone: stores.timezone,
+      })
+      .from(eventSessions)
+      .innerJoin(stores, eq(stores.id, eventSessions.storeId))
+      .where(
+        and(
+          eq(eventSessions.storeId, tenant.storeId),
+          inArray(eventSessions.id, [...wanted]),
+        ),
+      )
+      // Each booking locks its session. In the same order for everyone, so two
+      // people who want the same dates can't wait for each other.
+      .orderBy(asc(eventSessions.id));
+    if (
+      sessions.length !== wanted.size ||
+      sessions.some(({ eventId }) => eventId !== sessions[0].eventId)
+    ) {
+      throw new DomainError(
+        "SESSION_NOT_FOUND",
+        several
+          ? "Those sessions aren't all in the same event."
+          : "That session doesn't exist in this store.",
+      );
+    }
+
+    const made = [];
+    for (const { id: sessionId, startsAt, timeZone } of sessions) {
+      try {
+        // The total, status and payment status are set by the bookings_guard trigger.
+        const [booking] = await tx
+          .insert(bookings)
+          .values({
+            ...values,
+            storeId: tenant.storeId,
+            sessionId,
+            accountId,
+            groupId,
+          })
+          .returning({ id: bookings.id, reference: bookings.reference });
+        made.push({ ...booking, startsAt });
+      } catch (cause) {
+        const error = toDomainError(cause);
+        if (!several || !(error instanceof DomainError)) throw error;
+        // Which date is in the way, so they can leave it out.
+        const date = formatDate(startsAt, timeZone);
+        throw new DomainError(error.code, `${date}: ${error.message}`);
+      }
+    }
+    return made.sort((a, b) => +a.startsAt - +b.startsAt);
+  });
+}
+
 export async function createBooking(
   tenant: StoreTenant,
   accountId: string,
-  values: { sessionId: string; seats: number; note: string },
+  { sessionId, ...values }: { sessionId: string; seats: number; note: string },
 ) {
-  const [booking] = await withTenant(tenant, (tx) =>
-    // The total, status and payment status are set by the bookings_guard trigger.
-    tx
-      .insert(bookings)
-      .values({ ...values, storeId: tenant.storeId, accountId })
-      .returning({ id: bookings.id, reference: bookings.reference }),
-  );
+  const [booking] = await createBookings(tenant, accountId, {
+    ...values,
+    sessionIds: [sessionId],
+  });
   return booking;
+}
+
+type Changes = Partial<
+  Record<"status" | "paymentStatus" | "refundReason", SQL | string> & {
+    sessionId: string;
+    seats: number;
+    cancelReason: string;
+  }
+>;
+
+const notFound = () =>
+  new DomainError("NOT_FOUND", "We couldn't find that booking.");
+
+async function updateIn(
+  tx: Tx,
+  tenant: StoreTenant,
+  where: SQL | undefined,
+  values: Changes,
+) {
+  const rows = await tx
+    .update(bookings)
+    .set(values as Partial<typeof bookings.$inferInsert>)
+    .where(and(eq(bookings.storeId, tenant.storeId), where))
+    .returning({ id: bookings.id });
+  if (rows.length === 0) throw notFound();
 }
 
 async function updateBooking(
   tenant: StoreTenant,
   where: SQL | undefined,
-  values: Partial<
-    Record<"status" | "paymentStatus", SQL | string> & {
-      sessionId: string;
-      seats: number;
-      cancelReason: string;
-      refundReason: string;
-    }
-  >,
+  values: Changes,
 ) {
-  const rows = await withTenant(tenant, (tx) =>
-    tx
-      .update(bookings)
-      .set(values as Partial<typeof bookings.$inferInsert>)
-      .where(and(eq(bookings.storeId, tenant.storeId), where))
-      .returning({ id: bookings.id }),
-  );
-  if (rows.length === 0) {
-    throw new DomainError("NOT_FOUND", "We couldn't find that booking.");
-  }
+  await withTenant(tenant, (tx) => updateIn(tx, tenant, where, values));
 }
+
+/**
+ * Updates a booking and those for later dates that were made together with it, as
+ * far as they're `alike`. All of them, or none. Returns how many.
+ */
+async function updateFrom(
+  tenant: StoreTenant,
+  where: SQL | undefined,
+  values: Changes,
+  alike: (first: typeof bookings.$inferSelect) => SQL | undefined,
+): Promise<number> {
+  return withTenant(tenant, async (tx) => {
+    const [first] = await tx
+      .select({ booking: bookings, startsAt: eventSessions.startsAt })
+      .from(bookings)
+      .innerJoin(eventSessions, eq(eventSessions.id, bookings.sessionId))
+      .where(and(eq(bookings.storeId, tenant.storeId), where));
+    if (!first) throw notFound();
+    const { id, groupId, accountId } = first.booking;
+    const together = await tx
+      .select({ id: bookings.id })
+      .from(bookings)
+      .innerJoin(eventSessions, eq(eventSessions.id, bookings.sessionId))
+      .where(
+        and(
+          eq(bookings.storeId, tenant.storeId),
+          or(
+            eq(bookings.id, id),
+            and(
+              groupId ? eq(bookings.groupId, groupId) : sql`false`,
+              eq(bookings.accountId, accountId),
+              gt(eventSessions.startsAt, first.startsAt),
+              alike(first.booking),
+            ),
+          ),
+        ),
+      )
+      // One at a time, in the order createBookings locks the sessions in.
+      .orderBy(asc(bookings.sessionId));
+    for (const booking of together) {
+      await updateIn(tx, tenant, eq(bookings.id, booking.id), values);
+    }
+    return together.length;
+  });
+}
+
+// Whoever has paid is owed a decision about their money when a booking closes.
+const refundIfPaid = sql`case when ${bookings.paymentStatus} = 'paid'
+  then 'refund_requested' else ${bookings.paymentStatus} end`;
 
 // For customer actions, including when the customer happens to be staff.
 const myBooking = (bookingId: string) =>
@@ -143,6 +298,29 @@ export async function cancelBooking(
       refundReason: reason,
     }),
   });
+}
+
+/** Also cancels the later dates booked together with it. Returns how many it was. */
+export async function cancelBookingsFrom(
+  tenant: StoreTenant,
+  bookingId: string,
+  { reason, requestRefund }: { reason: string; requestRefund: boolean },
+): Promise<number> {
+  return updateFrom(
+    tenant,
+    myBooking(bookingId),
+    {
+      status: "cancelled",
+      cancelReason: reason,
+      // Some can be paid and others not.
+      ...(requestRefund && {
+        paymentStatus: refundIfPaid,
+        refundReason: sql`case when ${bookings.paymentStatus} = 'paid'
+          then ${reason} else ${bookings.refundReason} end`,
+      }),
+    },
+    () => inArray(bookings.status, ["pending", "confirmed"]),
+  );
 }
 
 /** For a booking that's already cancelled but still paid. */
@@ -194,19 +372,20 @@ export async function countBookings(tenant: StoreTenant) {
   return counts;
 }
 
-// Whoever has paid is owed a decision about their money when a booking closes.
-const refundIfPaid = sql`case when ${bookings.paymentStatus} = 'paid'
-  then 'refund_requested' else ${bookings.paymentStatus} end`;
-
 const payment = (paymentStatus: PaymentStatus) => ({ paymentStatus });
 
+/**
+ * With `later`, does the same for the later dates they booked with it that are in
+ * the same state. Returns how many bookings it was.
+ */
 export async function resolveBooking(
   tenant: StoreTenant,
   bookingId: string,
   intent: StaffIntent,
   reason: string,
-) {
-  const changes: Record<StaffIntent, Parameters<typeof updateBooking>[2]> = {
+  later = false,
+): Promise<number> {
+  const changes: Record<StaffIntent, Changes> = {
     accept: { status: "confirmed" },
     decline: {
       status: "rejected",
@@ -222,5 +401,15 @@ export async function resolveBooking(
     refund: payment("refunded"),
     "decline-refund": payment("refund_declined"),
   };
-  await updateBooking(tenant, eq(bookings.id, bookingId), changes[intent]);
+  const where = eq(bookings.id, bookingId);
+  if (later) {
+    return updateFrom(tenant, where, changes[intent], (first) =>
+      and(
+        eq(bookings.status, first.status),
+        eq(bookings.paymentStatus, first.paymentStatus),
+      ),
+    );
+  }
+  await updateBooking(tenant, where, changes[intent]);
+  return 1;
 }

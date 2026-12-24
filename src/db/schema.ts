@@ -1,6 +1,8 @@
 import { relations, sql } from "drizzle-orm";
 import {
+  boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
@@ -10,6 +12,7 @@ import {
   pgTable,
   primaryKey,
   text,
+  time,
   timestamp,
   unique,
   uuid,
@@ -46,6 +49,14 @@ export const eventStatus = pgEnum("event_status", [
 export const sessionStatus = pgEnum("session_status", [
   "scheduled",
   "cancelled",
+]);
+/** What each of these means is in src/lib/repeat.ts. */
+export const seriesRepeat = pgEnum("series_repeat", [
+  "day",
+  "week",
+  "fortnight",
+  "date",
+  "weekday",
 ]);
 export const bookingStatus = pgEnum("booking_status", [
   "pending",
@@ -253,6 +264,41 @@ export const eventHosts = pgTable(
   ],
 );
 
+/**
+ * How a session repeats, and what the sessions it makes have in common. Each of
+ * them is still a row in `event_sessions`, with its own seats and bookings. Those
+ * that are upcoming, and not cancelled or detached, are always as it says here.
+ */
+export const eventSeries = pgTable(
+  "event_series",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    eventId: uuid("event_id").notNull(),
+    repeat: seriesRepeat("repeat").notNull(),
+    /** For weekly ones, every day it's on. Sunday is 0. */
+    weekdays: integer("weekdays").array().notNull(),
+    // In the store's time zone, so that it's at the same time all year.
+    firstDate: date("first_date").notNull(),
+    startTime: time("start_time").notNull(),
+    minutes: integer("minutes").notNull(),
+    capacity: integer("capacity").notNull(),
+    /** How many sessions it has, with the cancelled and detached ones. */
+    times: integer("times").notNull(),
+  },
+  (t) => [
+    // Lets a session's foreign key include the event.
+    unique("event_series_event_id").on(t.storeId, t.eventId, t.id),
+    foreignKey({
+      name: "event_series_event_fk",
+      columns: [t.storeId, t.eventId],
+      foreignColumns: [events.storeId, events.id],
+    }).onDelete("cascade"),
+    check("event_series_times", sql`${t.times} >= 1`),
+    staffManages("event_series"),
+  ],
+);
+
 /** A bookable time slot. `seats_taken` is maintained by a trigger on bookings. */
 export const eventSessions = pgTable(
   "event_sessions",
@@ -265,6 +311,11 @@ export const eventSessions = pgTable(
     capacity: integer("capacity").notNull(),
     seatsTaken: integer("seats_taken").notNull().default(0),
     status: sessionStatus("status").notNull().default("scheduled"),
+    seriesId: uuid("series_id"),
+    /** Its place in the series, from 1. Cancelled ones keep theirs. */
+    seriesIndex: integer("series_index"),
+    /** Changed on its own, so changes to its series leave it alone. */
+    detached: boolean("detached").notNull().default(false),
   },
   (t) => [
     unique("event_sessions_store_id_id").on(t.storeId, t.id),
@@ -273,6 +324,22 @@ export const eventSessions = pgTable(
       columns: [t.storeId, t.eventId],
       foreignColumns: [events.storeId, events.id],
     }).onDelete("cascade"),
+    foreignKey({
+      name: "event_sessions_series_fk",
+      columns: [t.storeId, t.eventId, t.seriesId],
+      foreignColumns: [
+        eventSeries.storeId,
+        eventSeries.eventId,
+        eventSeries.id,
+      ],
+    }).onDelete("cascade"),
+    unique("event_sessions_series_index").on(t.seriesId, t.seriesIndex),
+    check(
+      "event_sessions_in_series",
+      sql`case when ${t.seriesId} is null
+        then ${t.seriesIndex} is null and not ${t.detached}
+        else ${t.seriesIndex} is not null and ${t.seriesIndex} >= 1 end`,
+    ),
     index("event_sessions_event").on(t.storeId, t.eventId, t.startsAt),
     // This constraint is what makes overselling impossible under concurrency.
     check(
@@ -305,6 +372,12 @@ export const bookings = pgTable(
     note: text("note").notNull().default(""),
     cancelReason: text("cancel_reason").notNull().default(""),
     refundReason: text("refund_reason").notNull().default(""),
+    /**
+     * Shared by bookings that one person made together, for several dates. Always
+     * look it up along with the account: nothing else stops a request from using
+     * the id of someone else's group.
+     */
+    groupId: uuid("group_id"),
     createdAt,
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
@@ -370,6 +443,10 @@ export const eventSessionsRelations = relations(eventSessions, ({ one }) => ({
   event: one(events, {
     fields: [eventSessions.eventId],
     references: [events.id],
+  }),
+  series: one(eventSeries, {
+    fields: [eventSessions.seriesId],
+    references: [eventSeries.id],
   }),
 }));
 

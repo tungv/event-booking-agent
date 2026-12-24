@@ -190,7 +190,7 @@ async function BookingForm({
       action={bookAction.bind(null, store.slug)}
       className="grid gap-5"
     >
-      <SessionPicker sessions={sessions} timeZone={store.timezone} />
+      <SessionPicker sessions={sessions} timeZone={store.timezone} several />
       {userId ? (
         <>
           <SeatsInput max={Math.min(20, most)} />

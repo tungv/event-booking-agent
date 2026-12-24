@@ -175,6 +175,21 @@ export function SelectField({
   );
 }
 
+export function CheckField({
+  children,
+  ...props
+}: { name: string; children: ReactNode } & Pick<
+  ComponentProps<"input">,
+  "defaultChecked"
+>) {
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" className="accent-curtain" {...props} />
+      <span>{children}</span>
+    </label>
+  );
+}
+
 export function FieldNote({ name }: { name: string }) {
   const error = use(FormContext).fieldErrors[name];
   return (

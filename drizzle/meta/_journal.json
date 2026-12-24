@@ -22,6 +22,20 @@
       "when": 1797993627736,
       "tag": "0002_booking_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798126069116,
+      "tag": "0003_repeating_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798126069367,
+      "tag": "0004_repeating_rules",
+      "breakpoints": true
     }
   ]
 }

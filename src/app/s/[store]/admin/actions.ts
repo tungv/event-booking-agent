@@ -9,14 +9,16 @@ import { resolveBooking } from "@/data/bookings";
 import type { StaffIntent } from "@/data/bookings-shared";
 import {
   addMedia,
-  addSession,
+  addSessions,
   cancelEvent,
   cancelSession,
   createEvent,
   deleteEvent,
   deleteMedia,
   getEventForStaff,
+  type SeriesValues,
   updateEvent,
+  updateSeries,
   updateSession,
 } from "@/data/events";
 import { createHost, deleteHost, updateHost } from "@/data/hosts";
@@ -28,18 +30,23 @@ import {
   runAction,
 } from "@/lib/action-state";
 import { tags } from "@/lib/cache-tags";
-import { toMinor } from "@/lib/format";
+import { counted, toMinor } from "@/lib/format";
 import { maxUploadBytes, mediaTypes } from "@/lib/media";
+import { toRule } from "@/lib/repeat";
 import { requireStaff } from "@/lib/session";
-import { fromLocalInput } from "@/lib/time";
+import { fromLocalInput, toLocalInput } from "@/lib/time";
 import {
+  cancelSessionForm,
   eventForm,
   hostForm,
   id,
   reasonForm,
+  repeatForm,
   roleForm,
+  seriesForm,
   sessionForm,
   staffBookingForm,
+  weekdays,
 } from "@/lib/validation";
 
 // Every action calls requireStaff, and then the database checks again.
@@ -64,10 +71,11 @@ export async function createEventAction(
     const { store, tenant } = await requireStaff(slug);
     const { values, hostIds } = readEvent(form, store.currency);
     // Staff can leave the date empty, and add sessions later.
-    const session = form.get("startsAt")
-      ? readNewSession(form, store.timezone)
-      : undefined;
-    const eventId = await createEvent(tenant, values, hostIds, session);
+    const sessions =
+      form.get("startsAt") || form.get("repeat")
+        ? readNewSessions(form, store.timezone)
+        : undefined;
+    const eventId = await createEvent(tenant, values, hostIds, sessions);
     updateTag(tags.storeEvents(store.id));
     redirect(eventPath(slug, eventId));
   });
@@ -128,12 +136,35 @@ function readSession(form: FormData, timeZone: string) {
   return { startsAt: start, endsAt: end, capacity };
 }
 
-function readNewSession(form: FormData, timeZone: string) {
-  const values = readSession(form, timeZone);
-  if (values.startsAt.getTime() < Date.now()) {
+function readUpcomingSession(form: FormData, timeZone: string) {
+  const session = readSession(form, timeZone);
+  if (session.startsAt.getTime() < Date.now()) {
     throw new InvalidForm({ startsAt: "Pick a time in the future." });
   }
-  return values;
+  return session;
+}
+
+function readSeries(
+  form: FormData,
+  timeZone: string,
+  { repeat, times }: Pick<SeriesValues, "repeat" | "times">,
+): SeriesValues {
+  const first = readUpcomingSession(form, timeZone);
+  const [date, startTime] = toLocalInput(first.startsAt, timeZone).split("T");
+  return {
+    ...toRule(date, repeat, weekdays.parse(form.getAll("weekdays"))),
+    startTime,
+    minutes: (first.endsAt.getTime() - first.startsAt.getTime()) / 60_000,
+    capacity: first.capacity,
+    times,
+  };
+}
+
+/** Just the one, unless it repeats. */
+function readNewSessions(form: FormData, timeZone: string) {
+  return form.get("repeat")
+    ? readSeries(form, timeZone, parseForm(repeatForm, form))
+    : readUpcomingSession(form, timeZone);
 }
 
 export async function addSessionAction(
@@ -144,13 +175,17 @@ export async function addSessionAction(
 ) {
   return runAction(state, form, async () => {
     const { store, tenant } = await requireStaff(slug);
-    const values = readNewSession(form, store.timezone);
-    await addSession(tenant, id.parse(eventId), values);
+    const count = await addSessions(
+      tenant,
+      id.parse(eventId),
+      readNewSessions(form, store.timezone),
+    );
     updateTag(tags.storeEvents(store.id));
-    return "Session added.";
+    return `${counted("session", count)} added.`;
   });
 }
 
+/** With `later`, also changes the ones after it in its series. */
 export async function updateSessionAction(
   slug: string,
   sessionId: string,
@@ -159,10 +194,28 @@ export async function updateSessionAction(
 ) {
   return runAction(state, form, async () => {
     const { store, tenant } = await requireStaff(slug);
-    const values = readSession(form, store.timezone);
-    await updateSession(tenant, id.parse(sessionId), values);
+    if (!form.get("later")) {
+      const values = readSession(form, store.timezone);
+      await updateSession(tenant, id.parse(sessionId), values);
+      updateTag(tags.storeEvents(store.id));
+      return "Session saved.";
+    }
+    const { planned, ...values } = parseForm(seriesForm, form);
+    const { saved, added, movedBookings } = await updateSeries(
+      tenant,
+      id.parse(sessionId),
+      { ...readSeries(form, store.timezone, values), planned },
+    );
     updateTag(tags.storeEvents(store.id));
-    return "Session saved.";
+    return [
+      `${counted("session", saved)} saved`,
+      added > 0 && `${added} added`,
+      movedBookings > 0 &&
+        `${movedBookings} open ${movedBookings === 1 ? "booking" : "bookings"} moved along`,
+    ]
+      .filter(Boolean)
+      .join(", ")
+      .concat(".");
   });
 }
 
@@ -174,10 +227,14 @@ export async function cancelSessionAction(
 ) {
   return runAction(state, form, async () => {
     const { store, tenant } = await requireStaff(slug);
-    const { reason } = parseForm(reasonForm, form);
-    const affected = await cancelSession(tenant, id.parse(sessionId), reason);
+    const values = parseForm(cancelSessionForm, form);
+    const { sessions, bookings } = await cancelSession(
+      tenant,
+      id.parse(sessionId),
+      values,
+    );
     updateTag(tags.storeEvents(store.id));
-    return `Session cancelled, along with ${affected} open ${affected === 1 ? "booking" : "bookings"}.`;
+    return `${counted("session", sessions)} cancelled, along with ${bookings} open ${bookings === 1 ? "booking" : "bookings"}.`;
   });
 }
 
@@ -300,13 +357,13 @@ export async function setRoleAction(
   });
 }
 
-const outcome: Record<StaffIntent, string> = {
-  accept: "Booking accepted.",
-  decline: "Booking declined.",
-  "mark-paid": "Marked as paid.",
-  cancel: "Booking cancelled.",
-  refund: "Refund approved.",
-  "decline-refund": "Refund declined.",
+const outcome: Record<StaffIntent, [what: string, done: string]> = {
+  accept: ["booking", "accepted"],
+  decline: ["booking", "declined"],
+  "mark-paid": ["booking", "marked as paid"],
+  cancel: ["booking", "cancelled"],
+  refund: ["refund", "approved"],
+  "decline-refund": ["refund", "declined"],
 };
 
 export async function resolveBookingAction(
@@ -317,9 +374,16 @@ export async function resolveBookingAction(
 ) {
   return runAction(state, form, async () => {
     const { tenant } = await requireStaff(slug);
-    const { intent, reason } = parseForm(staffBookingForm, form);
-    await resolveBooking(tenant, id.parse(bookingId), intent, reason);
+    const { intent, reason, later } = parseForm(staffBookingForm, form);
+    const count = await resolveBooking(
+      tenant,
+      id.parse(bookingId),
+      intent,
+      reason,
+      later,
+    );
     refresh();
-    return outcome[intent];
+    const [what, done] = outcome[intent];
+    return `${counted(what, count)} ${done}.`;
   });
 }

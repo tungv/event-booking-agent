@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { areaOf, mayEnter } from "@/lib/areas";
 import { buildIcs } from "@/lib/calendar";
 import { formatMoney, slugify, toMinor } from "@/lib/format";
+import { continueDates, dateAt, repeatDates, toRule } from "@/lib/repeat";
 import {
   fromLocalInput,
   isTimeZone,
@@ -41,6 +42,73 @@ describe("store time zones", () => {
 
   test("rejects nonsense", () => {
     expect(Number.isNaN(+fromLocalInput("", "UTC"))).toBe(true);
+  });
+});
+
+describe("dates that repeat", () => {
+  // 8 January 2027 is a Friday, and the second one of the month.
+  test.each([
+    ["day", 3, [], "2027-01-08 2027-01-09 2027-01-10"],
+    ["week", 3, [], "2027-01-08 2027-01-15 2027-01-22"],
+    // Tuesday is before Friday, so it starts the week after.
+    ["week", 4, [2, 5], "2027-01-08 2027-01-12 2027-01-15 2027-01-19"],
+    // Weeks end on Sunday.
+    ["fortnight", 4, [0, 1], "2027-01-08 2027-01-10 2027-01-18 2027-01-22"],
+    ["date", 3, [], "2027-01-08 2027-02-08 2027-03-08"],
+    ["weekday", 3, [], "2027-01-08 2027-02-12 2027-03-12"],
+  ] as const)("every %s, %i times, also on %j", (repeat, times, days, dates) => {
+    expect(repeatDates("2027-01-08", repeat, times, [...days])).toEqual(
+      dates.split(" "),
+    );
+  });
+
+  test("the end of the month", () => {
+    expect(repeatDates("2027-12-31", "date", 4)).toEqual([
+      "2027-12-31",
+      "2028-01-31",
+      "2028-02-29",
+      "2028-03-31",
+    ]);
+    // The fifth Friday, or else the last one.
+    expect(repeatDates("2027-01-29", "weekday", 4)).toEqual([
+      "2027-01-29",
+      "2027-02-26",
+      "2027-03-26",
+      "2027-04-30",
+    ]);
+  });
+
+  test("more of the same still counts from the first date", () => {
+    const endOfMonth = toRule("2027-01-31", "date");
+    const february = toRule("2027-02-28", "date");
+    expect(continueDates(endOfMonth, 2, february, 3)).toEqual({
+      same: true,
+      dates: ["2027-02-28", "2027-03-31", "2027-04-30"],
+    });
+    // On the 27th it's another rule, which starts there.
+    expect(
+      continueDates(endOfMonth, 2, toRule("2027-02-27", "date"), 2),
+    ).toEqual({ same: false, dates: ["2027-02-27", "2027-03-27"] });
+  });
+
+  test("the days of the week are part of the rule", () => {
+    // Fridays and Tuesdays. The third is a Friday again.
+    const rule = toRule("2027-01-08", "week", [2]);
+    expect(rule.weekdays).toEqual([2, 5]);
+    expect(dateAt(rule, 3)).toBe("2027-01-15");
+    const at = (date: string, days: number[]) =>
+      continueDates(rule, 3, toRule(date, "week", days), 2);
+    expect(at("2027-01-15", [2])).toEqual({
+      same: true,
+      dates: ["2027-01-15", "2027-01-19"],
+    });
+    expect(at("2027-01-15", [])).toEqual({
+      same: false,
+      dates: ["2027-01-15", "2027-01-22"],
+    });
+    expect(at("2027-01-14", [2]).same).toBe(false);
+    // It makes no difference for the others.
+    expect(toRule("2027-01-08", "day", [2]).weekdays).toEqual([]);
   });
 });
 

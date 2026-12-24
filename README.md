@@ -120,6 +120,22 @@ The proxy only sees the URL. The store a server action works on is one of its ar
 
 Policies decide which rows someone can touch. Triggers decide which changes they can make: a customer can cancel a booking, but not confirm it or mark it as paid. A `CHECK` constraint on the seat count makes overselling impossible.
 
+### Dates that repeat
+
+A session that repeats is a row in `event_series`: how it repeats, from which date, and the time, length and seats its sessions have in common. Each session is still a row of its own in `event_sessions`, because that's what holds its seats and bookings. It points to its series, and has a place in it (`series_index`, from 1). [src/lib/repeat.ts](src/lib/repeat.ts) works out the dates, at most 52 at a time.
+
+An upcoming session is always where its series says, unless it was cancelled or is `detached`:
+
+- **Changing one session** detaches it. It keeps its place, but changes to the series skip it. Putting it back where it was undoes that.
+- **Changing it with the later ones** changes the series. Bookings belong to a session, so they move along. This can also add sessions, but not remove them: cancel those.
+- **What came before stays as it was.** If one series can't describe both any more, `updateSeries` ends it there and gives the rest a series of their own. They keep counting if only the time, length or seats changed, and start again at 1 if they repeat in another way.
+
+Whoever changes the sessions of an event locks the event first (`takeSession`), as every new booking does. That's what keeps them from waiting for each other forever.
+
+Someone who books several dates at once gets a booking for each, with the same `group_id`. They get all of the dates or none: `createBookings` makes them in one transaction, and says which date is in the way.
+
+Customers can cancel a booking along with the later ones in its group. Staff can do the same with sessions in a series, except detached ones, and can accept, decline or refund a customer's later dates together. A group always belongs to one account, so look it up by both.
+
 ### Rendering
 
 - **Cached and prerendered:** stores and events, with `"use cache"`, tagged per store and refreshed with `updateTag`.
@@ -164,6 +180,7 @@ The evals call the agent directly. They don't cover the chat route or the chat w
 
 - Local development, previews and production share one database.
 - Clerk runs on development keys. Production keys need a domain of your own.
-- Nothing sends email. People see changes to their bookings in the app.
+- Nothing sends email. People see changes to their bookings in the app, also when staff move a whole series.
+- When a customer cancels a booking at the moment staff cancel its session, one of them can be refused and has to try again.
 - Images go through a server action, so an upload is limited to 4 MB.
 - The chat isn't saved. Reloading the page starts a new conversation.

@@ -32,6 +32,23 @@ const variety: EventState[] = [
       { starts: "+40d 23:30", minutes: 90 },
     ],
   },
+  {
+    title: "Every week",
+    sessions: Array.from({ length: 12 }, (_, week) => ({
+      starts: `+${7 * week + 1}d ${week === 6 ? "17:30" : "19:00"}`,
+      series: "weekly",
+      capacity: 12,
+      ...(week === 3 && { left: 0 }),
+      ...(week === 5 && { left: 2 }),
+      ...(week === 8 && { status: "cancelled" as const }),
+      ...(week < 3 && {
+        bookings: [
+          { group: "all three" },
+          { by: "regular", group: "all three", status: "confirmed" as const },
+        ],
+      }),
+    })),
+  },
   { title: "No dates", sessions: [] },
   { title: "Only past dates", sessions: [{ starts: "-7d 19:00" }] },
   { title: "All dates cancelled", sessions: [{ status: "cancelled" }] },

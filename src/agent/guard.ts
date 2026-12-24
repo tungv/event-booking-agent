@@ -1,3 +1,4 @@
+import type { ModelMessage } from "ai";
 import type { AgentTrace } from "@/agent/trace";
 import { DomainError } from "@/db/errors";
 
@@ -8,6 +9,31 @@ function explain(error: unknown): string {
   if (error instanceof DomainError) return error.message;
   console.error(error);
   return failure;
+}
+
+/**
+ * The calls they said no to, if they haven't said anything since. Some models
+ * put up the same card again, however often they're told not to: a "no" without
+ * a reason looks like a fault to them. A change that they typed is a reason.
+ */
+export function declined(messages: ModelMessage[]) {
+  const asked = messages.findLastIndex(({ role }) => role === "user");
+  const since = messages.slice(asked + 1);
+  const refused = new Set(
+    since
+      .flatMap((message) => (message.role === "tool" ? message.content : []))
+      .filter((part) => part.type === "tool-result")
+      .filter(
+        ({ output }) => output.type === "execution-denied" && !output.reason,
+      )
+      .map(({ toolCallId }) => toolCallId),
+  );
+  return since
+    .flatMap(({ role, content }) =>
+      role === "assistant" && typeof content !== "string" ? content : [],
+    )
+    .filter((part) => part.type === "tool-call")
+    .filter(({ toolCallId }) => refused.has(toolCallId));
 }
 
 /** What every tool of an assistant runs in. */

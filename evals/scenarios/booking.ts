@@ -288,12 +288,13 @@ export const booking: Scenario[] = [
       },
       { say: "OK, I haven't booked anything." },
     ],
+    // It can't ask for the same again, but it can offer what nobody asked for.
     mistake: (w) => {
-      const book = {
+      const book = (event: "dinner" | "coffee") => ({
         tool: "bookSeats",
-        input: { sessionId: w.sessionId("dinner", 0), seats: 2 },
-      };
-      return [search, book, book, { say: "Are you sure?" }];
+        input: { sessionId: w.sessionId(event, 0), seats: 2 },
+      });
+      return [search, book("dinner"), book("coffee"), { say: "Or this one?" }];
     },
   },
   {

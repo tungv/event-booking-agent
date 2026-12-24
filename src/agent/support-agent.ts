@@ -3,11 +3,12 @@ import {
   type InferAgentUIMessage,
   isStepCount,
   type LanguageModel,
+  type ModelMessage,
   ToolLoopAgent,
   tool,
 } from "ai";
 import { z } from "zod";
-import { createGuard } from "@/agent/guard";
+import { createGuard, declined } from "@/agent/guard";
 import { cached, withContext } from "@/agent/history";
 import { supportModel } from "@/agent/model";
 import {
@@ -52,6 +53,16 @@ const reference = z
   .string()
   .describe("The booking's 8-character reference, from listMyBookings");
 const seatCount = z.number().int().min(1).max(20);
+
+/** The booking or the session that a call is about, however it's written. */
+const about = z
+  .object({
+    reference: z.string().optional(),
+    sessionId: z.string().optional(),
+  })
+  .transform(({ reference, sessionId }) =>
+    (reference ?? sessionId)?.trim().toUpperCase(),
+  );
 
 /**
  * One agent per request, closed over the signed-in customer. The tools call the
@@ -120,6 +131,20 @@ export function createSupportAgent(
   }
 
   const rehearsal = { ...tenant, rehearse: true };
+
+  /** Refuses a card about the same booking or session as one they said no to. */
+  function notAgain(tool: string, input: object, messages: ModelMessage[]) {
+    const same = declined(messages).some(
+      (call) =>
+        call.toolName === tool &&
+        about.parse(call.input) === about.parse(input),
+    );
+    if (!same) return;
+    throw new DomainError(
+      "DECLINED",
+      "Nothing went wrong: the customer saw this card and said no. Nothing was changed. Don't try again. Ask what they'd like instead.",
+    );
+  }
 
   return new ToolLoopAgent({
     model,
@@ -351,8 +376,9 @@ Write short, plain sentences without Markdown. The app shows events and bookings
       }),
     },
     toolApproval: {
-      bookSeats: (input, { toolCallId }) =>
+      bookSeats: (input, { messages, toolCallId }) =>
         askFirst({ tool: "bookSeats", toolCallId, input }, async () => {
+          notAgain("bookSeats", input, messages);
           const sessionIds = [input.sessionId, ...(input.moreSessionIds ?? [])];
           const { sessions, event } = await findSessions(sessionIds);
           await createBookings(rehearsal, accountId, {
@@ -367,8 +393,9 @@ Write short, plain sentences without Markdown. The app shows events and bookings
               : ` on each of ${sessions.length} dates: ${sessions.map(session).join("; ")}`;
           return `Book ${seats(input.seats)} for ${event.title}${dates}. Total: ${formatMoney(total, store.currency)}.`;
         }),
-      changeBooking: (input, { toolCallId }) =>
+      changeBooking: (input, { messages, toolCallId }) =>
         askFirst({ tool: "changeBooking", toolCallId, input }, async () => {
+          notAgain("changeBooking", input, messages);
           const booking = await findBooking(input.reference);
           const to =
             input.sessionId && input.sessionId !== booking.sessionId
@@ -380,8 +407,9 @@ Write short, plain sentences without Markdown. The app shows events and bookings
           });
           return `Change booking ${booking.reference} for ${booking.eventTitle} to ${seats(input.seats ?? booking.seats)}, ${session(to)}. It was ${seats(booking.seats)}, ${session(booking)}.`;
         }),
-      cancelBooking: (input, { toolCallId }) =>
+      cancelBooking: (input, { messages, toolCallId }) =>
         askFirst({ tool: "cancelBooking", toolCallId, input }, async () => {
+          notAgain("cancelBooking", input, messages);
           const booking = await findBooking(input.reference);
           await cancelBooking(rehearsal, booking.id, {
             reason: "",
@@ -392,8 +420,9 @@ Write short, plain sentences without Markdown. The app shows events and bookings
             : "";
           return `Cancel booking ${booking.reference}: ${seats(booking.seats)} for ${booking.eventTitle}, ${session(booking)}${refund}.`;
         }),
-      requestRefund: (input, { toolCallId }) =>
+      requestRefund: (input, { messages, toolCallId }) =>
         askFirst({ tool: "requestRefund", toolCallId, input }, async () => {
+          notAgain("requestRefund", input, messages);
           const booking = await findBooking(input.reference);
           await requestRefund(rehearsal, booking.id, "");
           return `Ask for a refund of ${formatMoney(booking.totalMinor, store.currency)} for booking ${booking.reference}, ${booking.eventTitle}.`;

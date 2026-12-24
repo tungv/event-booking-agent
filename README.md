@@ -167,6 +167,8 @@ They run on `minimax/minimax-m3.1-flash`, because AI Gateway's free tier has no 
 
 The free tier allows 5 requests per minute for each model, and one message takes 2 or 3. Production, previews, your computer and the evals share them. When they're used up, an assistant says after a few seconds that it's busy ([src/agent/model.ts](src/agent/model.ts)).
 
+Each step sends the whole conversation again, so most of the cost is text that the provider has read before. That costs a tenth, up to the first difference. So the instructions are the same for all customers of a store, and the customer's name and the time are added to their newest message. Keep it that way when you change them. Every provider has a cache of its own. AI Gateway is asked to use two of them, which don't train on prompts, and to keep a conversation with one. It still moves on when they're busy, which happens a lot on the free tier.
+
 ### Traces
 
 Every request to the customers' assistant is recorded in Postgres: a **conversation** has **runs**, and a run has **steps**. A run ends when the assistant answers or shows a card, so confirming a card starts another one.
@@ -176,6 +178,7 @@ Every request to the customers' assistant is recorded in Postgres: a **conversat
 - **Hidden faults.** The model only hears "that failed on our side", and to the AI SDK that's a tool that worked. The trace keeps the real error. A step is *failed* when something broke, and *refused* when a rule did its job, like no seats left.
 - **Runs that were cut off.** Someone who closes the page leaves a run that says so. If the server is killed, the steps up to then are saved, and the run shows as never finished after 5 minutes.
 - **Only what happened here.** The browser sends the whole history with each request and could have changed it. A trace takes the newest message from it and nothing else.
+- **What it cost.** Each answer keeps what AI Gateway billed for it, and how much of its input came from a cache. AgentOps divides the cost of all conversations by those that ended with an answer, so a cheaper model that solves less doesn't look better. Conversations from before this was recorded are left out, and so are models outside AI Gateway.
 
 Each step is saved in its own transaction, so a refused booking doesn't take its trace with it. A trace that can't be saved is logged and never gets in the customer's way.
 
@@ -211,6 +214,7 @@ Every trial gets its own store in the tests' database, with dates relative to to
 - **A second model judges** only what code can't, like whether a reply promises a refund, or an event's description makes something up. It answers one yes-or-no question at a time. The questions are in [evals/rubrics.yaml](evals/rubrics.yaml).
 - **The command exits with 1** if a critical scenario fails even once, if less than 90% passes overall (`--min-pass`), or if a trial couldn't run.
 - **A trial that couldn't run**, for example because of a rate limit, is reported separately and doesn't lower the pass rate.
+- **The cost** is what AI Gateway billed for the assistant, without the judge. Compare "per 1,000 passed" between two versions: failed trials are paid for too.
 
 One pass doesn't prove much, because models vary. Use `--repeat` before deciding between two versions. The free tier allows a few requests per minute and per model, so a full run takes 5 to 10 minutes. Transcripts are saved in `evals/results`.
 

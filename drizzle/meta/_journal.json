@@ -43,6 +43,13 @@
       "when": 1798032623384,
       "tag": "0005_agent_traces_owner_only",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798099234805,
+      "tag": "0006_agent_step_cost",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 import type { LanguageModel } from "ai";
 import { invariants } from "./checks";
-import { converse, type Usage } from "./driver";
+import { converse, noUsage, type Usage } from "./driver";
 import { describeError } from "./patient";
 import type { Check, Run, Scenario, Turn } from "./types";
 import { createWorld } from "./world";
@@ -44,7 +44,7 @@ export async function runTrial(
       outcome: "error",
       checks: [],
       turns: [],
-      usage: { input: 0, output: 0, calls: 0 },
+      usage: noUsage,
       seconds: 0,
       error: describeError(cause),
     };

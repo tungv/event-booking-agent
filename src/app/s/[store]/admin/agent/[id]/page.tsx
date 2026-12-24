@@ -8,7 +8,9 @@ import { formatDate, formatTime } from "@/lib/format";
 import { requireOwner } from "@/lib/session";
 import {
   cardSummary,
+  costOf,
   customerText,
+  dollars,
   duration,
   firstLine,
   modelReasoning,
@@ -75,6 +77,7 @@ function RunTrace({ run, timeZone }: { run: Run; timeZone: string }) {
   const shown =
     run.error !== "" && run.steps.some((step) => step.error === run.error);
   const problem = shown ? undefined : run.error || runHint[run.status];
+  const cost = costOf(run);
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-5 py-3 text-sm">
@@ -84,6 +87,7 @@ function RunTrace({ run, timeZone }: { run: Run; timeZone: string }) {
         <RunBadge status={run.status} />
         <p className="ml-auto text-soft tabular-nums">
           {duration(total)} · {tokensOf(run).toLocaleString("en-AU")} tokens
+          {cost !== null && ` · ${dollars(cost)}`}
         </p>
       </div>
       {problem && (

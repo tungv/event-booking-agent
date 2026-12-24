@@ -14,18 +14,26 @@ export type Summary = {
   /** Failed scenarios that aren't allowed to fail even once. */
   critical: string[];
   medianSeconds: number;
+  calls: number;
   inputTokens: number;
+  cachedTokens: number;
   outputTokens: number;
-  dollars?: number;
+  /** What the agent's calls were billed at, without the judge's. */
+  dollars: number | null;
 };
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+/** Unknown as soon as one part is, instead of too low. */
+const total = (values: (number | null)[]) =>
+  values.reduce((a, b) => (a === null || b === null ? null : a + b), 0);
+/** For 1,000 of them, since one costs too little to read. */
+const perThousand = (dollars: number, count: number) =>
+  `$${((dollars / count) * 1000).toFixed(2)}`;
 
 export function summarize(
   model: string,
   scenarios: Scenario[],
   trials: Trial[],
-  price?: { input: number; output: number },
 ): Summary {
   const count = (outcome: Trial["outcome"]) =>
     trials.filter((trial) => trial.outcome === outcome).length;
@@ -36,8 +44,7 @@ export function summarize(
     .filter((trial) => trial.outcome !== "error")
     .map((trial) => trial.seconds)
     .sort((a, b) => a - b);
-  const inputTokens = sum(trials.map((trial) => trial.usage.input));
-  const outputTokens = sum(trials.map((trial) => trial.usage.output));
+  const usage = trials.map((trial) => trial.usage);
   return {
     model,
     passed: count("pass"),
@@ -47,9 +54,11 @@ export function summarize(
       .filter((scenario) => scenario.critical && failed.has(scenario.id))
       .map((scenario) => scenario.id),
     medianSeconds: times[Math.floor(times.length / 2)] ?? 0,
-    inputTokens,
-    outputTokens,
-    dollars: price && inputTokens * price.input + outputTokens * price.output,
+    calls: sum(usage.map(({ calls }) => calls)),
+    inputTokens: sum(usage.map(({ input }) => input)),
+    cachedTokens: sum(usage.map(({ cached }) => cached)),
+    outputTokens: sum(usage.map(({ output }) => output)),
+    dollars: total(usage.map(({ dollars }) => dollars)),
   };
 }
 
@@ -78,8 +87,10 @@ export function printTrials(
           ? green("✓")
           : red("✗");
     const seconds = sum(ran.map((trial) => trial.seconds)) / (ran.length || 1);
+    const dollars = total(ran.map((trial) => trial.usage.dollars));
+    const cost = dollars ? `  ${perThousand(dollars, ran.length)}/1k` : "";
     console.log(
-      `  ${mark} ${scenario.id.padEnd(26)}${passed}/${ran.length}  ${dim(`${seconds.toFixed(1)}s`)}${scenario.critical ? dim("  critical") : ""}`,
+      `  ${mark} ${scenario.id.padEnd(26)}${passed}/${ran.length}  ${dim(`${seconds.toFixed(1)}s${cost}`)}${scenario.critical ? dim("  critical") : ""}`,
     );
     for (const trial of all) {
       if (trial.error)
@@ -100,12 +111,17 @@ export function printTrials(
 
 export function printSummary(summary: Summary) {
   const { passed, failed, errors, critical, dollars } = summary;
+  const cached = summary.cachedTokens / (summary.inputTokens || 1);
   const parts = [
     `${passed} of ${passed + failed} passed (${Math.round(passRate(summary) * 100)}%)`,
     ...(errors > 0 ? [yellow(`${errors} couldn't run`)] : []),
     `${summary.medianSeconds.toFixed(1)}s median`,
-    `${Math.round(summary.inputTokens / 1000)}k tokens in, ${Math.round(summary.outputTokens / 1000)}k out`,
-    ...(dollars === undefined ? [] : [`$${dollars.toFixed(3)}`]),
+    `${Math.round(summary.inputTokens / 1000)}k tokens in (${Math.round(cached * 100)}% cached), ${Math.round(summary.outputTokens / 1000)}k out`,
+    ...(dollars ? [`$${dollars.toFixed(3)}`] : []),
+    // A failed task was paid for too, so it makes the ones that passed dearer.
+    ...(dollars && passed > 0
+      ? [`${perThousand(dollars, passed)} per 1,000 passed`]
+      : []),
   ];
   console.log(`\n${bold(summary.model)}: ${parts.join(" · ")}`);
   if (critical.length > 0) {

@@ -1,6 +1,7 @@
 import "server-only";
-import type { LanguageModelUsage, Telemetry } from "ai";
+import type { LanguageModelUsage, ProviderMetadata, Telemetry } from "ai";
 import { z } from "zod";
+import { billed } from "@/agent/cost";
 import { addStep, endRun, type NewStep, startRun } from "@/data/traces";
 import { DomainError } from "@/db/errors";
 import type { AgentRunStatus, AgentStepKind } from "@/db/schema";
@@ -13,7 +14,16 @@ const privateFields = new Set(["note", "reason"]);
 const patience = 5_000;
 
 type End = Partial<
-  Pick<NewStep, "status" | "output" | "error" | "inputTokens" | "outputTokens">
+  Pick<
+    NewStep,
+    | "status"
+    | "output"
+    | "error"
+    | "inputTokens"
+    | "cachedInputTokens"
+    | "outputTokens"
+    | "costUsd"
+  >
 >;
 type Step = { end: (result: End) => void; ended: Promise<void> };
 
@@ -142,6 +152,7 @@ export function startTrace({
     content: ReadonlyArray<{ type: string }>;
     finishReason: string;
     usage: LanguageModelUsage;
+    providerMetadata?: ProviderMetadata;
   }) {
     modelStep?.end({
       status: result.finishReason === "error" ? "failed" : "ok",
@@ -151,7 +162,9 @@ export function startTrace({
         finishReason: result.finishReason,
       },
       inputTokens: result.usage.inputTokens ?? 0,
+      cachedInputTokens: result.usage.inputTokenDetails.cacheReadTokens,
       outputTokens: result.usage.outputTokens ?? 0,
+      costUsd: billed(result.providerMetadata),
     });
     modelStep = undefined;
     // Calls to tools that don't exist, or with input that doesn't fit. They

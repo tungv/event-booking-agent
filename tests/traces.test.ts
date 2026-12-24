@@ -13,12 +13,19 @@ import {
   getTraceStats,
   listConversations,
 } from "@/data/traces";
+import { costPerResolved, dollars } from "@/lib/trace-text";
 import { createWorld, destroyWorlds, type World } from "../evals/world";
 
 process.env.TOOL_APPROVAL_SECRET ??= "only-for-tests-".repeat(3);
 
 type Line =
-  | { say: string; reasoning?: string; finish?: "stop" | "length" }
+  | {
+      say: string;
+      reasoning?: string;
+      finish?: "stop" | "length";
+      /** Doesn't tell what it was billed, like a model outside AI Gateway. */
+      unbilled?: boolean;
+    }
   | { tool: string; input: object }
   | { hang: true }
   | { fail: Error };
@@ -79,12 +86,15 @@ function model(...lines: Line[]) {
               usage: {
                 inputTokens: {
                   total: 100,
-                  noCache: 100,
-                  cacheRead: undefined,
+                  noCache: 40,
+                  cacheRead: 60,
                   cacheWrite: undefined,
                 },
                 outputTokens: { total: 10, text: 10, reasoning: undefined },
               },
+              ...(!("unbilled" in line) && {
+                providerMetadata: { gateway: { cost: "0.00025" } },
+              }),
             });
             controller.close();
           },
@@ -156,7 +166,7 @@ async function request(
     onMessage?: (message: UIMessage) => "leave" | undefined;
   } = {},
 ): Promise<UIMessage[]> {
-  const customer = { ...at.customer, store: at.store, ...context };
+  const customer = { ...at.customer, store: at.store, chatId, ...context };
   const trace = startTrace({
     tenant: customer.tenant,
     accountId: customer.accountId,
@@ -253,7 +263,9 @@ describe("a trace", () => {
     expect(runs[1].steps[2]).toMatchObject({
       output: { text: "You're booked.", finishReason: "stop" },
       inputTokens: 100,
+      cachedInputTokens: 60,
       outputTokens: 10,
+      costUsd: 0.00025,
     });
     // Other tests book in this store too.
     const booked = await world.bookings();
@@ -568,6 +580,7 @@ test("the list and the numbers point at what went wrong", async () => {
     endings: [{ status: "answered", runs: 2 }],
     tools: [{ tool: "searchEvents", calls: 1, failed: 1, refused: 0 }],
     versions: [{ model: "scripted", runs: 2, badRuns: 1, inputTokens: 300 }],
+    cost: { conversations: 2, resolved: 2, usd: 0.00075 },
   });
   expect(stats.errors).toEqual([
     expect.objectContaining({
@@ -577,3 +590,44 @@ test("the list and the numbers point at what went wrong", async () => {
     }),
   ]);
 }, 20_000);
+
+test("resolved conversations pay for the ones that weren't", async () => {
+  const shop = await createWorld();
+  worlds.push(shop.store.id);
+  const ask = (chat: string, ...lines: Line[]) =>
+    request(chat, [says(chat)], model(...lines), { at: shop });
+  await ask("answered", { say: "Great." });
+  // Two calls, and then nobody pressed a button on the card.
+  await ask(
+    "waiting",
+    { tool: "searchEvents", input: {} },
+    {
+      tool: "bookSeats",
+      input: { sessionId: shop.sessionId("wheel", 0), seats: 1 },
+    },
+  );
+  // Nobody knows what this one cost, so it can't look like it was free.
+  await ask("unknown", { say: "Hello.", unbilled: true });
+
+  const { rows } = await owner.query(
+    "select created_by from stores where id = $1",
+    [shop.store.id],
+  );
+  const stats = await getTraceStats(
+    { storeId: shop.store.id, userId: rows[0].created_by },
+    7,
+  );
+  expect(stats.conversations).toBe(3);
+  expect(stats.cost).toEqual({ conversations: 2, resolved: 1, usd: 0.00075 });
+  expect(costPerResolved(stats)).toBe(0.00075);
+  expect(stats.versions).toMatchObject([
+    { cachedInputTokens: 240, costUsd: 0.00075 },
+  ]);
+}, 20_000);
+
+test("small amounts of money stay readable", () => {
+  expect(dollars(0.0012345)).toBe("US$0.0012");
+  expect(dollars(0)).toBe("US$0");
+  expect(dollars(12.3)).toBe("US$12.30");
+  expect(dollars(null)).toBe("–");
+});

@@ -10,7 +10,7 @@ import {
 } from "@/data/traces";
 import { formatDate, formatTime } from "@/lib/format";
 import { requireOwner } from "@/lib/session";
-import { duration } from "@/lib/trace-text";
+import { costPerResolved, dollars, duration } from "@/lib/trace-text";
 import { traceFilter } from "@/lib/validation";
 
 type Props = PageProps<"/s/[store]/admin/agent">;
@@ -117,14 +117,20 @@ async function AgentOps({ params, searchParams }: Props) {
 }
 
 function Numbers({ stats }: { stats: TraceStats }) {
+  const cost = costPerResolved(stats);
   const numbers = [
     { value: stats.conversations, label: "Conversations" },
     { value: stats.withProblems, label: "Had a problem" },
     { value: duration(stats.medianMs), label: "Typical time to respond" },
+    {
+      // A single one costs a fraction of a cent.
+      value: dollars(cost === null ? null : cost * 1000),
+      label: "Per 1,000 resolved chats",
+    },
   ];
   return (
     <section aria-label={`Last ${statsDays} days`}>
-      <dl className="grid gap-4 sm:grid-cols-3">
+      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {numbers.map(({ value, label }) => (
           <div key={label} className="panel flex flex-col-reverse p-5">
             <dt className="mt-1 text-soft">{label}</dt>
@@ -136,6 +142,8 @@ function Numbers({ stats }: { stats: TraceStats }) {
         In the last {statsDays} days.
         {stats.runs >= 20 &&
           ` One response in 20 took longer than ${duration(stats.slowMs)}.`}
+        {stats.cost.resolved > 0 &&
+          ` The model cost ${dollars(stats.cost.usd)} in total, and ${stats.cost.resolved} of ${stats.cost.conversations} conversations ended with an answer.`}
       </p>
     </section>
   );

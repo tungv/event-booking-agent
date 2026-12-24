@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { AdminNav } from "@/components/admin-nav";
+import { AdminNav, AdminNavLink } from "@/components/admin-nav";
+import { getStoreContext } from "@/lib/session";
 
 type Props = LayoutProps<"/s/[store]/admin">;
 
@@ -14,10 +15,22 @@ export default function AdminLayout({ children, params }: Props) {
     <>
       <Suspense fallback={<div className="mb-8 h-10" />}>
         {params.then(({ store }) => (
-          <AdminNav base={`/s/${store}/admin`} />
+          <AdminNav base={`/s/${store}/admin`}>
+            <Suspense>
+              <OwnerLinks slug={store} />
+            </Suspense>
+          </AdminNav>
         ))}
       </Suspense>
       {children}
     </>
+  );
+}
+
+async function OwnerLinks({ slug }: { slug: string }) {
+  const { membership } = await getStoreContext(slug);
+  if (membership?.role !== "owner") return null;
+  return (
+    <AdminNavLink base={`/s/${slug}/admin`} path="/agent" label="AgentOps" />
   );
 }

@@ -36,6 +36,12 @@ export async function requireStaff(slug: string) {
   return { ...context, isOwner: role === "owner" };
 }
 
+export async function requireOwner(slug: string) {
+  const context = await requireStaff(slug);
+  if (!context.isOwner) notFound();
+  return context;
+}
+
 export async function currentProfile() {
   const user = await currentUser();
   if (!user) return null;

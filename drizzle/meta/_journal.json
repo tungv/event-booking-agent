@@ -22,6 +22,27 @@
       "when": 1797993627736,
       "tag": "0002_booking_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798031375302,
+      "tag": "0003_agent_traces",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798031375549,
+      "tag": "0004_agent_trace_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798032623384,
+      "tag": "0005_agent_traces_owner_only",
+      "breakpoints": true
     }
   ]
 }

@@ -49,7 +49,7 @@ export function SupportChat({
             </DrawerTitle>
             <DrawerDescription className="mt-1.5 text-sm leading-snug text-soft">
               Finds events and manages your bookings. It asks before it changes
-              anything.
+              anything. The store’s owner can read this chat.
             </DrawerDescription>
           </div>
           <DrawerClose className="btn btn-small">Close</DrawerClose>

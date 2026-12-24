@@ -1,0 +1,244 @@
+import Link from "next/link";
+import { Suspense } from "react";
+import { Blocks } from "@/components/skeleton";
+import { ProblemBadge, RunBadge } from "@/components/status";
+import {
+  type ConversationSummary,
+  getTraceStats,
+  listConversations,
+  type TraceStats,
+} from "@/data/traces";
+import { formatDate, formatTime } from "@/lib/format";
+import { requireOwner } from "@/lib/session";
+import { duration } from "@/lib/trace-text";
+import { traceFilter } from "@/lib/validation";
+
+type Props = PageProps<"/s/[store]/admin/agent">;
+
+export default function AgentOpsPage(props: Props) {
+  return (
+    <>
+      <h1 className="font-display text-3xl font-bold tracking-tight">
+        AgentOps
+      </h1>
+      <p className="mt-2 max-w-prose text-soft">
+        What customers asked the assistant, and what it did about it. Names,
+        email addresses, phone numbers and notes are left out. Only owners see
+        this.
+      </p>
+      <div className="mt-6">
+        <Suspense fallback={<Blocks count={4} height="h-28" />}>
+          <AgentOps {...props} />
+        </Suspense>
+      </div>
+    </>
+  );
+}
+
+const statsDays = 7;
+const listDays = 30;
+
+async function AgentOps({ params, searchParams }: Props) {
+  const { store: slug } = await params;
+  const { view, q } = traceFilter.parse(await searchParams);
+  const { store, tenant } = await requireOwner(slug);
+  const [conversations, stats] = await Promise.all([
+    listConversations(tenant, { view, search: q, days: listDays }),
+    getTraceStats(tenant, statsDays),
+  ]);
+  const base = `/s/${slug}/admin/agent`;
+  const search = q && `&q=${encodeURIComponent(q)}`;
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
+      <Numbers stats={stats} />
+      <section aria-labelledby="conversations">
+        <h2 id="conversations" className="font-display text-xl font-semibold">
+          Conversations
+        </h2>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <nav aria-label="Filter" className="mr-auto flex flex-wrap gap-2">
+            {(
+              [
+                ["all", "All"],
+                ["problems", "With a problem"],
+              ] as const
+            ).map(([option, label]) => (
+              <Link
+                key={option}
+                href={`${base}?view=${option}${search}`}
+                aria-current={option === view ? "page" : undefined}
+                className="btn btn-small aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-white"
+              >
+                {label}
+              </Link>
+            ))}
+          </nav>
+          <form action={base} className="flex gap-2">
+            <input type="hidden" name="view" value={view} />
+            <input
+              key={q}
+              type="search"
+              name="q"
+              defaultValue={q}
+              maxLength={200}
+              aria-label="Search messages, tools and errors"
+              placeholder="Message, tool or error"
+              className="field h-8 w-56 py-1 text-sm"
+            />
+            <button type="submit" className="btn btn-small">
+              Search
+            </button>
+          </form>
+        </div>
+        {conversations.length === 0 ? (
+          <p className="panel mt-5 p-6 text-soft">
+            {q
+              ? `Nothing in the last ${listDays} days matches “${q}”.`
+              : view === "problems"
+                ? `Nothing went wrong in the last ${listDays} days.`
+                : `Nobody has asked the assistant anything in the last ${listDays} days.`}
+          </p>
+        ) : (
+          <ul className="panel mt-5 divide-y divide-line">
+            {conversations.map((conversation) => (
+              <Row
+                key={conversation.id}
+                conversation={conversation}
+                href={`${base}/${conversation.id}`}
+                timeZone={store.timezone}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+      <Tools tools={stats.tools} />
+    </div>
+  );
+}
+
+function Numbers({ stats }: { stats: TraceStats }) {
+  const numbers = [
+    { value: stats.conversations, label: "Conversations" },
+    { value: stats.withProblems, label: "Had a problem" },
+    { value: duration(stats.medianMs), label: "Typical time to respond" },
+  ];
+  return (
+    <section aria-label={`Last ${statsDays} days`}>
+      <dl className="grid gap-4 sm:grid-cols-3">
+        {numbers.map(({ value, label }) => (
+          <div key={label} className="panel flex flex-col-reverse p-5">
+            <dt className="mt-1 text-soft">{label}</dt>
+            <dd className="font-display text-4xl font-bold">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 text-sm text-soft">
+        In the last {statsDays} days.
+        {stats.runs >= 20 &&
+          ` One response in 20 took longer than ${duration(stats.slowMs)}.`}
+      </p>
+    </section>
+  );
+}
+
+function Row({
+  conversation: c,
+  href,
+  timeZone,
+}: {
+  conversation: ConversationSummary;
+  href: string;
+  timeZone: string;
+}) {
+  return (
+    <li>
+      <Link
+        href={href}
+        className="group flex flex-wrap items-start gap-x-6 gap-y-2 px-5 py-4"
+      >
+        <span className="min-w-0 flex-1 basis-72">
+          <span className="line-clamp-2 font-medium group-hover:text-curtain">
+            {c.opening || "No message"}
+          </span>
+          <span className="mt-0.5 block text-sm text-soft">
+            {formatDate(c.lastAt, timeZone)}, {formatTime(c.lastAt, timeZone)}
+          </span>
+        </span>
+        <span className="flex flex-wrap gap-1.5">
+          {c.problems > 0 && <ProblemBadge count={c.problems} />}
+          <RunBadge status={c.status} />
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+const toolNames: Record<string, string> = {
+  searchEvents: "Search events",
+  getEventDetails: "Read an event",
+  listMyBookings: "Look up bookings",
+  bookSeats: "Book seats",
+  changeBooking: "Change a booking",
+  cancelBooking: "Cancel a booking",
+  requestRefund: "Ask for a refund",
+};
+
+function Tools({ tools }: Pick<TraceStats, "tools">) {
+  if (tools.length === 0) return null;
+  return (
+    <section aria-labelledby="tools">
+      <h2 id="tools" className="font-display text-xl font-semibold">
+        Tools
+      </h2>
+      <p className="mt-1 max-w-prose text-sm text-soft">
+        In the last {statsDays} days. “Refused” is a rule doing its job, like no
+        seats left. “Failed” is a fault to look into.
+      </p>
+      <div className="panel mt-4 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-left text-soft">
+            <tr className="border-b border-line [&>th]:px-5 [&>th]:py-3 [&>th]:font-medium">
+              <th scope="col">Tool</th>
+              <th scope="col" className="text-right">
+                Used
+              </th>
+              <th scope="col" className="text-right">
+                Refused
+              </th>
+              <th scope="col" className="text-right">
+                Failed
+              </th>
+              <th scope="col" className="text-right whitespace-nowrap">
+                Typical time
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {tools.map((tool) => (
+              <tr
+                key={`${tool.kind} ${tool.tool}`}
+                className="tabular-nums [&>td]:px-5 [&>td]:py-2.5 [&>td]:text-right [&>th]:px-5 [&>th]:py-2.5"
+              >
+                <th scope="row" className="text-left font-medium">
+                  {toolNames[tool.tool] ?? tool.tool}
+                  {tool.kind === "card" && (
+                    <span className="font-normal text-soft">
+                      {" "}
+                      (asking first)
+                    </span>
+                  )}
+                </th>
+                <td>{tool.calls}</td>
+                <td>{tool.refused}</td>
+                <td className={tool.failed ? "font-semibold text-fault" : ""}>
+                  {tool.failed}
+                </td>
+                <td className="whitespace-nowrap">{duration(tool.medianMs)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}

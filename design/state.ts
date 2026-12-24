@@ -269,6 +269,15 @@ export function expand(
       }
     }
 
+    const owner = people.find(([, { role }]) => role === "owner")?.[0];
+    if (owner) {
+      pages.push({
+        path: `${base}/admin/agent`,
+        as: owner,
+        shows: "back office, AgentOps; chat with the assistant to fill it",
+      });
+    }
+
     const hostIds = new Map<string, string>();
     const addHost = (host: { name: string; title: string; bio: string }) => {
       const id = idFor(storeId, "host", host.name);

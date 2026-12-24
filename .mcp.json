@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "doorlist-traces": {
+      "command": "bun",
+      "args": ["run", "--silent", "mcp:traces"]
+    }
+  }
+}

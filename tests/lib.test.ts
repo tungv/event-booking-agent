@@ -3,6 +3,7 @@ import { areaOf, mayEnter } from "@/lib/areas";
 import { buildIcs } from "@/lib/calendar";
 import { formatMoney, slugify, toMinor } from "@/lib/format";
 import { continueDates, dateAt, repeatDates, toRule } from "@/lib/repeat";
+import { search } from "@/lib/search";
 import {
   fromLocalInput,
   isTimeZone,
@@ -18,6 +19,7 @@ import {
   zoneNear,
   zones,
 } from "@/lib/time-zone-map";
+import { newSessionForm, sessionForm } from "@/lib/validation";
 
 describe("store time zones", () => {
   test.each([
@@ -112,6 +114,36 @@ describe("dates that repeat", () => {
   });
 });
 
+describe("sessions", () => {
+  const read = (form: typeof sessionForm, startsAt: string) => {
+    // As text, like a form sends them.
+    const values = { startsAt, duration: "90", capacity: "8" };
+    const result = form("Asia/Ho_Chi_Minh").safeParse(values);
+    return result.success ? result.data : result.error.issues[0].message;
+  };
+
+  test("are read where the store is", () => {
+    const session = {
+      startsAt: new Date("2097-01-08T12:00:00Z"),
+      endsAt: new Date("2097-01-08T13:30:00Z"),
+      capacity: 8,
+    };
+    expect(read(sessionForm, "2097-01-08T19:00")).toEqual(session);
+    expect(read(newSessionForm, "2097-01-08T19:00")).toEqual(session);
+  });
+
+  test.each(["", "T19:00", "2097-01-08T"])("need all of a date: %p", (half) => {
+    expect(read(sessionForm, half)).toBe("Pick a date and time.");
+    expect(read(newSessionForm, half)).toBe("Pick a date and time.");
+  });
+
+  test("can only be in the past if they already were", () => {
+    const past = "2020-01-08T19:00";
+    expect(read(newSessionForm, past)).toBe("Pick a time in the future.");
+    expect(read(sessionForm, past)).toMatchObject({ capacity: 8 });
+  });
+});
+
 test("money follows the currency's own decimals", () => {
   expect(toMinor(45.5, "AUD")).toBe(4550);
   expect(toMinor(350000, "VND")).toBe(350000);
@@ -122,6 +154,33 @@ test("money follows the currency's own decimals", () => {
 
 test("slugs handle Vietnamese", () => {
   expect(slugify("Phở & Đêm Sài Gòn!")).toBe("pho-dem-sai-gon");
+});
+
+describe("search", () => {
+  const titles = ["Phở from scratch", "Đêm nhạc", "A cast of clay", "Cà phê"];
+  const find = (query: string) => search(titles, query, (title) => title);
+
+  test.each([
+    ["pho", ["Phở from scratch"]],
+    ["PHỞ", ["Phở from scratch"]],
+    // The same letters, stored as separate accents.
+    ["phở".normalize("NFD"), ["Phở from scratch"]],
+    ["dem nhac", ["Đêm nhạc"]],
+    // Someone who types the accent means it, so this isn't "cast".
+    ["cà", ["Cà phê"]],
+    ["yoga", []],
+  ])("%s", (query, found) => {
+    expect(find(query)).toEqual(found);
+  });
+
+  test("puts the best match first", () => {
+    expect(find("a clay cast")[0]).toBe("A cast of clay");
+  });
+
+  test("has everything when there are no words", () => {
+    expect(find("")).toEqual(titles);
+    expect(find("?!")).toEqual(titles);
+  });
 });
 
 test("calendar files escape and fold text", () => {
@@ -142,6 +201,40 @@ test("calendar files escape and fold text", () => {
   for (const line of ics.split("\r\n")) {
     expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
   }
+});
+
+describe("dates that repeat", () => {
+  // 8 January 2027 is a Friday, and the second one of the month.
+  test.each([
+    ["day", 3, [], "2027-01-08 2027-01-09 2027-01-10"],
+    ["week", 3, [], "2027-01-08 2027-01-15 2027-01-22"],
+    // Tuesday is before Friday, so it starts the week after.
+    ["week", 4, [2, 5], "2027-01-08 2027-01-12 2027-01-15 2027-01-19"],
+    // Weeks end on Sunday.
+    ["fortnight", 4, [0, 1], "2027-01-08 2027-01-10 2027-01-18 2027-01-22"],
+    ["date", 3, [], "2027-01-08 2027-02-08 2027-03-08"],
+    ["weekday", 3, [], "2027-01-08 2027-02-12 2027-03-12"],
+  ] as const)("every %s, %i times, also on %j", (repeat, times, days, dates) => {
+    expect(repeatDates("2027-01-08", repeat, times, [...days])).toEqual(
+      dates.split(" "),
+    );
+  });
+
+  test("the end of the month", () => {
+    expect(repeatDates("2027-12-31", "date", 4)).toEqual([
+      "2027-12-31",
+      "2028-01-31",
+      "2028-02-29",
+      "2028-03-31",
+    ]);
+    // The fifth Friday, or else the last one.
+    expect(repeatDates("2027-01-29", "weekday", 4)).toEqual([
+      "2027-01-29",
+      "2027-02-26",
+      "2027-03-26",
+      "2027-04-30",
+    ]);
+  });
 });
 
 describe("what the proxy guards", () => {

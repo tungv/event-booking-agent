@@ -1,24 +1,18 @@
 "use client";
 
-import { useChat } from "@ai-sdk/react";
 import { Show } from "@clerk/nextjs";
-import {
-  Drawer,
-  DrawerBackdrop,
-  DrawerClose,
-  DrawerContent,
-  DrawerDescription,
-  DrawerTitle,
-  DrawerTrigger,
-} from "@ui-sdk/react/drawer";
-import {
-  DefaultChatTransport,
-  lastAssistantMessageIsCompleteWithApprovalResponses,
-} from "ai";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { usePathname, useSelectedLayoutSegment } from "next/navigation";
+import { Suspense } from "react";
 import type { SupportMessage } from "@/agent/support-agent";
+import {
+  type Answer,
+  ApprovalCard,
+  ChatSheet,
+  ChatTrigger,
+  Conversation,
+  Progress,
+} from "./chat";
 
 const suggestions = [
   "What’s coming up?",
@@ -33,36 +27,50 @@ export function SupportChat({
   slug: string;
   storeName: string;
 }) {
-  const [open, setOpen] = useState(false);
   return (
-    <Drawer side="end" open={open} onOpenChange={setOpen}>
-      <DrawerTrigger className="btn btn-primary fixed right-4 bottom-4 z-10 shadow-lg sm:right-6 sm:bottom-6">
-        Ask for help
-      </DrawerTrigger>
-      <DrawerBackdrop className="bg-ink/40" />
-      {/* Stays mounted, so closing the sheet doesn't lose the conversation. */}
-      <DrawerContent keepMounted className="chat-sheet">
-        <div className="flex items-start gap-4 border-b border-line px-5 py-4">
-          <div className="mr-auto">
-            <DrawerTitle className="font-display text-lg leading-tight font-semibold">
-              {storeName} assistant
-            </DrawerTitle>
-            <DrawerDescription className="mt-1.5 text-sm leading-snug text-soft">
-              Finds events and manages your bookings. It asks before it changes
-              anything.
-            </DrawerDescription>
-          </div>
-          <DrawerClose className="btn btn-small">Close</DrawerClose>
-        </div>
-        <Show when="signed-in">
-          <Conversation slug={slug} onNavigate={() => setOpen(false)} />
-        </Show>
-        <Show when="signed-out">
-          <SignInFirst />
-        </Show>
-      </DrawerContent>
-    </Drawer>
+    <ChatSheet
+      trigger={
+        // On some pages the segment isn't known until they're requested. This
+        // keeps the button in what's prerendered of them.
+        <Suspense fallback={<ChatTrigger>Ask for help</ChatTrigger>}>
+          <TriggerForCustomers />
+        </Suspense>
+      }
+      title={`${storeName} assistant`}
+      description="Finds events and manages your bookings. It asks before it changes anything. The store’s owner can read this chat."
+    >
+      {(close) => (
+        <>
+          <Show when="signed-in">
+            <Conversation<SupportMessage>
+              api={`/s/${slug}/support`}
+              greeting="What can I help you with?"
+              suggestions={suggestions}
+              failure="The assistant couldn’t answer. Your bookings are unchanged."
+              writes={[
+                "tool-bookSeats",
+                "tool-changeBooking",
+                "tool-cancelBooking",
+                "tool-requestRefund",
+              ]}
+              renderPart={(part, onAnswer) => (
+                <Part {...{ part, slug, onAnswer }} onNavigate={close} />
+              )}
+            />
+          </Show>
+          <Show when="signed-out">
+            <SignInFirst />
+          </Show>
+        </>
+      )}
+    </ChatSheet>
   );
+}
+
+/** The back office has an assistant of its own. See event-assistant.tsx. */
+function TriggerForCustomers() {
+  if (useSelectedLayoutSegment() === "admin") return null;
+  return <ChatTrigger>Ask for help</ChatTrigger>;
 }
 
 function SignInFirst() {
@@ -80,150 +88,6 @@ function SignInFirst() {
   );
 }
 
-const writes = new Set([
-  "tool-bookSeats",
-  "tool-changeBooking",
-  "tool-cancelBooking",
-  "tool-requestRefund",
-]);
-
-function Conversation({
-  slug,
-  onNavigate,
-}: {
-  slug: string;
-  onNavigate: () => void;
-}) {
-  const router = useRouter();
-  const [input, setInput] = useState("");
-  const end = useRef<HTMLDivElement>(null);
-  const [transport] = useState(
-    () =>
-      new DefaultChatTransport<SupportMessage>({ api: `/s/${slug}/support` }),
-  );
-  const {
-    messages,
-    sendMessage,
-    addToolApprovalResponse,
-    status,
-    error,
-    regenerate,
-  } = useChat<SupportMessage>({
-    transport,
-    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
-    onFinish: ({ message }) => {
-      const changed = message.parts.some(
-        (part) => writes.has(part.type) && "output" in part && part.output,
-      );
-      // The page behind the chat may be showing the booking that just changed.
-      if (changed) router.refresh();
-    },
-  });
-
-  const busy = status === "submitted" || status === "streaming";
-  const waiting = messages
-    .at(-1)
-    ?.parts.some((p) => "state" in p && p.state === "approval-requested");
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when they change
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [messages, status]);
-
-  function send(text: string) {
-    if (!text.trim() || busy || waiting) return;
-    sendMessage({ text });
-    setInput("");
-  }
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    send(input);
-  }
-
-  return (
-    <>
-      <div
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5 [&_p]:text-[0.9375rem] [&_p]:leading-normal"
-        aria-live="polite"
-        aria-busy={busy}
-      >
-        {messages.length === 0 && (
-          <div className="grid justify-items-start gap-2">
-            <p className="mb-1">What can I help you with?</p>
-            {suggestions.map((suggestion) => (
-              <button
-                key={suggestion}
-                type="button"
-                className="btn btn-small"
-                onClick={() => send(suggestion)}
-              >
-                {suggestion}
-              </button>
-            ))}
-          </div>
-        )}
-        {messages.map((message) => (
-          <div
-            key={message.id}
-            className={
-              message.role === "user"
-                ? "ml-10 self-end rounded-xl bg-ink px-3.5 py-2 text-white"
-                : "grid gap-3"
-            }
-          >
-            {message.parts.map((part, index) => (
-              <Part
-                // Parts have no id, and are only ever appended.
-                // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                key={index}
-                part={part}
-                slug={slug}
-                onNavigate={onNavigate}
-                onAnswer={(id, approved) =>
-                  addToolApprovalResponse({ id, approved })
-                }
-              />
-            ))}
-          </div>
-        ))}
-        {status === "submitted" && <p className="text-soft">Thinking…</p>}
-        {error && (
-          <div role="alert" className="grid justify-items-start gap-2">
-            <p>The assistant couldn’t answer. Your bookings are unchanged.</p>
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => regenerate()}
-            >
-              Try again
-            </button>
-          </div>
-        )}
-        <div ref={end} />
-      </div>
-      <form onSubmit={submit} className="flex gap-2 border-t border-line p-4">
-        <input
-          className="field"
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          aria-label="Message"
-          placeholder={waiting ? "Answer the question above first" : "Message"}
-          maxLength={2000}
-          autoComplete="off"
-        />
-        <button
-          type="submit"
-          className="btn btn-primary"
-          disabled={busy || waiting || !input.trim()}
-        >
-          Send
-        </button>
-      </form>
-    </>
-  );
-}
-
 function Part({
   part,
   slug,
@@ -233,14 +97,11 @@ function Part({
   part: SupportMessage["parts"][number];
   slug: string;
   onNavigate: () => void;
-  onAnswer: (approvalId: string, approved: boolean) => void;
+  onAnswer: Answer;
 }) {
   switch (part.type) {
-    case "text":
-      return <p className="whitespace-pre-wrap">{part.text}</p>;
-
     case "tool-searchEvents":
-      if (part.state !== "output-available") return <Progress part={part} />;
+      if (part.state !== "output-available") return <LookingUp part={part} />;
       if ("error" in part.output) return null;
       return (
         <ul className="grid gap-2">
@@ -264,7 +125,7 @@ function Part({
       );
 
     case "tool-listMyBookings":
-      if (part.state !== "output-available") return <Progress part={part} />;
+      if (part.state !== "output-available") return <LookingUp part={part} />;
       if ("error" in part.output) return null;
       return (
         <ul className="grid gap-2">
@@ -278,7 +139,7 @@ function Part({
 
     case "tool-getEventDetails":
       return part.state === "output-available" ? null : (
-        <Progress part={part} />
+        <LookingUp part={part} />
       );
 
     case "tool-bookSeats":
@@ -288,25 +149,13 @@ function Part({
       if (part.state === "approval-requested") {
         const { id, requestReason } = part.approval;
         return (
-          <div className="rounded-xl border-2 border-curtain p-4">
+          <ApprovalCard
+            confirm="Confirm"
+            dismiss="Don’t do it"
+            onAnswer={(approved) => onAnswer(id, approved)}
+          >
             <p className="font-medium">{requestReason}</p>
-            <div className="mt-3 flex gap-2">
-              <button
-                type="button"
-                className="btn btn-primary btn-small"
-                onClick={() => onAnswer(id, true)}
-              >
-                Confirm
-              </button>
-              <button
-                type="button"
-                className="btn btn-small"
-                onClick={() => onAnswer(id, false)}
-              >
-                Don’t do it
-              </button>
-            </div>
-          </div>
+          </ApprovalCard>
         );
       }
       if (part.state === "approval-responded") {
@@ -319,7 +168,7 @@ function Part({
       if (part.state === "output-denied") {
         return <p className="text-soft">Nothing was changed.</p>;
       }
-      if (part.state !== "output-available") return <Progress part={part} />;
+      if (part.state !== "output-available") return <LookingUp part={part} />;
       if ("error" in part.output) return null;
       return (
         <ul className="grid gap-2">
@@ -339,9 +188,8 @@ function Part({
   }
 }
 
-function Progress({ part }: { part: { state: string } }) {
-  if (part.state === "output-error") return null;
-  return <p className="text-soft">Looking that up…</p>;
+function LookingUp({ part }: { part: { state: string } }) {
+  return <Progress part={part}>Looking that up…</Progress>;
 }
 
 const statusLabel = {

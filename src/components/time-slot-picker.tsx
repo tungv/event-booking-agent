@@ -9,6 +9,7 @@ import {
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { useId, useState } from "react";
 import { locale } from "@/lib/format";
+import { mostBooked } from "@/lib/repeat";
 import { CalendarMonth } from "./calendar-month";
 import { FieldNote } from "./form";
 import { SeatsLeft } from "./status";
@@ -200,6 +201,8 @@ function MoreDates({
         <p className="px-3 pt-2.5 text-[0.8125rem] text-soft">
           The same seats on each date. You get a booking for every one, so you
           can still change or cancel them separately.
+          {open.length >= mostBooked &&
+            ` You can book ${mostBooked} dates at once.`}
         </p>
         <CheckboxGroup
           name={name}
@@ -209,7 +212,8 @@ function MoreDates({
           aria-labelledby={`${id}-label`}
           className="grid gap-0 py-1.5"
         >
-          {open.length > 1 && (
+          {/* Together with the date they picked first, that's one more. */}
+          {open.length > 1 && open.length < mostBooked && (
             // biome-ignore lint/a11y/noLabelWithoutControl: Checkbox is one
             <label className="flex items-center gap-3 px-3 py-1.5 font-medium">
               <Checkbox parent>

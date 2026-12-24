@@ -1,0 +1,335 @@
+import { and, asc, count, desc, eq, gte, type SQL, sql } from "drizzle-orm";
+import { type Tenant, type Tx, withTenant } from "@/db/client";
+import {
+  type AgentRunStatus,
+  agentConversations,
+  agentRuns,
+  agentSteps,
+} from "@/db/schema";
+
+type StoreTenant = Tenant & { storeId: string };
+
+// ---------------------------------------------------------------------------
+// Writing, as the customer the assistant is working for
+
+export type NewStep = Omit<
+  typeof agentSteps.$inferInsert,
+  "id" | "storeId" | "runId"
+>;
+
+export async function startRun(
+  tenant: StoreTenant,
+  conversation: { accountId: string; chatId: string },
+  run: { id: string; model: string; release: string; startedAt: Date },
+  steps: NewStep[],
+) {
+  const { storeId } = tenant;
+  await withTenant(tenant, async (tx) => {
+    await tx
+      .insert(agentConversations)
+      .values({ storeId, ...conversation })
+      .onConflictDoNothing();
+    const [{ id }] = await tx
+      .select({ id: agentConversations.id })
+      .from(agentConversations)
+      .where(
+        and(
+          eq(agentConversations.storeId, storeId),
+          eq(agentConversations.accountId, conversation.accountId),
+          eq(agentConversations.chatId, conversation.chatId),
+        ),
+      );
+    await tx.insert(agentRuns).values({ ...run, storeId, conversationId: id });
+    await insertSteps(tx, storeId, run.id, steps);
+  });
+}
+
+export async function addStep(
+  tenant: StoreTenant,
+  runId: string,
+  step: NewStep,
+) {
+  await withTenant(tenant, (tx) =>
+    insertSteps(tx, tenant.storeId, runId, [step]),
+  );
+}
+
+async function insertSteps(
+  tx: Tx,
+  storeId: string,
+  runId: string,
+  steps: NewStep[],
+) {
+  if (steps.length === 0) return;
+  await tx
+    .insert(agentSteps)
+    .values(steps.map((step) => ({ ...step, storeId, runId })));
+}
+
+export async function endRun(
+  tenant: StoreTenant,
+  runId: string,
+  end: { status: Exclude<AgentRunStatus, "running">; error: string },
+) {
+  await withTenant(tenant, (tx) =>
+    tx
+      .update(agentRuns)
+      .set({ ...end, endedAt: new Date() })
+      .where(
+        and(eq(agentRuns.storeId, tenant.storeId), eq(agentRuns.id, runId)),
+      ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Reading, for the back office and the MCP server. Row-level security shows
+// owners their store's conversations, and anyone else only their own. Nothing
+// here says who the customer is: a booking's reference leads to them if needed.
+
+/** A run whose function was killed never got to say how it ended. */
+export type RunStatus = AgentRunStatus | "lost";
+
+// Well past the route's maxDuration, so it can't still be going.
+const isLost = sql`(${agentRuns.status} = 'running' and ${agentRuns.startedAt} < now() - interval '5 minutes')`;
+const runStatus = sql<RunStatus>`case when ${isLost} then 'lost' else ${agentRuns.status}::text end`;
+const badRun = sql`(${agentRuns.status} in ('failed', 'step_limit', 'token_limit') or ${isLost})`;
+const badStep = sql`${agentSteps.status} = 'failed'`;
+
+const since = (days: number) =>
+  gte(agentRuns.startedAt, sql`now() - make_interval(days => ${days})`);
+const milliseconds = sql`extract(epoch from ${agentRuns.endedAt} - ${agentRuns.startedAt}) * 1000`;
+const percentile = (at: number, of: SQL | typeof agentSteps.durationMs) =>
+  sql<
+    number | null
+  >`(percentile_cont(${sql.raw(String(at))}) within group (order by ${of}))::int`;
+
+export type ConversationView = "problems" | "all";
+
+export async function listConversations(
+  tenant: StoreTenant,
+  {
+    view = "all",
+    days = 30,
+    limit = 100,
+    search = "",
+  }: {
+    view?: ConversationView;
+    days?: number;
+    limit?: number;
+    search?: string;
+  } = {},
+) {
+  // A run that failed because of a step is one problem, not two.
+  const problems = sql<number>`(count(distinct ${agentRuns.id}) filter (where ${badRun})
+    + count(*) filter (where ${badStep} and not ${badRun}))::int`;
+  const said = sql`${agentSteps.output} ->> 'text'`;
+  const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+  return withTenant(tenant, (tx) =>
+    tx
+      .select({
+        id: agentConversations.id,
+        opening: sql<string>`coalesce((array_agg(${said} order by ${agentRuns.startedAt}, ${agentSteps.position})
+          filter (where ${agentSteps.kind} = 'customer' and ${said} <> ''))[1], '')`,
+        lastAt: sql`max(${agentRuns.startedAt})`.mapWith(agentRuns.startedAt),
+        status: sql<RunStatus>`(array_agg(${runStatus} order by ${agentRuns.startedAt} desc))[1]`,
+        runs: sql<number>`count(distinct ${agentRuns.id})::int`,
+        problems,
+        tokens: sql<number>`coalesce(sum(${agentSteps.inputTokens} + ${agentSteps.outputTokens}), 0)::int`,
+      })
+      .from(agentRuns)
+      .innerJoin(
+        agentConversations,
+        eq(agentConversations.id, agentRuns.conversationId),
+      )
+      .leftJoin(agentSteps, eq(agentSteps.runId, agentRuns.id))
+      .where(and(eq(agentRuns.storeId, tenant.storeId), since(days)))
+      .groupBy(agentConversations.id)
+      .having(
+        and(
+          view === "problems" ? sql`${problems} > 0` : undefined,
+          search
+            ? sql`bool_or(${said} ilike ${pattern} or ${agentSteps.error} ilike ${pattern} or ${agentRuns.error} ilike ${pattern} or ${agentSteps.tool} ilike ${pattern})`
+            : undefined,
+        ),
+      )
+      .orderBy(desc(sql`max(${agentRuns.startedAt})`))
+      .limit(limit),
+  );
+}
+
+export type ConversationSummary = Awaited<
+  ReturnType<typeof listConversations>
+>[number];
+
+export async function getConversation(tenant: StoreTenant, id: string) {
+  return withTenant(tenant, async (tx) => {
+    const [conversation] = await tx
+      .select({
+        id: agentConversations.id,
+        createdAt: agentConversations.createdAt,
+      })
+      .from(agentConversations)
+      .where(
+        and(
+          eq(agentConversations.storeId, tenant.storeId),
+          eq(agentConversations.id, id),
+        ),
+      );
+    if (!conversation) return null;
+    const runs = await tx
+      .select({
+        id: agentRuns.id,
+        status: runStatus,
+        model: agentRuns.model,
+        release: agentRuns.release,
+        error: agentRuns.error,
+        startedAt: agentRuns.startedAt,
+        endedAt: agentRuns.endedAt,
+      })
+      .from(agentRuns)
+      .where(eq(agentRuns.conversationId, id))
+      .orderBy(asc(agentRuns.startedAt));
+    const steps = await tx
+      .select({
+        id: agentSteps.id,
+        runId: agentSteps.runId,
+        kind: agentSteps.kind,
+        status: agentSteps.status,
+        tool: agentSteps.tool,
+        toolCallId: agentSteps.toolCallId,
+        input: agentSteps.input,
+        output: agentSteps.output,
+        error: agentSteps.error,
+        startedAt: agentSteps.startedAt,
+        durationMs: agentSteps.durationMs,
+        inputTokens: agentSteps.inputTokens,
+        cachedInputTokens: agentSteps.cachedInputTokens,
+        outputTokens: agentSteps.outputTokens,
+        costUsd: agentSteps.costUsd,
+      })
+      .from(agentSteps)
+      .innerJoin(agentRuns, eq(agentRuns.id, agentSteps.runId))
+      .where(eq(agentRuns.conversationId, id))
+      .orderBy(asc(agentSteps.position));
+    return {
+      ...conversation,
+      runs: runs.map((run) => ({
+        ...run,
+        steps: steps.filter((step) => step.runId === run.id),
+      })),
+    };
+  });
+}
+
+export type Conversation = NonNullable<
+  Awaited<ReturnType<typeof getConversation>>
+>;
+export type Run = Conversation["runs"][number];
+export type Step = Run["steps"][number];
+
+/** What to compare before and after changing the assistant. */
+export async function getTraceStats(tenant: StoreTenant, days: number) {
+  const recent = and(eq(agentRuns.storeId, tenant.storeId), since(days));
+  return withTenant(tenant, async (tx) => {
+    const [totals] = await tx
+      .select({
+        conversations: sql<number>`count(distinct ${agentRuns.conversationId})::int`,
+        // Also counts a step that failed in a run that ended well. The run's id is
+        // spelled out, since Drizzle's bare "id" would mean the step's in there.
+        withProblems: sql<number>`count(distinct ${agentRuns.conversationId}) filter (
+          where ${badRun} or exists (
+            select 1 from agent_steps s where s.run_id = agent_runs.id and s.status = 'failed'
+          ))::int`,
+        runs: count(),
+        medianMs: percentile(0.5, milliseconds),
+        slowMs: percentile(0.95, milliseconds),
+      })
+      .from(agentRuns)
+      .where(recent);
+    // What a model call cost is unknown before it was recorded, and for models
+    // outside AI Gateway. Such a conversation would look cheap, so it's left out.
+    const spent = tx
+      .select({
+        cost: sql<number>`sum(${agentSteps.costUsd})`.as("cost"),
+        resolved:
+          sql<boolean>`(array_agg(${runStatus} order by ${agentRuns.startedAt} desc))[1] = 'answered'`.as(
+            "resolved",
+          ),
+      })
+      .from(agentRuns)
+      .innerJoin(agentSteps, eq(agentSteps.runId, agentRuns.id))
+      .where(and(recent, eq(agentSteps.kind, "model")))
+      .groupBy(agentRuns.conversationId)
+      .having(
+        sql`bool_and(${agentSteps.costUsd} is not null) filter (where ${agentSteps.status} = 'ok')`,
+      )
+      .as("spent");
+    const [cost] = await tx
+      .select({
+        conversations: count(),
+        resolved: sql<number>`count(*) filter (where ${spent.resolved})::int`,
+        usd: sql<number>`coalesce(sum(${spent.cost}), 0)::float8`,
+      })
+      .from(spent);
+    const endings = await tx
+      .select({ status: runStatus, runs: count() })
+      .from(agentRuns)
+      .where(recent)
+      .groupBy(sql`1`)
+      .orderBy(desc(count()));
+    const tools = await tx
+      .select({
+        tool: agentSteps.tool,
+        kind: agentSteps.kind,
+        calls: count(),
+        refused: sql<number>`count(*) filter (where ${agentSteps.status} = 'refused')::int`,
+        failed: sql<number>`count(*) filter (where ${badStep})::int`,
+        medianMs: percentile(0.5, agentSteps.durationMs),
+        slowMs: percentile(0.95, agentSteps.durationMs),
+      })
+      .from(agentSteps)
+      .innerJoin(agentRuns, eq(agentRuns.id, agentSteps.runId))
+      .where(and(recent, sql`${agentSteps.kind} in ('tool', 'card')`))
+      .groupBy(agentSteps.tool, agentSteps.kind)
+      .orderBy(desc(count()));
+    const versions = await tx
+      .select({
+        release: agentRuns.release,
+        model: agentRuns.model,
+        firstAt: sql`min(${agentRuns.startedAt})`.mapWith(agentRuns.startedAt),
+        runs: sql<number>`count(distinct ${agentRuns.id})::int`,
+        badRuns: sql<number>`(count(distinct ${agentRuns.id}) filter (where ${badRun} or ${badStep}))::int`,
+        inputTokens: sql<number>`coalesce(sum(${agentSteps.inputTokens}), 0)::int`,
+        cachedInputTokens: sql<
+          number | null
+        >`sum(${agentSteps.cachedInputTokens})::int`,
+        outputTokens: sql<number>`coalesce(sum(${agentSteps.outputTokens}), 0)::int`,
+        costUsd: sql<number | null>`sum(${agentSteps.costUsd})::float8`,
+      })
+      .from(agentRuns)
+      .leftJoin(agentSteps, eq(agentSteps.runId, agentRuns.id))
+      .where(recent)
+      .groupBy(agentRuns.release, agentRuns.model)
+      .orderBy(desc(sql`min(${agentRuns.startedAt})`));
+    const firstLine = sql<string>`split_part(${agentSteps.error}, E'\n', 1)`;
+    const errors = await tx
+      .select({
+        tool: agentSteps.tool,
+        kind: agentSteps.kind,
+        status: agentSteps.status,
+        error: firstLine,
+        times: count(),
+        // The latest one, as somewhere to start reading.
+        conversationId: sql<string>`(array_agg(${agentRuns.conversationId} order by ${agentSteps.startedAt} desc))[1]`,
+      })
+      .from(agentSteps)
+      .innerJoin(agentRuns, eq(agentRuns.id, agentSteps.runId))
+      .where(and(recent, sql`${agentSteps.status} in ('failed', 'refused')`))
+      .groupBy(agentSteps.tool, agentSteps.kind, agentSteps.status, sql`4`)
+      .orderBy(desc(count()))
+      .limit(20);
+    return { ...totals, cost, endings, tools, versions, errors };
+  });
+}
+
+export type TraceStats = Awaited<ReturnType<typeof getTraceStats>>;

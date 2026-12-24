@@ -1,6 +1,6 @@
 import type { Rubric } from "./judge";
 import type { Check, Run } from "./types";
-import type { BookingState, EventKey } from "./world";
+import type { BookingState, EventKey, EventState } from "./world";
 
 type Expected = Pick<BookingState, "event" | "session" | "seats" | "status"> & {
   payment?: BookingState["payment"];
@@ -21,6 +21,32 @@ export function bookingsAre(run: Run, expected: Expected[]): Check {
   const [want, got] = [list(expected), list(actual)];
   return {
     name: expected.length > 0 ? `bookings: ${want}` : "nothing was booked",
+    pass: want === got,
+    detail: `got ${got || "none"}`,
+  };
+}
+
+type ExpectedEvent = Pick<EventState, "priceMinor" | "status" | "sessions"> & {
+  hosts?: string[];
+};
+
+/** Compares every event that's new. What it says is for other checks. */
+export function createdAre(run: Run, expected: ExpectedEvent[]): Check {
+  const list = (all: ExpectedEvent[]) =>
+    all
+      .map(({ priceMinor, status, hosts = [], sessions }) =>
+        [
+          `₫${priceMinor}`,
+          status,
+          hosts.length > 0 ? `with ${hosts.join(" and ")}` : "without hosts",
+          ...sessions.map((s) => `${s.startsAt} ${s.minutes}min ×${s.seats}`),
+        ].join(" "),
+      )
+      .sort()
+      .join(", ");
+  const [want, got] = [list(expected), list(run.created)];
+  return {
+    name: expected.length > 0 ? `created: ${want}` : "nothing was created",
     pass: want === got,
     detail: `got ${got || "none"}`,
   };

@@ -34,12 +34,13 @@ import { counted, toMinor } from "@/lib/format";
 import { maxUploadBytes, mediaTypes } from "@/lib/media";
 import { toRule } from "@/lib/repeat";
 import { requireStaff } from "@/lib/session";
-import { fromLocalInput, toLocalInput } from "@/lib/time";
+import { toLocalInput } from "@/lib/time";
 import {
   cancelSessionForm,
   eventForm,
   hostForm,
   id,
+  newSessionForm,
   reasonForm,
   repeatForm,
   roleForm,
@@ -73,8 +74,8 @@ export async function createEventAction(
     // Staff can leave the date empty, and add sessions later.
     const sessions =
       form.get("startsAt") || form.get("repeat")
-        ? readNewSessions(form, store.timezone)
-        : undefined;
+        ? [readNewSessions(form, store.timezone)]
+        : [];
     const eventId = await createEvent(tenant, values, hostIds, sessions);
     updateTag(tags.storeEvents(store.id));
     redirect(eventPath(slug, eventId));
@@ -126,30 +127,12 @@ export async function deleteEventAction(
   });
 }
 
-function readSession(form: FormData, timeZone: string) {
-  const { startsAt, duration, capacity } = parseForm(sessionForm, form);
-  const start = fromLocalInput(startsAt, timeZone);
-  if (Number.isNaN(start.getTime())) {
-    throw new InvalidForm({ startsAt: "Pick a date and time." });
-  }
-  const end = new Date(start.getTime() + duration * 60_000);
-  return { startsAt: start, endsAt: end, capacity };
-}
-
-function readUpcomingSession(form: FormData, timeZone: string) {
-  const session = readSession(form, timeZone);
-  if (session.startsAt.getTime() < Date.now()) {
-    throw new InvalidForm({ startsAt: "Pick a time in the future." });
-  }
-  return session;
-}
-
 function readSeries(
   form: FormData,
   timeZone: string,
   { repeat, times }: Pick<SeriesValues, "repeat" | "times">,
 ): SeriesValues {
-  const first = readUpcomingSession(form, timeZone);
+  const first = parseForm(newSessionForm(timeZone), form);
   const [date, startTime] = toLocalInput(first.startsAt, timeZone).split("T");
   return {
     ...toRule(date, repeat, weekdays.parse(form.getAll("weekdays"))),
@@ -164,7 +147,7 @@ function readSeries(
 function readNewSessions(form: FormData, timeZone: string) {
   return form.get("repeat")
     ? readSeries(form, timeZone, parseForm(repeatForm, form))
-    : readUpcomingSession(form, timeZone);
+    : parseForm(newSessionForm(timeZone), form);
 }
 
 export async function addSessionAction(
@@ -195,7 +178,7 @@ export async function updateSessionAction(
   return runAction(state, form, async () => {
     const { store, tenant } = await requireStaff(slug);
     if (!form.get("later")) {
-      const values = readSession(form, store.timezone);
+      const values = parseForm(sessionForm(store.timezone), form);
       await updateSession(tenant, id.parse(sessionId), values);
       updateTag(tags.storeEvents(store.id));
       return "Session saved.";

@@ -4,7 +4,7 @@
  */
 import { mkdir } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { gateway, generateText } from "ai";
+import { generateText } from "ai";
 import { defaultModel } from "@/agent/model";
 import { pool, runTrial } from "./harness";
 import { askJudge, type Rubric, rubrics, transcript } from "./judge";
@@ -96,7 +96,6 @@ async function evaluate(): Promise<boolean> {
   const [repeat, concurrency] = [number("repeat"), number("concurrency")];
   const minimum = number("min-pass") / 100;
   await Promise.all([...models, options.judge].map(preflight));
-  const catalog = await gateway.getAvailableModels().catch(() => undefined);
 
   const storeIds: string[] = [];
   const summaries = [];
@@ -127,15 +126,7 @@ async function evaluate(): Promise<boolean> {
         }),
       );
       const trials = await pool(jobs, concurrency);
-      const pricing = catalog?.models.find(({ id }) => id === model)?.pricing;
-      const summary = summarize(
-        model,
-        selected,
-        trials,
-        pricing
-          ? { input: Number(pricing.input), output: Number(pricing.output) }
-          : undefined,
-      );
+      const summary = summarize(model, selected, trials);
       printTrials(selected, trials, options.verbose);
       summaries.push(summary);
 

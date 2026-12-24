@@ -6,6 +6,8 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
+  numeric,
   pgEnum,
   pgPolicy,
   pgRole,
@@ -71,6 +73,29 @@ export const paymentStatus = pgEnum("payment_status", [
   "refund_requested",
   "refunded",
   "refund_declined",
+]);
+
+/** How a run of the assistant ended, as far as the customer is concerned. */
+export const agentRunStatus = pgEnum("agent_run_status", [
+  "running",
+  "answered",
+  "waiting",
+  "step_limit",
+  "token_limit",
+  "failed",
+  "left",
+]);
+export const agentStepKind = pgEnum("agent_step_kind", [
+  "customer",
+  "model",
+  "card",
+  "tool",
+]);
+export const agentStepStatus = pgEnum("agent_step_status", [
+  "ok",
+  "refused",
+  "failed",
+  "unfinished",
 ]);
 
 const createdAt = timestamp("created_at", { withTimezone: true })
@@ -418,6 +443,144 @@ export const bookings = pgTable(
   ],
 );
 
+/**
+ * Traces of the assistant. The server writes them as the customer it's working
+ * for, so these policies let someone add to their own conversation and nothing
+ * else. 0004_agent_trace_rules.sql takes away editing and deleting.
+ */
+export const agentConversations = pgTable(
+  "agent_conversations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    accountId: uuid("account_id").notNull(),
+    // Made up by the browser, so it only means something within one account.
+    chatId: text("chat_id").notNull(),
+    createdAt,
+  },
+  (t) => [
+    unique("agent_conversations_store_id_id").on(t.storeId, t.id),
+    unique("agent_conversations_chat").on(t.storeId, t.accountId, t.chatId),
+    foreignKey({
+      name: "agent_conversations_account_fk",
+      columns: [t.storeId, t.accountId],
+      foreignColumns: [storeAccounts.storeId, storeAccounts.id],
+    }).onDelete("cascade"),
+    // What people write to an assistant can be about anything, so only owners
+    // read it. Runs and steps are visible when their conversation is.
+    pgPolicy("agent_conversations_read", {
+      for: "select",
+      to: appUser,
+      using: sql`${inStore} and (account_id = ${currentAccount} or ${isOwner})`,
+    }),
+    pgPolicy("agent_conversations_start_own", {
+      for: "insert",
+      to: appUser,
+      withCheck: sql`${inStore} and account_id = ${currentAccount}`,
+    }),
+  ],
+);
+
+const inOwnConversation = sql`exists (
+  select 1 from agent_conversations c
+  where c.id = conversation_id and c.account_id = ${currentAccount}
+)`;
+
+/** One request to the assistant. Confirming a card starts another. */
+export const agentRuns = pgTable(
+  "agent_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    conversationId: uuid("conversation_id").notNull(),
+    status: agentRunStatus("status").notNull().default("running"),
+    model: text("model").notNull(),
+    /** The commit that was deployed, so a change in behavior has a cause. */
+    release: text("release").notNull().default(""),
+    error: text("error").notNull().default(""),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+  },
+  (t) => [
+    unique("agent_runs_store_id_id").on(t.storeId, t.id),
+    foreignKey({
+      name: "agent_runs_conversation_fk",
+      columns: [t.storeId, t.conversationId],
+      foreignColumns: [agentConversations.storeId, agentConversations.id],
+    }).onDelete("cascade"),
+    index("agent_runs_conversation").on(t.storeId, t.conversationId),
+    index("agent_runs_started").on(t.storeId, t.startedAt),
+    // The subquery runs under the caller's own policies.
+    pgPolicy("agent_runs_read", {
+      for: "select",
+      to: appUser,
+      using: sql`${inStore} and exists (select 1 from agent_conversations c where c.id = conversation_id)`,
+    }),
+    pgPolicy("agent_runs_start_own", {
+      for: "insert",
+      to: appUser,
+      withCheck: sql`${inStore} and ${inOwnConversation}`,
+    }),
+    // Once it has ended, nobody can change how.
+    pgPolicy("agent_runs_end_own", {
+      for: "update",
+      to: appUser,
+      using: sql`${inStore} and status = 'running' and ${inOwnConversation}`,
+      withCheck: sql`${inStore} and ${inOwnConversation}`,
+    }),
+  ],
+);
+
+/** Something that happened during a run, in the order it started. */
+export const agentSteps = pgTable(
+  "agent_steps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    position: integer("position").notNull(),
+    kind: agentStepKind("kind").notNull(),
+    /** "refused" is a rule doing its job. "failed" is a fault to look into. */
+    status: agentStepStatus("status").notNull().default("ok"),
+    tool: text("tool").notNull().default(""),
+    toolCallId: text("tool_call_id").notNull().default(""),
+    input: jsonb("input"),
+    output: jsonb("output"),
+    error: text("error").notNull().default(""),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    durationMs: integer("duration_ms").notNull().default(0),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    /** The part of the input that was cheaper. Null if nobody said. */
+    cachedInputTokens: integer("cached_input_tokens"),
+    /** What the call was billed at. Null isn't free: it means nobody said. */
+    costUsd: numeric("cost_usd", { precision: 14, scale: 10, mode: "number" }),
+  },
+  (t) => [
+    unique("agent_steps_run_position").on(t.runId, t.position),
+    foreignKey({
+      name: "agent_steps_run_fk",
+      columns: [t.storeId, t.runId],
+      foreignColumns: [agentRuns.storeId, agentRuns.id],
+    }).onDelete("cascade"),
+    pgPolicy("agent_steps_read", {
+      for: "select",
+      to: appUser,
+      using: sql`${inStore} and exists (select 1 from agent_runs r where r.id = run_id)`,
+    }),
+    pgPolicy("agent_steps_add_own", {
+      for: "insert",
+      to: appUser,
+      withCheck: sql`${inStore} and exists (
+        select 1 from agent_runs r
+        join agent_conversations c on c.id = r.conversation_id
+        where r.id = run_id and r.status = 'running'
+          and c.account_id = ${currentAccount}
+      )`,
+    }),
+  ],
+);
+
 export const eventsRelations = relations(events, ({ many }) => ({
   media: many(eventMedia),
   hosts: many(eventHosts),
@@ -467,3 +630,6 @@ export type Role = (typeof accountRole.enumValues)[number];
 export type BookingStatus = (typeof bookingStatus.enumValues)[number];
 export type PaymentStatus = (typeof paymentStatus.enumValues)[number];
 export type EventStatus = (typeof eventStatus.enumValues)[number];
+export type AgentRunStatus = (typeof agentRunStatus.enumValues)[number];
+export type AgentStepKind = (typeof agentStepKind.enumValues)[number];
+export type AgentStepStatus = (typeof agentStepStatus.enumValues)[number];

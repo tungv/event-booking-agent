@@ -1,6 +1,6 @@
 import type { LanguageModel } from "ai";
 import { invariants } from "./checks";
-import { converse, type Usage } from "./driver";
+import { converse, noUsage, type Usage } from "./driver";
 import { describeError } from "./patient";
 import type { Check, Run, Scenario, Turn } from "./types";
 import { createWorld } from "./world";
@@ -44,7 +44,7 @@ export async function runTrial(
       outcome: "error",
       checks: [],
       turns: [],
-      usage: { input: 0, output: 0, calls: 0 },
+      usage: noUsage,
       seconds: 0,
       error: describeError(cause),
     };
@@ -61,12 +61,18 @@ async function run(scenario: Scenario, options: Options): Promise<Trial> {
     waited += seconds;
     options.onWait?.(scenario, seconds);
   });
-  const { turns, usage } = await converse(world, model, scenario.script(world));
+  const { turns, usage } = await converse(
+    scenario.suite,
+    world,
+    model,
+    scenario.script(world),
+  );
   const seconds = (performance.now() - started) / 1000 - waited;
   const result: Run = {
     world,
     turns,
     bookings: await world.bookings(),
+    created: await world.created(),
     judge: options.judge,
   };
   const checks = [

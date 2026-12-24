@@ -273,12 +273,12 @@ async function insertSessions(
   return times;
 }
 
-/** With its first session or series, if there is one. Saves all of it or nothing. */
+/** With its first sessions and series, if there are any. Saves everything or nothing. */
 export async function createEvent(
   tenant: StoreTenant,
   values: EventValues,
   hostIds: string[],
-  sessions?: SessionValues | SeriesValues,
+  sessions: (SessionValues | SeriesValues)[] = [],
 ): Promise<string> {
   return withTenant(tenant, async (tx) => {
     const [event] = await tx
@@ -286,7 +286,9 @@ export async function createEvent(
       .values({ ...values, storeId: tenant.storeId })
       .returning({ id: events.id });
     await assignHosts(tx, tenant.storeId, event.id, hostIds);
-    if (sessions) await insertSessions(tx, tenant.storeId, event.id, sessions);
+    for (const values of sessions) {
+      await insertSessions(tx, tenant.storeId, event.id, values);
+    }
     return event.id;
   });
 }

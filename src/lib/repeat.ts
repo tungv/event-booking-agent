@@ -8,8 +8,10 @@ export const repeats = {
 } as const;
 export type Repeat = keyof typeof repeats;
 
-/** A year of weekly sessions. Nobody can add, or book, more at once. */
-export const mostDates = 52;
+/** More than two years of weekly sessions. Nobody can add more at once. */
+export const mostDates = 120;
+/** A year of weekly sessions. Nobody can book more at once. */
+export const mostBooked = 52;
 
 const day = 24 * 60 * 60 * 1000;
 

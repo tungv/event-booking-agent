@@ -1,0 +1,1 @@
+ALTER POLICY "agent_conversations_read" ON "agent_conversations" TO app_user USING (store_id = (select app.current_store_id()) and (account_id = (select app.current_account_id()) or (select app.is_owner())));

@@ -26,15 +26,43 @@
     {
       "idx": 3,
       "version": "7",
-      "when": 1798126069116,
-      "tag": "0003_repeating_sessions",
+      "when": 1798031375302,
+      "tag": "0003_agent_traces",
       "breakpoints": true
     },
     {
       "idx": 4,
       "version": "7",
-      "when": 1798126069367,
-      "tag": "0004_repeating_rules",
+      "when": 1798031375549,
+      "tag": "0004_agent_trace_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798032623384,
+      "tag": "0005_agent_traces_owner_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798099234805,
+      "tag": "0006_agent_step_cost",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798127270126,
+      "tag": "0007_repeating_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798127270385,
+      "tag": "0008_repeating_rules",
       "breakpoints": true
     }
   ]

@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { bookingViews, staffIntents } from "@/data/bookings-shared";
 import { slugify } from "./format";
-import { mostDates, type Repeat, repeats } from "./repeat";
-import { isTimeZone } from "./time";
+import { mostBooked, mostDates, type Repeat, repeats } from "./repeat";
+import { fromLocalInput, isTimeZone } from "./time";
 
 export const currencies = [
   "AUD",
@@ -57,19 +57,38 @@ export const eventForm = z
     message: "Use at least 2 letters or numbers.",
   });
 
-export const sessionForm = z.object({
-  startsAt: z.string().min(1, "Pick a date and time."),
-  duration: z.coerce
-    .number("Enter minutes.")
-    .int("Use whole minutes.")
-    .min(5, "At least 5 minutes.")
-    .max(60 * 24 * 14, "At most two weeks."),
-  capacity: z.coerce
-    .number("Enter a number.")
-    .int("Use a whole number.")
-    .min(1, "At least 1 seat.")
-    .max(10_000, "At most 10,000 seats."),
-});
+/** `startsAt` is the time on the clock in `timeZone`, like "2027-01-08T19:00". */
+export const sessionForm = (timeZone: string) =>
+  z
+    .object({
+      startsAt: z
+        .string()
+        .transform((value) => fromLocalInput(value, timeZone))
+        .refine((date) => !Number.isNaN(date.getTime()), {
+          message: "Pick a date and time.",
+        }),
+      duration: z.coerce
+        .number("Enter minutes.")
+        .int("Use whole minutes.")
+        .min(5, "At least 5 minutes.")
+        .max(60 * 24 * 14, "At most two weeks."),
+      capacity: z.coerce
+        .number("Enter a number.")
+        .int("Use a whole number.")
+        .min(1, "At least 1 seat.")
+        .max(10_000, "At most 10,000 seats."),
+    })
+    .transform(({ startsAt, duration, capacity }) => ({
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + duration * 60_000),
+      capacity,
+    }));
+
+export const newSessionForm = (timeZone: string) =>
+  sessionForm(timeZone).refine(({ startsAt }) => +startsAt >= Date.now(), {
+    path: ["startsAt"],
+    message: "Pick a time in the future.",
+  });
 
 const repeat = z.enum(
   Object.keys(repeats) as Repeat[],
@@ -107,7 +126,7 @@ const sessionId = z.uuid("Choose a session.");
 export const sessionIds = z
   .array(sessionId)
   .min(1, "Choose a session.")
-  .max(mostDates, `Book at most ${mostDates} dates at once.`);
+  .max(mostBooked, `Book at most ${mostBooked} dates at once.`);
 
 export const bookingForm = z.object({ seats: seatCount, note: optional(500) });
 export const changeForm = z.object({ sessionId, seats: seatCount });
@@ -136,4 +155,8 @@ export const roleForm = z.object({
   role: z.enum(["owner", "staff", "customer"]),
 });
 export const bookingView = z.enum(bookingViews).catch("review");
+export const traceFilter = z.object({
+  view: z.enum(["all", "problems"]).catch("all"),
+  q: z.string().trim().max(200).catch(""),
+});
 export const id = z.uuid("That link doesn't look right.");

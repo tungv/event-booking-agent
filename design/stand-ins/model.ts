@@ -1,16 +1,29 @@
 /**
  * Replaces src/agent/model.ts. Follows a few rules instead of thinking, so every
- * card in the chat can be reached without a model. The tools are the real ones.
+ * card in the chats can be reached without a model. The tools are the real ones.
  *
- *   "book", "move", "cancel", "refund", "my bookings"   what it sounds like
+ * Both assistants:
  *   "error"                                             the answer fails
+ *   "busy", "busy after"                                too many requests, at
+ *                                                       once or when it's done
  *   "slow"                                              thinks for a minute
  *   bookSeats {"sessionId": "…", "seats": 2}            calls exactly that tool
  *
- * Anything else searches for events.
+ * The customers' assistant:
+ *   "book", "move", "cancel", "refund", "my bookings"   what it sounds like
+ *   anything else                                       searches for events
+ *
+ * The event assistant in the back office:
+ *   "ask"                                               asks a question
+ *   "weekly", "publish", "free", "no date"              an event like that
+ *   "two years"                                         weekly, with 104 dates
+ *   anything else                                       an event with one date
+ *   a number, as the answer to a card                   changes the seats to it
  */
 import { simulateStreamingMiddleware, wrapLanguageModel } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
+import { tooBusy } from "@/agent/busy";
+import { slugify } from "@/lib/format";
 import { resultOf } from "../../evals/scripted";
 import type { Step } from "../../evals/types";
 
@@ -27,13 +40,16 @@ type Bookings = {
   }[];
 };
 
-function next(prompt: Prompt): Step {
+/** What was asked last, and what the tools have said about it since. */
+function read(prompt: Prompt) {
   const asked = prompt.findLastIndex((message) => message.role === "user");
   const question = prompt[asked];
-  const text =
-    question?.role === "user"
-      ? question.content.map((p) => (p.type === "text" ? p.text : "")).join(" ")
-      : "";
+  const parts = question?.role === "user" ? question.content : [];
+  const text = parts
+    .map((p) => (p.type === "text" ? p.text : ""))
+    // The customers' assistant adds this. They didn't write it.
+    .filter((part) => !part.startsWith("<context>"))
+    .join(" ");
 
   const results = new Map<string, unknown>();
   let refusal = "";
@@ -52,23 +68,34 @@ function next(prompt: Prompt): Step {
       if (error) refusal = error;
     }
   }
-  if (refusal) return { say: refusal };
+  const wants = (pattern: RegExp) => pattern.test(text.toLowerCase());
+  return { text, results, refusal, wants };
+}
 
+type Reading = ReturnType<typeof read>;
+
+/** What both assistants do in the same way. */
+function common(reading: Reading): Step | undefined {
+  const { text, results, refusal, wants } = reading;
   const [, tool, input] = text.match(/^\s*(\w+)\s*(\{[\s\S]*\})\s*$/) ?? [];
+  if (tool && refusal) return { say: refusal };
   if (tool) {
     return results.has(tool)
       ? { say: "Done." }
       : { tool, input: JSON.parse(input) };
   }
+  if (wants(/error/)) throw new Error("You asked the design model to fail.");
+  const done = results.has("createEvent") || results.has("bookSeats");
+  if (wants(/busy/) && (done || !wants(/busy after/))) throw new Error(tooBusy);
+}
 
-  const wants = (pattern: RegExp) => pattern.test(text.toLowerCase());
+function helpCustomer({ results, refusal, wants }: Reading): Step {
+  if (refusal) return { say: refusal };
   const events = (results.get("searchEvents") as Events)?.events;
   const bookings = (results.get("listMyBookings") as Bookings)?.bookings;
   const open = bookings?.find(
     ({ status }) => status === "pending" || status === "confirmed",
   );
-
-  if (wants(/error/)) throw new Error("You asked the design model to fail.");
 
   if (wants(/move|change|cancel|refund|my booking/)) {
     if (!bookings) return { tool: "listMyBookings", input: {} };
@@ -128,15 +155,79 @@ function next(prompt: Prompt): Step {
   return { say: events.length ? "Here’s what’s on." : "Nothing is coming up." };
 }
 
+function planEvent({ text, results, refusal, wants }: Reading): Step {
+  if (results.has("createEvent")) {
+    return refusal
+      ? { say: refusal }
+      : { say: "It’s in your events. Open it to add images." };
+  }
+  if (wants(/\bask\b/)) {
+    return { say: "What does a seat cost, and how many people can come?" };
+  }
+  if (!results.has("lookUpStore")) return { tool: "lookUpStore", input: {} };
+
+  const [seats] = refusal.match(/\d+/) ?? [];
+  if (refusal && !seats) return { say: refusal };
+  const { hosts } = results.get("lookUpStore") as {
+    hosts: { hostId: string }[];
+  };
+  const title = text.trim().slice(0, 80);
+  const times = wants(/two years/) ? 104 : wants(/weekly/) ? 4 : 1;
+  return {
+    tool: "createEvent",
+    input: {
+      title,
+      // So that asking for the same thing again isn't refused.
+      slug: `${slugify(title).slice(0, 50)}-${++calls}`,
+      summary: "One line that says why you’d want to come.",
+      description:
+        "This is where the assistant describes the event, in a few sentences.\n\nIt only writes down what it was told.",
+      location: "The usual place",
+      price: wants(/free/) ? 0 : 65,
+      hostIds: hosts.slice(0, 1).map(({ hostId }) => hostId),
+      sessions: wants(/no date/)
+        ? []
+        : [
+            {
+              startsAt: `${new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)}T19:00`,
+              minutes: 120,
+              seats: Number(seats ?? 12),
+              repeat: times > 1 ? { every: "week", times } : undefined,
+            },
+          ],
+      publish: wants(/publish/),
+    },
+  };
+}
+
 let calls = 0;
 
-export const supportModel = wrapLanguageModel({
-  model: new MockLanguageModelV4({
-    doGenerate: async ({ prompt }) => {
-      const slow = JSON.stringify(prompt.at(-1)).includes("slow");
-      await new Promise((done) => setTimeout(done, slow ? 60_000 : 400));
-      return resultOf(next(prompt), `design_${++calls}`);
-    },
-  }),
-  middleware: simulateStreamingMiddleware(),
-});
+const follow = (rules: (reading: Reading) => Step) =>
+  wrapLanguageModel({
+    model: new MockLanguageModelV4({
+      doGenerate: async ({ prompt }) => {
+        const slow = JSON.stringify(prompt.at(-1)).includes("slow");
+        await new Promise((done) => setTimeout(done, slow ? 60_000 : 400));
+        const reading = read(prompt);
+        const step = common(reading) ?? rules(reading);
+        return {
+          ...resultOf(step, `design_${++calls}`),
+          // About what a real answer costs, so AgentOps has something to show.
+          usage: {
+            inputTokens: {
+              total: 1950,
+              noCache: 450,
+              cacheRead: 1500,
+              cacheWrite: undefined,
+            },
+            outputTokens: { total: 90, text: 90, reasoning: undefined },
+          },
+          providerMetadata: { gateway: { cost: "0.000144" } },
+        };
+      },
+    }),
+    middleware: simulateStreamingMiddleware(),
+  });
+
+export const supportModel = follow(helpCustomer);
+export const eventModel = follow(planEvent);

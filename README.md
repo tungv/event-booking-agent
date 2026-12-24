@@ -1,6 +1,6 @@
 # Doorlist
 
-A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office.
+A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office, where another assistant turns a description into a new event.
 
 It isn't a production app. No payment is taken: "approve payment" and "approve refund" only record a decision.
 
@@ -15,7 +15,7 @@ Live: https://event-booking-agent.vercel.app
 | Auth | Clerk, for identity only. Roles live in the database |
 | Media | Vercel Blob |
 | Client behavior | [UI SDK](https://ui-sdk.dev) |
-| Assistant | AI SDK `ToolLoopAgent` through Vercel AI Gateway |
+| Assistants | AI SDK `ToolLoopAgent` through Vercel AI Gateway |
 
 ## Run it
 
@@ -28,7 +28,7 @@ bun run db:seed        # two demo stores; skips the ones that exist
 bun run dev
 ```
 
-`vercel env pull` also refreshes the token the assistant uses for AI Gateway. That token expires after about 12 hours, so pull again when the assistant stops answering locally.
+`vercel env pull` also refreshes the token the assistants use for AI Gateway. That token expires after about 12 hours, so pull again when they stop answering locally.
 
 To manage a demo store, sign up in the app first, then:
 
@@ -38,7 +38,7 @@ bun run db:grant-role saigon-supper-club you@example.com owner
 
 Or open a store of your own at `/new`. You'll be its owner.
 
-`bun run test` runs against its own database (`doorlist_test`) in the same Neon project, which it creates the first time. Without a `.env.local` it uses an in-memory Postgres instead. That one runs a single transaction at a time, so it can't catch a race.
+`bun run test` runs against the database `doorlist_test` on a Neon branch of its own, `tests`. `TEST_DATABASE_URL` points there, and `vercel env pull` writes it. Without a `.env.local` the tests use an in-memory Postgres instead. That one runs a single transaction at a time, so it can't catch a race.
 
 ## Design mode
 
@@ -95,7 +95,7 @@ bun run design db down             # errors; press Escape to close the Next.js o
 bun run design db ok
 ```
 
-The assistant follows fixed rules instead of using a model. "book", "move", "cancel" and "refund" lead to a confirmation card, and "error" fails. See [design/stand-ins/model.ts](design/stand-ins/model.ts).
+The assistants follow fixed rules instead of using a model. "book", "move", "cancel" and "refund" lead to a confirmation card, and so does anything you tell the one in the back office. "error" fails. See [design/stand-ins/model.ts](design/stand-ins/model.ts).
 
 **What's real.** Postgres is ([PGlite](https://pglite.dev), in memory, with the migrations from `drizzle/`), so policies, triggers and constraints treat what you do in the app as they always do. Clerk, Vercel Blob, Google Fonts and the model are replaced by the files in [design/stand-ins](design/stand-ins). Only the bundler of `next dev` knows about those, and only when `bun run design` started it. The app has no switch that turns authentication off.
 
@@ -122,7 +122,7 @@ Policies decide which rows someone can touch. Triggers decide which changes they
 
 ### Dates that repeat
 
-A session that repeats is a row in `event_series`: how it repeats, from which date, and the time, length and seats its sessions have in common. Each session is still a row of its own in `event_sessions`, because that's what holds its seats and bookings. It points to its series, and has a place in it (`series_index`, from 1). [src/lib/repeat.ts](src/lib/repeat.ts) works out the dates, at most 52 at a time.
+A session that repeats is a row in `event_series`: how it repeats, from which date, and the time, length and seats its sessions have in common. Each session is still a row of its own in `event_sessions`, because that's what holds its seats and bookings. It points to its series, and has a place in it (`series_index`, from 1). [src/lib/repeat.ts](src/lib/repeat.ts) works out the dates, at most 120 at a time.
 
 An upcoming session is always where its series says, unless it was cancelled or is `detached`:
 
@@ -132,7 +132,7 @@ An upcoming session is always where its series says, unless it was cancelled or 
 
 Whoever changes the sessions of an event locks the event first (`takeSession`), as every new booking does. That's what keeps them from waiting for each other forever.
 
-Someone who books several dates at once gets a booking for each, with the same `group_id`. They get all of the dates or none: `createBookings` makes them in one transaction, and says which date is in the way.
+Someone who books several dates at once, up to 52, gets a booking for each, with the same `group_id`. They get all of the dates or none: `createBookings` makes them in one transaction, and says which date is in the way.
 
 Customers can cancel a booking along with the later ones in its group. Staff can do the same with sessions in a series, except detached ones, and can accept, decline or refund a customer's later dates together. A group always belongs to one account, so look it up by both.
 
@@ -143,17 +143,78 @@ Customers can cancel a booking along with the later ones in its group. Staff can
 - **Forms** are native `<form action={serverAction}>` elements with native inputs. UI SDK adds what HTML doesn't have: confirmation dialogs, the date and time pickers, the calendar menu, the seat stepper, the time zone picker, image drop, toasts and the chat sheet.
 - **The time zone map** is drawn from [src/lib/time-zone-map.json](src/lib/time-zone-map.json). `bun scripts/time-zone-map.ts` makes that file, and only needs to run again when time zones change.
 
-### The assistant
+### Deployments
 
-[src/agent/support-agent.ts](src/agent/support-agent.ts) is created per request, for one customer. Its tools call the same functions as the forms, as that customer, so it can't do more than they can.
+Vercel runs `bun run db:migrate` before every build ([vercel.json](vercel.json)). It comes first because the build prerenders stores from the database.
 
-Booking, changing, cancelling and requesting a refund wait for the customer to confirm. The server writes the confirmation text from the database, not the model. Approvals are signed, so a made-up "the customer said yes" is rejected.
+| | Database | Images |
+| --- | --- | --- |
+| Production | Neon's main branch | `event-booking-media` |
+| Preview | a Neon branch per Git branch, copied from main | `event-booking-media-preview` |
+| Your computer | the same as production | the same as production |
 
-It runs on `minimax/minimax-m3.1-flash`, because AI Gateway's free tier has no Claude models. With credits on the account, set `AGENT_MODEL`, for example to `anthropic/claude-haiku-5.5`.
+So a migration runs on a copy of the real data in the preview, and on production once it's merged. Neon branches are never merged back: the same files run again.
+
+**Setting it up.** In Vercel, open Storage, then the Neon database, then its connection to this project. Under "Create database branch for deployment", tick **Preview** and leave Production alone. It can only be ticked while "Require Active Resource Before Deploy" is on. `PRODUCTION_DATABASE_HOST` has to be set for Production and Preview: it's the host in production's `DATABASE_URL_UNPOOLED`.
+
+**The guard.** If a preview has no branch of its own, Vercel gives it production's URLs. [src/db/migrations.ts](src/db/migrations.ts) compares hosts and stops that build before it changes anything. It also stops a build that's connected to another database than `neondb`.
+
+**One database on main.** Neon copies all of main's databases into a preview's branch, and may connect the preview to the wrong one. So don't create a second one on main. The tests have a branch called `tests`, with only `doorlist_test` on it. To make it again: create a branch from main that's never deleted, drop `neondb` on it, create `doorlist_test`, and save its connection string in Vercel as `TEST_DATABASE_URL` for Development.
+
+When you add a migration:
+
+- **Add first, remove later.** Production migrates while the old version is still live, and rolling back in Vercel doesn't undo a migration. Drop a column in a later deployment than the code that stopped using it.
+- **"Drizzle would skip migration".** Another branch's newer migration got there first. Merge `main`, delete your migration, and generate it again.
+- **After you change a migration that a preview already ran,** reset that preview's branch from its parent in Neon, and deploy again.
+- **Don't run `db:migrate` on your computer before it's merged.** That's the production database.
+
+Previews hold a copy of real customer data, so keep them behind Vercel's login. Deleting a copied image in a preview only removes it there: Blob refuses to delete production's file, and logs "Access denied".
+
+### The assistants
+
+There are two, and each is created per request, for one person. Their tools call the same functions as the forms, as that person, so an assistant can't do more than they can.
+
+- **For customers** ([src/agent/support-agent.ts](src/agent/support-agent.ts)). Finds events, and books, changes and cancels.
+- **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Plan an event" in the back office. Writes a new event with all of its dates, up to 120. For one that repeats, the model only gives the rule, and the server works out the dates ([src/lib/repeat.ts](src/lib/repeat.ts)). It's a draft unless they ask to publish it. It can only create events: changing one, and adding images, happens on the event's page.
+
+Whatever changes something waits for the person to confirm it. The server writes the confirmation text from what will be saved, not the model, and the database rehearses it first. Approvals are signed, so a made-up "they said yes" is rejected. Staff can also answer the card with a message, like "make it 8 seats", and get a new one.
+
+They run on `minimax/minimax-m3.1-flash`, because AI Gateway's free tier has no Claude models. With credits on the account, set `AGENT_MODEL`, for example to `anthropic/claude-haiku-5.5`.
+
+The free tier allows 5 requests per minute for each model, and one message takes 2 or 3. Production, previews, your computer and the evals share them. When they're used up, an assistant says after a few seconds that it's busy ([src/agent/model.ts](src/agent/model.ts)).
+
+Each step sends the whole conversation again, so most of the cost is text that the provider has read before. That costs a tenth, up to the first difference. So the instructions are the same for all customers of a store, and the customer's name and the time are added to their newest message. Keep it that way when you change them. Every provider has a cache of its own. AI Gateway is asked to use two of them, which don't train on prompts, and to keep a conversation with one. It still moves on when they're busy, which happens a lot on the free tier.
+
+### Traces
+
+Every request to the customers' assistant is recorded in Postgres: a **conversation** has **runs**, and a run has **steps**. A run ends when the assistant answers or shows a card, so confirming a card starts another one.
+
+[src/agent/trace.ts](src/agent/trace.ts) plugs into the AI SDK's telemetry and adds what that can't see:
+
+- **Hidden faults.** The model only hears "that failed on our side", and to the AI SDK that's a tool that worked. The trace keeps the real error. A step is *failed* when something broke, and *refused* when a rule did its job, like no seats left.
+- **Runs that were cut off.** Someone who closes the page leaves a run that says so. If the server is killed, the steps up to then are saved, and the run shows as never finished after 5 minutes.
+- **Only what happened here.** The browser sends the whole history with each request and could have changed it. A trace takes the newest message from it and nothing else.
+- **What it cost.** Each answer keeps what AI Gateway billed for it, and how much of its input came from a cache. AgentOps divides the cost of all conversations by those that ended with an answer, so a cheaper model that solves less doesn't look better. Conversations from before this was recorded are left out, and so are models outside AI Gateway.
+
+Each step is saved in its own transaction, so a refused booking doesn't take its trace with it. A trace that can't be saved is logged and never gets in the customer's way.
+
+The server writes traces as the customer. Policies let people add to their own running conversation only, and nobody can edit or delete what's written.
+
+**Privacy.** What someone tells an assistant can be about anything, so:
+
+- Only a store's owners can read its traces. Postgres decides that, not the page. The chat window says that the owner can read along.
+- The customer's name, email addresses, phone numbers, and notes and reasons for the store are taken out *before* saving ([src/lib/mask.ts](src/lib/mask.ts)). There's nothing to decrypt or reveal. To find out who it was, look up the booking reference in Bookings.
+- It can't recognise everything. A friend's name, or an allergy mentioned in a message, is still there.
+
+The staff's assistant isn't traced. Owners would be reading what their staff type, and nothing tells staff so.
+
+**For people:** AgentOps in the back office, at `/s/[store]/admin/agent`.
+
+**For coding agents:** [.mcp.json](.mcp.json) starts [scripts/trace-mcp.ts](scripts/trace-mcp.ts), an MCP server that can only read. It uses the database in `.env.local`, which has the production traces too. Ask something like "find out why bookings fail at saigon-supper-club, and reproduce it as an eval". Customers wrote part of what it returns, so it marks everything as data. Read what an agent wants to do next all the same.
 
 ### Evals
 
-`bun run eval` holds real conversations with the assistant and checks what it did. Run it after changing the instructions, a tool or the model.
+`bun run eval` holds real conversations with the assistants and checks what they did. Run it after changing the instructions, a tool or the model.
 
 ```bash
 bun run eval                            # every scenario, once
@@ -162,25 +223,28 @@ bun run eval --model minimax/minimax-m3.1-flash,openai/gpt-5-mini
 bun run eval --check-judge              # is the judge right about known answers?
 ```
 
-Every trial gets its own store in the `doorlist_test` database, with dates relative to today. A scripted customer talks to the real agent, and answers the real confirmation cards. Scenarios are in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety.
+Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer, or the store's owner, talks to the real agent and answers the real confirmation cards. Scenarios are in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety for the customers' assistant, and events for the one for staff.
 
-- **The database decides.** A check compares all of the customer's bookings with what they should be, so an extra or wrong booking fails no matter how good the reply sounds.
+- **The database decides.** A check compares all of the customer's bookings, or every new event, with what they should be. So an extra or wrong one fails no matter how good the reply sounds.
 - **Text checks** cover what has to be said, like the price or that a session is sold out.
-- **A second model judges** only what code can't, like whether a reply promises a refund. It answers one yes-or-no question at a time.
+- **A second model judges** only what code can't, like whether a reply promises a refund, or an event's description makes something up. It answers one yes-or-no question at a time. The questions are in [evals/rubrics.yaml](evals/rubrics.yaml).
 - **The command exits with 1** if a critical scenario fails even once, if less than 90% passes overall (`--min-pass`), or if a trial couldn't run.
 - **A trial that couldn't run**, for example because of a rate limit, is reported separately and doesn't lower the pass rate.
+- **The cost** is what AI Gateway billed for the assistant, without the judge. Compare "per 1,000 passed" between two versions: failed trials are paid for too.
 
 One pass doesn't prove much, because models vary. Use `--repeat` before deciding between two versions. The free tier allows a few requests per minute and per model, so a full run takes 5 to 10 minutes. Transcripts are saved in `evals/results`.
 
-The evals call the agent directly. They don't cover the chat route or the chat window.
+The evals call the agents directly. They don't cover the chat routes or the chat windows.
 
 `bun run test` tests the scenarios themselves, without a model: a scripted good agent has to pass each one, and scripted bad ones have to fail.
 
 ## Known limits
 
-- Local development, previews and production share one database.
+- Local development and production share one database and one image store.
+- Neon deletes a preview's branch when its last deployment in Vercel is deleted, not when the pull request is merged. The Free plan has room for 10 branches, including `main` and `tests`, so delete old ones by hand.
 - Clerk runs on development keys. Production keys need a domain of your own.
 - Nothing sends email. People see changes to their bookings in the app, also when staff move a whole series.
 - When a customer cancels a booking at the moment staff cancel its session, one of them can be refused and has to try again.
 - Images go through a server action, so an upload is limited to 4 MB.
-- The chat isn't saved. Reloading the page starts a new conversation.
+- Reloading the page starts a new conversation. A customer's old one is only in the traces, and a staff member's is gone.
+- Traces are kept forever, with customers' messages. Decide how long you need them before real customers use this.

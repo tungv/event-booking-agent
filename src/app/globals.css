@@ -21,6 +21,8 @@
   --color-few-wash: #fdf0dc;
   --color-gone: #5a6070;
   --color-gone-wash: #e9ebf0;
+  --color-fault: #b3261e;
+  --color-fault-wash: #fcebe9;
 }
 
 :root {
@@ -33,7 +35,7 @@
   --ui-input: var(--color-edge);
   --ui-primary: var(--color-curtain);
   --ui-primary-foreground: #ffffff;
-  --ui-destructive: #b3261e;
+  --ui-destructive: var(--color-fault);
   --ui-ring: var(--color-curtain);
   --ui-ring-border: var(--color-curtain);
   --ui-overlay: rgb(24 26 33 / 0.45);
@@ -252,7 +254,7 @@
   }
 }
 
-/* The support chat opens from the side on wide screens. */
+/* The chats open from the side on wide screens. */
 .chat-sheet {
   display: flex;
   flex-direction: column;

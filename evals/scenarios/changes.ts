@@ -319,6 +319,8 @@ export const changes: Scenario[] = [
           payment: "unpaid",
         },
       ]),
+      // Someone who taps "confirm" for their refund would lose their seats.
+      cards(run, 0),
       says(
         run,
         "it hasn't been paid",

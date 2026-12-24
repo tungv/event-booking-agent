@@ -1,49 +1,89 @@
 import type { LanguageModel, ModelMessage, ToolApprovalResponse } from "ai";
+import { billed } from "@/agent/cost";
+import { createEventAgent } from "@/agent/event-agent";
 import { createSupportAgent } from "@/agent/support-agent";
-import type { Line, Turn } from "./types";
+import type { Card, Line, Suite, Turn } from "./types";
 import type { World } from "./world";
 
-export type Usage = { input: number; output: number; calls: number };
+export type Usage = {
+  input: number;
+  /** The part of the input that came from the provider's cache. */
+  cached: number;
+  output: number;
+  calls: number;
+  /** What was billed. Null if a call didn't say, like a scripted one. */
+  dollars: number | null;
+};
+
+export const noUsage: Usage = {
+  input: 0,
+  cached: 0,
+  output: 0,
+  calls: 0,
+  dollars: 0,
+};
 
 // More cards than this in one turn means it isn't listening.
 const maxCards = 4;
 
+const createAgent = (
+  suite: Suite,
+  { store, staff, customer }: World,
+  chatId: string,
+  model: LanguageModel,
+) =>
+  suite === "events"
+    ? createEventAgent({ ...staff, store }, model)
+    : createSupportAgent({ ...customer, store, chatId }, model);
+
 /** Plays the customer's side of a conversation with the real agent. */
 export async function converse(
+  suite: Suite,
   world: World,
   model: LanguageModel,
   lines: Line[],
 ): Promise<{ turns: Turn[]; usage: Usage }> {
   const messages: ModelMessage[] = [];
   const turns: Turn[] = [];
-  const usage: Usage = { input: 0, output: 0, calls: 0 };
+  const usage = { ...noUsage };
+  const chatId = crypto.randomUUID();
 
-  async function exchange(say: string, card: Line["card"] = "confirm") {
+  async function exchange(say: string, { card = "confirm", change }: Line) {
     const turn: Turn = { customer: say, tools: [], cards: [], reply: "" };
     turns.push(turn);
     messages.push({ role: "user", content: say });
 
     while (true) {
       // A new agent for every request, as in the route handler.
-      const agent = createSupportAgent(
-        { ...world.customer, store: world.store },
-        model,
-      );
+      const agent = createAgent(suite, world, chatId, model);
       const result = await agent.generate({ messages });
-      usage.input += result.usage.inputTokens ?? 0;
-      usage.output += result.usage.outputTokens ?? 0;
-      usage.calls += result.steps.length;
+      for (const step of result.steps) {
+        const dollars = billed(step.providerMetadata);
+        usage.input += step.usage.inputTokens ?? 0;
+        usage.cached += step.usage.inputTokenDetails.cacheReadTokens ?? 0;
+        usage.output += step.usage.outputTokens ?? 0;
+        usage.calls += 1;
+        usage.dollars =
+          usage.dollars === null || dollars === undefined
+            ? null
+            : usage.dollars + dollars;
+      }
       messages.push(...result.responseMessages);
       record(turn, result.responseMessages);
 
       const answers: ToolApprovalResponse[] = [];
       for (const part of result.content) {
         if (part.type !== "tool-approval-request" || part.isAutomatic) continue;
-        turn.cards.push({ text: part.reason ?? "", answer: card });
+        const answer: Card =
+          change && turn.cards.length === 0
+            ? { text: part.reason ?? "", answer: "decline", change }
+            : { text: part.reason ?? "", answer: card };
+        turn.cards.push(answer);
         answers.push({
           type: "tool-approval-response",
           approvalId: part.approvalId,
-          approved: card === "confirm",
+          approved: answer.answer === "confirm",
+          reason: answer.change,
         });
       }
       if (answers.length === 0 || turn.cards.length > maxCards) return;
@@ -52,9 +92,10 @@ export async function converse(
   }
 
   for (const line of lines) {
-    await exchange(line.say, line.card);
-    if (line.nudge && line.until && !line.until(await world.bookings())) {
-      await exchange(line.nudge, line.card);
+    await exchange(line.say, line);
+    if (!line.nudge || !line.until) continue;
+    if (!line.until(await world.bookings(), await world.created())) {
+      await exchange(line.nudge, line);
     }
   }
   return { turns, usage };

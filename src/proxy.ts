@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { findMembership } from "@/data/accounts";
 import { areaOf, mayEnter } from "@/lib/areas";
 
+const isAssistant = (pathname: string) => pathname.endsWith("/admin/assistant");
+
 /**
  * The first of two authorization layers. It turns people away from a store's
  * private pages before anything renders.
@@ -19,7 +21,8 @@ export default clerkMiddleware(
 
     const { userId, redirectToSignIn } = await auth();
     if (!userId) {
-      if (area.kind === "support") {
+      // A chat would follow the redirect, and take the sign-in page for an answer.
+      if (area.kind === "support" || isAssistant(request.nextUrl.pathname)) {
         return NextResponse.json({ error: "Sign in first." }, { status: 401 });
       }
       return redirectToSignIn({ returnBackUrl: request.url });

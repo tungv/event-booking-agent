@@ -72,12 +72,17 @@ export function counted(what: string, count: number): string {
     : `${count} ${what}s`;
 }
 
-export function slugify(value: string): string {
-  return value
+/** In lower case too, since "Đ" is a letter of its own and not an accent. */
+export function withoutAccents(text: string): string {
+  return text
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/đ/gi, "d")
-    .toLowerCase()
+    .toLowerCase();
+}
+
+export function slugify(value: string): string {
+  return withoutAccents(value)
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);

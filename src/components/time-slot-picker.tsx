@@ -1,19 +1,10 @@
 "use client";
 
-import {
-  Calendar,
-  CalendarDay,
-  CalendarGrid,
-  CalendarHeading,
-  CalendarNext,
-  CalendarPrevious,
-  CalendarWeekday,
-  CalendarWeekdays,
-  CalendarWeeks,
-} from "@ui-sdk/react/calendar";
+import { Calendar, CalendarDay } from "@ui-sdk/react/calendar";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { useId, useState } from "react";
 import { locale } from "@/lib/format";
+import { CalendarMonth } from "./calendar-month";
 import { FieldNote } from "./form";
 import { SeatsLeft } from "./status";
 
@@ -86,38 +77,26 @@ export function TimeSlotPicker({
             weekStartsOn={1}
             className="grid content-start border-0 p-0"
           >
-            <CalendarPrevious>
-              <Chevron d="M10 3 5 8l5 5" />
-            </CalendarPrevious>
-            <CalendarHeading render={<p />} />
-            <CalendarNext>
-              <Chevron d="m6 3 5 5-5 5" />
-            </CalendarNext>
-            <CalendarGrid className="w-full table-fixed border-separate border-spacing-0.5">
-              <CalendarWeekdays>
-                {(index) => <CalendarWeekday index={index} />}
-              </CalendarWeekdays>
-              <CalendarWeeks>
-                {(cell) => {
-                  const times = on(cell.date);
-                  return (
-                    <CalendarDay
-                      value={cell.date}
-                      className={
-                        firstOpen(times)
-                          ? "h-10 bg-curtain-wash font-semibold text-curtain not-data-selected:hover:bg-curtain/20 data-selected:bg-curtain data-selected:text-white"
-                          : `h-10 cursor-default ${times.length > 0 ? "" : "no-underline"}`
-                      }
-                      title={
-                        times.length > 0 && !firstOpen(times)
-                          ? "Sold out"
-                          : undefined
-                      }
-                    />
-                  );
-                }}
-              </CalendarWeeks>
-            </CalendarGrid>
+            <CalendarMonth
+              day={(date) => {
+                const times = on(date);
+                return (
+                  <CalendarDay
+                    value={date}
+                    className={
+                      firstOpen(times)
+                        ? "h-10 bg-curtain-wash font-semibold text-curtain not-data-selected:hover:bg-curtain/20 data-selected:bg-curtain data-selected:text-white"
+                        : `h-10 cursor-default ${times.length > 0 ? "" : "no-underline"}`
+                    }
+                    title={
+                      times.length > 0 && !firstOpen(times)
+                        ? "Sold out"
+                        : undefined
+                    }
+                  />
+                );
+              }}
+            />
           </Calendar>
         )}
         <div className="grid content-start gap-2">
@@ -166,22 +145,5 @@ export function TimeSlotPicker({
       </div>
       <FieldNote name={name} />
     </fieldset>
-  );
-}
-
-function Chevron({ d }: { d: string }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 16 16"
-      className="size-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d={d} />
-    </svg>
   );
 }

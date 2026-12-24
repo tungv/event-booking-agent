@@ -1,9 +1,11 @@
 import { Suspense } from "react";
 import { EventFields } from "@/components/event-fields";
 import { ActionForm, SubmitButton } from "@/components/form";
+import { SessionFields } from "@/components/session-fields";
 import { Lines } from "@/components/skeleton";
 import { listHosts } from "@/data/hosts";
 import { requireStaff } from "@/lib/session";
+import { today } from "@/lib/time";
 import { createEventAction } from "../../actions";
 
 type Props = PageProps<"/s/[store]/admin/events/new">;
@@ -15,7 +17,7 @@ export default function NewEventPage({ params }: Props) {
         New event
       </h1>
       <p className="mt-2 text-soft">
-        You can add sessions and images once it’s saved.
+        You can add images and more sessions once it’s saved.
       </p>
       <div className="panel mt-6 p-6">
         <Suspense fallback={<Lines count={8} />}>
@@ -36,7 +38,21 @@ async function NewEventForm({ params }: Pick<Props, "params">) {
       className="grid gap-5"
     >
       <EventFields currency={store.currency} hosts={hosts} />
-      <SubmitButton pending="Saving…">Save and add sessions</SubmitButton>
+      <fieldset className="min-w-0 border-t border-line pt-5">
+        <legend className="float-left font-display text-lg font-semibold">
+          First session
+        </legend>
+        <p className="clear-both mb-4 text-sm text-soft">
+          Times are in {store.timezone}. Leave the date empty to add sessions
+          later.
+        </p>
+        <SessionFields
+          timeZone={store.timezone}
+          min={today(store.timezone)}
+          optional
+        />
+      </fieldset>
+      <SubmitButton pending="Creating…">Create event</SubmitButton>
     </ActionForm>
   );
 }

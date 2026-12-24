@@ -418,6 +418,34 @@ describe("seats", () => {
 });
 
 describe("back office", () => {
+  test("a new event is saved with its first session, or not at all", async () => {
+    const values = { ...details, title: "First", priceMinor: 0 };
+    const session = { startsAt: inHours(24), endsAt: inHours(26), capacity: 8 };
+    const slugs = [`first-${run}`, `backwards-${run}`];
+    const eventId = await createEvent(
+      a.staff,
+      { ...values, slug: slugs[0] },
+      [],
+      session,
+    );
+    expect(
+      await code(
+        createEvent(a.staff, { ...values, slug: slugs[1] }, [], {
+          ...session,
+          endsAt: inHours(23),
+        }),
+      ),
+    ).toBe("event_sessions_ends_after_start");
+
+    const saved = (await listEventsForStaff(a.staff)).filter((event) =>
+      slugs.includes(event.slug),
+    );
+    expect(saved).toHaveLength(1);
+    expect(saved[0].id).toBe(eventId);
+    expect(saved[0].sessions).toHaveLength(1);
+    expect(saved[0].sessions[0]).toMatchObject(session);
+  });
+
   test("accept, pay, cancel, refund", async () => {
     const customer = await a.customer("payer");
     const { first, second } = await a.newEvent("paid", 5);

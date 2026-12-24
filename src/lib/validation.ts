@@ -95,18 +95,34 @@ const repeat = z.enum(
   "Pick how often it repeats.",
 );
 const times = z.coerce.number("Enter a number.").int("Use a whole number.");
-export const repeatForm = z.object({
-  repeat,
-  times: times
-    .min(2, "At least 2 sessions.")
-    .max(mostDates, `At most ${mostDates} sessions at a time.`),
-});
+const unending = z.object({ repeat, ends: z.literal("never") });
+const ending = z.object({ repeat, ends: z.literal("after"), times });
+/** Both give null for the `times` of what never ends. */
+export const repeatForm = z
+  .discriminatedUnion("ends", [
+    unending,
+    ending.extend({
+      times: times
+        .min(2, "At least 2 sessions.")
+        .max(mostDates, `At most ${mostDates} sessions at a time.`),
+    }),
+  ])
+  .transform((form) => ({
+    repeat: form.repeat,
+    times: form.ends === "never" ? null : form.times,
+  }));
+const planned = z.coerce.number().int();
 /** For a series there already is, which decides how many sessions it can have. */
-export const seriesForm = z.object({
-  repeat,
-  times,
-  planned: z.coerce.number().int(),
-});
+export const seriesForm = z
+  .discriminatedUnion("ends", [
+    unending.extend({ planned }),
+    ending.extend({ planned }),
+  ])
+  .transform((form) => ({
+    repeat: form.repeat,
+    times: form.ends === "never" ? null : form.times,
+    planned: form.planned,
+  }));
 /** Sent once for each day. */
 export const weekdays = z.array(z.coerce.number().int().min(0).max(6));
 

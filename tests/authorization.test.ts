@@ -19,6 +19,7 @@ import {
   requestRefund,
   resolveBooking,
 } from "@/data/bookings";
+import { extendEndlessSeries } from "@/data/endless-series";
 import {
   addSessions,
   cancelEvent,
@@ -43,7 +44,7 @@ import {
   listConversations,
   startRun,
 } from "@/data/traces";
-import { withTenant } from "@/db/client";
+import { withScheduler, withTenant } from "@/db/client";
 import {
   type AgentName,
   agentConversations,
@@ -56,7 +57,13 @@ import {
   storeAccounts,
 } from "@/db/schema";
 import { formatDate } from "@/lib/format";
-import { dateAt, mostDates, toRule } from "@/lib/repeat";
+import {
+  bookableUntil,
+  dateAt,
+  datesUntil,
+  mostDates,
+  toRule,
+} from "@/lib/repeat";
 import { fromLocalInput, toLocalInput } from "@/lib/time";
 
 const run = crypto.randomUUID().slice(0, 8);
@@ -1238,6 +1245,250 @@ describe("changing a series", () => {
     expect(await a.sessionsOf(eventId)).toHaveLength(5);
     for (const id of ids) expect(await remaining(a, id)).toBe(24);
   }, 30_000);
+});
+
+describe("a series without an end", () => {
+  const day = 24 * hour;
+  const inDays = (days: number) => new Date(Date.now() + days * day);
+  const dateIn = (days: number) => inDays(days).toISOString().slice(0, 10);
+  const endless = { times: null, capacity: 5 };
+  const weekly = (days: number) => ({
+    ...toRule(dateIn(days), "week"),
+    startTime: "19:00",
+    minutes: 60,
+  });
+  /** Runs the daily job as if it was some days later. */
+  const runJob = (eventId: string, days = 0) =>
+    extendEndlessSeries({ now: inDays(days), eventId });
+  /** How many sessions it should have by then. Months aren't equally long. */
+  const dueIn = (days: number) =>
+    datesUntil(weekly(1), bookableUntil(dateIn(days))).length;
+  const last = <T>(list: T[]) => list[list.length - 1];
+  const newEndless = async (title: string) => {
+    const made = await a.newSeries(title, 0, 5, { ...weekly(1), times: null });
+    return { ...made, count: made.ids.length };
+  };
+
+  test("has the sessions of three months, and gets more every week", async () => {
+    const { eventId, count } = await newEndless("endless");
+    expect(count).toBe(dueIn(0));
+    expect(count).toBeWithin(12, 15);
+    const sessions = await a.sessionsOf(eventId);
+    expect(
+      last(sessions).startsAt.toISOString().slice(0, 10) <=
+        bookableUntil(dateIn(0)),
+    ).toBe(true);
+    expect(sessions[0].series).toMatchObject({ endless: true, times: count });
+
+    expect(await runJob(eventId)).toMatchObject({ added: 0, failed: 0 });
+    // In two weeks there are more. Running it again changes nothing.
+    const more = dueIn(14) - count;
+    expect(more).toBeWithin(1, 4);
+    for (const added of [more, 0]) {
+      expect(await runJob(eventId, 14)).toMatchObject({ added, failed: 0 });
+      expect(await a.sessionsOf(eventId)).toHaveLength(dueIn(14));
+    }
+    const customer = await a.customer("early");
+    const newest = last(await a.sessionsOf(eventId));
+    await createBooking(customer, customer.accountId, {
+      sessionId: newest.id,
+      seats: 1,
+      note: "",
+    });
+    expect(await remaining(a, newest.id)).toBe(4);
+  }, 20_000);
+
+  test("has its first session, also if that's further ahead", async () => {
+    const { ids, eventId } = await a.newSeries("later", 0, 5, {
+      ...weekly(200),
+      times: null,
+    });
+    expect(ids).toHaveLength(1);
+    await runJob(eventId, 130);
+    expect((await a.sessionsOf(eventId)).length).toBeGreaterThan(1);
+  }, 20_000);
+
+  test("skips what was missed while the job didn't run", async () => {
+    const { eventId, count } = await newEndless("missed");
+    await runJob(eventId, 200);
+    const event = await getEventForStaff(a.staff, eventId);
+    const added = event?.sessions.slice(count) ?? [];
+    expect(added[0].startsAt > inDays(200)).toBe(true);
+    // The places of the ones it skipped stay empty.
+    expect(added[0].seriesIndex).toBeGreaterThan(count + 1);
+    expect(last(added).seriesIndex).toBe(last(added).series?.times ?? 0);
+  }, 20_000);
+
+  test("stops when staff cancel the rest, or the event", async () => {
+    const [ended, dropped, other] = [
+      await newEndless("ended"),
+      await newEndless("dropped"),
+      await newEndless("goes-on"),
+    ];
+    const answer = { reason: "", later: true };
+    await cancelSession(a.staff, ended.ids[4], answer);
+    await cancelEvent(a.staff, dropped.eventId, "");
+    // Only this one session.
+    await cancelSession(a.staff, last(other.ids), { ...answer, later: false });
+    for (const made of [ended, dropped, other]) await runJob(made.eventId, 30);
+    expect(await a.sessionsOf(ended.eventId)).toHaveLength(ended.count);
+    expect(await a.sessionsOf(dropped.eventId)).toHaveLength(dropped.count);
+    const more = await a.sessionsOf(other.eventId);
+    expect(more.length).toBeGreaterThan(other.count);
+    expect(more[other.count - 1].status).toBe("cancelled");
+  }, 20_000);
+
+  test("can be given an end, and lose it again", async () => {
+    const { eventId, ids, count } = await newEndless("undecided");
+    const from = (planned: number, times: number | null) => ({
+      ...weekly(1),
+      ...endless,
+      planned,
+      times,
+    });
+    const state = async () => {
+      const [{ series }] = await a.sessionsOf(eventId);
+      return [series?.endless, series?.times];
+    };
+    await updateSeries(a.staff, ids[0], from(count, count + 1));
+    expect(await state()).toEqual([false, count + 1]);
+    await runJob(eventId, 60);
+    expect(await state()).toEqual([false, count + 1]);
+    // It already has more than three months, so nothing is added yet.
+    await updateSeries(a.staff, ids[0], from(count + 1, null));
+    expect(await state()).toEqual([true, count + 1]);
+  }, 20_000);
+
+  test("changing the rule halfway ends the old one, and the new one goes on", async () => {
+    const { eventId, ids, count } = await newEndless("rerouted-endless");
+    const planned = count - 3;
+    await updateSeries(a.staff, ids[3], {
+      ...weekly(24),
+      ...toRule(dateIn(24), "fortnight"),
+      ...endless,
+      planned,
+    });
+    await runJob(eventId, 365);
+    const event = await getEventForStaff(a.staff, eventId);
+    const all = event?.sessions ?? [];
+    const old = all.filter((s) => s.series?.repeat === "week");
+    const now = all.filter((s) => s.series?.repeat === "fortnight");
+    expect(old.map((s) => s.seriesIndex)).toEqual([1, 2, 3]);
+    expect(old[0].series).toMatchObject({ endless: false, times: 3 });
+    expect(now[0].series?.endless).toBe(true);
+    expect(now.length).toBeGreaterThan(planned);
+  }, 20_000);
+
+  test("the job and staff at the same time add nothing twice", async () => {
+    const { eventId, ids, count } = await newEndless("contested");
+    const change = {
+      ...weekly(1),
+      ...endless,
+      startTime: "10:00",
+      planned: count,
+    };
+    const [saved, ...jobs] = await Promise.all([
+      code(updateSeries(a.staff, ids[0], change)),
+      ...[21, 21, 28, 28].map((days) => runJob(eventId, days)),
+    ]);
+    expect(["no error", "SERIES_CHANGED"]).toContain(saved);
+    expect(jobs.map(({ failed }) => failed)).toEqual([0, 0, 0, 0]);
+    // One that finds another at work leaves the rest to the next one. This also
+    // checks that every session is at the series' new time.
+    const now = (await a.sessionsOf(eventId)).length;
+    expect([dueIn(21), dueIn(28)]).toContain(now);
+    expect(await runJob(eventId, 28)).toMatchObject({
+      added: dueIn(28) - now,
+      failed: 0,
+    });
+    expect(await a.sessionsOf(eventId)).toHaveLength(dueIn(28));
+  }, 20_000);
+
+  test("the job waits for staff, and then goes by what they saved", async () => {
+    const { eventId } = await newEndless("waits");
+    const jobs: ReturnType<typeof runJob>[] = [];
+    await withTenant(a.staff, async (tx) => {
+      // What every change to sessions starts with.
+      await tx
+        .select({ id: events.id })
+        .from(events)
+        .where(eq(events.id, eventId))
+        .for("update");
+      jobs.push(runJob(eventId, 28));
+      await Bun.sleep(200);
+      for (const table of [eventSeries, eventSessions]) {
+        await tx
+          .update(table)
+          .set({ capacity: 9 })
+          .where(eq(table.eventId, eventId));
+      }
+    });
+    expect(await jobs[0]).toMatchObject({ failed: 0 });
+    const sessions = await a.sessionsOf(eventId);
+    expect(sessions).toHaveLength(dueIn(28));
+    expect(last(sessions).capacity).toBe(9);
+  }, 20_000);
+
+  test("the job's role can't do anything else", async () => {
+    const [open, closed] = [
+      await newEndless("reachable"),
+      await a.newSeries("closed", 3, 5),
+    ];
+    const seriesOf = (made: typeof closed) => made.sessions[0].seriesId ?? "";
+    const seen = await withScheduler((tx) =>
+      tx.select({ id: eventSeries.id }).from(eventSeries),
+    );
+    expect(seen.map(({ id }) => id)).toContain(seriesOf(open));
+    expect(seen.map(({ id }) => id)).not.toContain(seriesOf(closed));
+
+    const add = (
+      made: typeof closed,
+      values: Partial<typeof eventSessions.$inferInsert> = {},
+    ) =>
+      code(
+        withScheduler((tx) =>
+          tx.insert(eventSessions).values({
+            storeId: a.storeId,
+            eventId: made.eventId,
+            seriesId: seriesOf(made),
+            seriesIndex: 99,
+            startsAt: inDays(300),
+            endsAt: inDays(301),
+            capacity: 5,
+            ...values,
+          }),
+        ),
+      );
+    expect(await add(closed)).toBe("FORBIDDEN");
+    expect(await add(open, { seriesId: null, seriesIndex: null })).toBe(
+      "FORBIDDEN",
+    );
+    expect(await add(open, { seatsTaken: 2 })).toBe("FORBIDDEN");
+    expect(await add(open, { startsAt: inDays(-2), endsAt: inDays(-1) })).toBe(
+      "FORBIDDEN",
+    );
+
+    const mine = eq(events.id, open.eventId);
+    const attempts = [
+      withScheduler((tx) => tx.select().from(bookings)),
+      withScheduler((tx) => tx.select().from(storeAccounts)),
+      withScheduler((tx) => tx.select().from(eventSessions)),
+      withScheduler((tx) => tx.select({ title: events.title }).from(events)),
+      withScheduler((tx) => tx.delete(eventSessions)),
+      withScheduler((tx) => tx.delete(eventSeries)),
+      withScheduler((tx) =>
+        tx.update(events).set({ status: "cancelled" }).where(mine),
+      ),
+      withScheduler((tx) =>
+        tx.update(events).set({ updatedAt: new Date() }).where(mine),
+      ),
+      withScheduler((tx) => tx.update(eventSeries).set({ capacity: 1 })),
+      withScheduler((tx) => tx.update(eventSeries).set({ endless: false })),
+    ];
+    for (const outcome of await Promise.all(attempts.map(code))) {
+      expect(outcome).toBe("FORBIDDEN");
+    }
+  }, 20_000);
 });
 
 describe("back office", () => {

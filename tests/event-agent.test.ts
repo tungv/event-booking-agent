@@ -193,6 +193,36 @@ describe("an event that repeats", () => {
     });
   });
 
+  test("can go on without an end", async () => {
+    const { date } = world.inDays(7);
+    const input = {
+      ...valid(),
+      sessions: [
+        {
+          startsAt: `${date}T18:00`,
+          minutes: 60,
+          seats: 8,
+          repeat: { every: "week", endless: true },
+        },
+      ],
+    };
+    const { card, confirm } = await ask(input);
+    expect(card).toMatch(/Every week on \w+, without an end: 8 seats each/);
+    expect(card).toContain("Customers can book up to 3 months ahead");
+    expect(await confirm()).toBe(1);
+    const { tenant } = world.staff;
+    const all = await listEventsForStaff(tenant);
+    const id = all.find(({ title }) => title === input.title)?.id ?? "";
+    const { sessions = [] } = (await getEventForStaff(tenant, id)) ?? {};
+    // A week less than three months.
+    expect(sessions.length).toBeWithin(11, 14);
+    expect(sessions[0].series).toMatchObject({
+      endless: true,
+      firstDate: date,
+      times: sessions.length,
+    });
+  });
+
   test("lists the dates when there are only a few", async () => {
     const { card } = await ask({
       ...valid(),
@@ -209,7 +239,12 @@ describe("an event that repeats", () => {
     [
       "has no end",
       { every: "week", on: ["Monday"] },
-      "It has to stop repeating",
+      "or endless if it never stops",
+    ],
+    [
+      "both ends and doesn't",
+      { every: "week", times: 4, endless: true },
+      "It can't both stop and be endless",
     ],
     [
       "has too many dates",

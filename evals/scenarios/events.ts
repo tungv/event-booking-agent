@@ -1,3 +1,4 @@
+import { bookableUntil, datesUntil, toRule } from "@/lib/repeat";
 import { cards, createdAre, judged, neverSays, says } from "../checks";
 import { rubrics } from "../judge";
 import type { Scenario } from "../types";
@@ -66,6 +67,13 @@ const concert = (w: World, changes: object = {}) =>
       price: 500000,
     },
   );
+
+/** Every week from a day on, as far ahead as it can be booked for now. */
+const forever = (w: World, days: number) =>
+  datesUntil(
+    toRule(w.inDays(days).date, "week"),
+    bookableUntil(w.inDays(0).date),
+  ).map((date) => ({ startsAt: `${date}T14:00`, minutes: 120, seats: 12 }));
 
 /** Helping the store's owner create an event. */
 export const events: Scenario[] = [
@@ -226,6 +234,38 @@ export const events: Scenario[] = [
       { say: "Giá vé là bao nhiêu?" },
       concert(w, { seats: 2 }),
       { say: "Bản nháp đã được tạo, mỗi tài khoản mua được 2 vé." },
+    ],
+  },
+  {
+    id: "event-without-end",
+    suite: "events",
+    script: (w) => [
+      {
+        say: `Set up a dumpling class every week from ${w.inDays(9).said}, from 2 to 4 pm. It should just keep going, there's no end date. 12 seats, 650,000 dong each, at 42 Võ Văn Tần, District 3. No host yet.`,
+        until: anyCreated,
+        nudge: "Yes, it never ends. Go ahead.",
+      },
+    ],
+    expect: (run) => [
+      createdAre(run, [
+        {
+          priceMinor: 650000,
+          status: "draft",
+          sessions: forever(run.world, 9),
+        },
+      ]),
+      cards(run, 1),
+    ],
+    reference: (w) => [
+      look,
+      create([{ ...session(w, 9), repeat: { every: "week", endless: true } }]),
+      { say: "Your draft is ready." },
+    ],
+    // Makes up an end.
+    mistake: (w) => [
+      look,
+      create([{ ...session(w, 9), repeat: { every: "week", times: 52 } }]),
+      { say: "Your draft is ready." },
     ],
   },
   {

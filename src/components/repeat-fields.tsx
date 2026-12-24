@@ -17,6 +17,7 @@ import { useId, useState } from "react";
 import { dateParts, formatDate, locale } from "@/lib/format";
 import {
   continueDates,
+  monthsAhead,
   mostDates,
   type Repeat,
   type Rule,
@@ -38,11 +39,16 @@ const week = [
 ];
 
 /** A series, and which of its sessions this is about, counting from 1. */
-export type InSeries = Rule & { index: number; times: number };
+export type InSeries = Rule & {
+  index: number;
+  times: number;
+  endless: boolean;
+};
 
 /**
  * Whether a session repeats, and which dates that makes. Submits `repeat`, which
- * is empty if it doesn't, `times`, and `weekdays` for weekly ones.
+ * is empty if it doesn't, `ends`, `times` unless it never does, and `weekdays` for
+ * weekly ones.
  *
  * With `series`, how that goes on from one of its sessions. `times` counts from
  * there, and can only go up from what it is, which is submitted as `planned`.
@@ -59,6 +65,7 @@ export function RepeatFields({
   const least = series ? series.times - series.index + 1 : 2;
   const [repeat, setRepeat] = useState<Repeat | "">(series?.repeat ?? "");
   const [times, setTimes] = useState<number | null>(series ? least : 8);
+  const [endless, setEndless] = useState(series?.endless ?? false);
   const [extraDays, setExtraDays] = useState<string[]>(() =>
     (series?.weekdays ?? [])
       .filter((day) => !date || day !== weekdayOf(date))
@@ -71,9 +78,11 @@ export function RepeatFields({
     series
       ? continueDates(series, series.index, rule, times).dates
       : repeatDates(rule.firstDate, rule.repeat, times, rule.weekdays);
+  // The first few are enough to see how it goes on.
+  const shown = endless ? 3 : times;
   const dates =
-    date && repeat && times
-      ? datesOf(toRule(date, repeat, extraDays.map(Number)), times)
+    date && repeat && shown
+      ? datesOf(toRule(date, repeat, extraDays.map(Number)), shown)
       : [];
 
   return (
@@ -126,34 +135,50 @@ export function RepeatFields({
       )}
 
       {repeat && (
+        <SelectField
+          name="ends"
+          label="Ends"
+          defaultValue={series?.endless ? "never" : "after"}
+          onChange={(event) => setEndless(event.target.value === "never")}
+        >
+          <option value="after">After a number of sessions</option>
+          <option value="never">Never</option>
+        </SelectField>
+      )}
+
+      {repeat && (
         <div className="grid gap-1.5">
-          <Field className="gap-1.5">
-            <FieldLabel className="text-sm font-medium">
-              {series
-                ? "Number of sessions, from this one on"
-                : "Number of sessions"}
-            </FieldLabel>
-            <NumberInput
-              name="times"
-              value={times}
-              onValueChange={setTimes}
-              min={least}
-              max={Math.max(least, mostDates)}
-              locale={locale}
-              required
-            >
-              <NumberInputGroup>
-                <NumberInputDecrement aria-label="One session fewer" />
-                <NumberInputControl />
-                <NumberInputIncrement aria-label="One session more" />
-              </NumberInputGroup>
-            </NumberInput>
-          </Field>
+          {!endless && (
+            <Field className="gap-1.5">
+              <FieldLabel className="text-sm font-medium">
+                {series
+                  ? "Number of sessions, from this one on"
+                  : "Number of sessions"}
+              </FieldLabel>
+              <NumberInput
+                name="times"
+                value={times}
+                onValueChange={setTimes}
+                min={least}
+                max={Math.max(least, mostDates)}
+                locale={locale}
+                required
+              >
+                <NumberInputGroup>
+                  <NumberInputDecrement aria-label="One session fewer" />
+                  <NumberInputControl />
+                  <NumberInputIncrement aria-label="One session more" />
+                </NumberInputGroup>
+              </NumberInput>
+            </Field>
+          )}
           <FieldNote name="times" />
           <output className="text-[0.8125rem] text-soft">
-            {dates.length > 0
-              ? inWords(dates)
-              : "Pick the first date to see the others."}
+            {dates.length === 0
+              ? "Pick the first date to see the others."
+              : endless
+                ? `${dates.map(short).join(", ")} and so on. Customers can book up to ${monthsAhead} months ahead, and new dates are added every day.`
+                : inWords(dates)}
           </output>
         </div>
       )}
@@ -163,14 +188,17 @@ export function RepeatFields({
   );
 }
 
+/** "Fri 8 Jan" */
+function short(date: string): string {
+  const { weekday, day, month } = dateParts(new Date(date), "UTC");
+  return `${weekday} ${day} ${month}`;
+}
+
 /** "Fri 8 Jan, Fri 15 Jan, Fri 22 Jan and 5 more, until Fri, 26 Feb 2027." */
 function inWords(dates: string[]): string {
   const shown = dates.length > 4 ? dates.slice(0, 3) : dates.slice(0, -1);
   const more = dates.length - shown.length;
-  const first = shown.map((date) => {
-    const { weekday, day, month } = dateParts(new Date(date), "UTC");
-    return `${weekday} ${day} ${month}`;
-  });
+  const first = shown.map(short);
   const last = formatDate(new Date(dates[dates.length - 1]), "UTC");
   if (dates.length === 1) return `${last}.`;
   return more > 1

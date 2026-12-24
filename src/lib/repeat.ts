@@ -10,6 +10,8 @@ export type Repeat = keyof typeof repeats;
 
 /** More than two years of weekly sessions. Nobody can add more at once. */
 export const mostDates = 120;
+/** How far ahead customers can book something that repeats without an end. */
+export const monthsAhead = 3;
 /** A year of weekly sessions. Nobody can book more at once. */
 export const mostBooked = 52;
 
@@ -70,6 +72,20 @@ export function toRule(
 /** The date of a session in a series, counting from 1. */
 export const dateAt = ({ firstDate, repeat, weekdays }: Rule, index: number) =>
   repeatDates(firstDate, repeat, index, weekdays)[index - 1];
+
+/** The last day that can be booked of something that repeats without an end. */
+export const bookableUntil = (today: string) =>
+  repeatDates(today, "date", monthsAhead + 1)[monthsAhead];
+
+/** The dates of a series up to a day, after the first `have`. At most `mostDates`. */
+export const datesUntil = (
+  { firstDate, repeat, weekdays }: Rule,
+  until: string,
+  have = 0,
+) =>
+  repeatDates(firstDate, repeat, have + mostDates, weekdays)
+    .slice(have)
+    .filter((date) => date <= until);
 
 /**
  * The dates of a series from session `index` on, if `wanted` is the rule from

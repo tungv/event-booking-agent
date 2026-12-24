@@ -49,6 +49,14 @@ const variety: EventState[] = [
       }),
     })),
   },
+  {
+    title: "Without an end",
+    series: { forever: { endless: true } },
+    sessions: Array.from({ length: 13 }, (_, week) => ({
+      starts: `+${7 * week + 2}d 19:00`,
+      series: "forever",
+    })),
+  },
   { title: "No dates", sessions: [] },
   { title: "Only past dates", sessions: [{ starts: "-7d 19:00" }] },
   { title: "All dates cancelled", sessions: [{ status: "cancelled" }] },

@@ -9,4 +9,5 @@ mock.module("next/cache", () => ({
   cacheLife() {},
   cacheTag() {},
   async io() {},
+  revalidateTag() {},
 }));

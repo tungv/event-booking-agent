@@ -39,8 +39,8 @@ export function toLocalInput(date: Date, timeZone: string): string {
 }
 
 /** The date it is in `timeZone`, like "2027-01-08". */
-export function today(timeZone: string): string {
-  return toLocalInput(new Date(), timeZone).slice(0, 10);
+export function today(timeZone: string, now = new Date()): string {
+  return toLocalInput(now, timeZone).slice(0, 10);
 }
 
 export function isTimeZone(value: string): boolean {

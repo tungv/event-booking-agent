@@ -31,6 +31,9 @@ import {
 
 // Created in 0000_authorization.sql. It cannot log in and cannot bypass RLS.
 export const appUser = pgRole("app_user").existing();
+// Created in 0010_scheduler_role.sql, for the daily job. It can add sessions to
+// series without an end, and nothing else.
+export const appScheduler = pgRole("app_scheduler").existing();
 
 const inStore = sql`store_id = (select app.current_store_id())`;
 const isStaff = sql`(select app.is_staff())`;
@@ -140,6 +143,11 @@ export const stores = pgTable(
       to: appUser,
       using: sql`true`,
     }),
+    pgPolicy("stores_scheduler_read", {
+      for: "select",
+      to: appScheduler,
+      using: sql`true`,
+    }),
     pgPolicy("stores_insert_own", {
       for: "insert",
       to: appUser,
@@ -243,6 +251,19 @@ export const events = pgTable(
       using: sql`${inStore} and status <> 'draft'`,
     }),
     staffManages("events"),
+    pgPolicy("events_scheduler_read", {
+      for: "select",
+      to: appScheduler,
+      using: sql`status <> 'cancelled'`,
+    }),
+    // Postgres only locks a row for someone who may update it. This one may
+    // lock it, but no change passes the check.
+    pgPolicy("events_scheduler_lock", {
+      for: "update",
+      to: appScheduler,
+      using: sql`status <> 'cancelled'`,
+      withCheck: sql`false`,
+    }),
   ],
 );
 
@@ -313,6 +334,8 @@ export const eventSeries = pgTable(
     capacity: integer("capacity").notNull(),
     /** How many sessions it has, with the cancelled and detached ones. */
     times: integer("times").notNull(),
+    /** Gets more of them every day. See src/data/endless-series.ts. */
+    endless: boolean("endless").notNull().default(false),
   },
   (t) => [
     // Lets a session's foreign key include the event.
@@ -324,6 +347,17 @@ export const eventSeries = pgTable(
     }).onDelete("cascade"),
     check("event_series_times", sql`${t.times} >= 1`),
     staffManages("event_series"),
+    pgPolicy("event_series_scheduler_read", {
+      for: "select",
+      to: appScheduler,
+      using: sql`endless`,
+    }),
+    pgPolicy("event_series_scheduler_count", {
+      for: "update",
+      to: appScheduler,
+      using: sql`endless`,
+      withCheck: sql`endless`,
+    }),
   ],
 );
 
@@ -377,6 +411,11 @@ export const eventSessions = pgTable(
     check("event_sessions_ends_after_start", sql`${t.endsAt} > ${t.startsAt}`),
     visibleWithEvent("event_sessions"),
     staffManages("event_sessions"),
+    pgPolicy("event_sessions_scheduler_add", {
+      for: "insert",
+      to: appScheduler,
+      withCheck: sql`status = 'scheduled' and seats_taken = 0 and not detached and starts_at > now() and exists (select 1 from event_series s where s.id = series_id and s.endless)`,
+    }),
   ],
 );
 

@@ -116,7 +116,7 @@ One Clerk user can have an account in many stores. Each is a separate row in `st
 
 The proxy only sees the URL. The store a server action works on is one of its arguments, so the owner of store A could pass the proxy and name store B. Server actions look the role up again, and so does Postgres.
 
-`withTenant` is the only way to query. It opens a transaction, switches to a role that can't bypass row-level security, and tells Postgres who is asking and in which store. It never says what they may do: policies look the role up themselves. The switch matters because Neon's default role ignores row-level security.
+`withTenant` is the only way to query, except for one daily job. It opens a transaction, switches to a role that can't bypass row-level security, and tells Postgres who is asking and in which store. It never says what they may do: policies look the role up themselves. The switch matters because Neon's default role ignores row-level security.
 
 Policies decide which rows someone can touch. Triggers decide which changes they can make: a customer can cancel a booking, but not confirm it or mark it as paid. A `CHECK` constraint on the seat count makes overselling impossible.
 
@@ -129,6 +129,10 @@ An upcoming session is always where its series says, unless it was cancelled or 
 - **Changing one session** detaches it. It keeps its place, but changes to the series skip it. Putting it back where it was undoes that.
 - **Changing it with the later ones** changes the series. Bookings belong to a session, so they move along. This can also add sessions, but not remove them: cancel those.
 - **What came before stays as it was.** If one series can't describe both any more, `updateSeries` ends it there and gives the rest a series of their own. They keep counting if only the time, length or seats changed, and start again at 1 if they repeat in another way.
+
+**A series can go on without an end** (`endless`). It then has the sessions of the next 3 months, and those are the ones customers can book. Every day, Vercel calls [/api/extend-series](src/app/api/extend-series/route.ts), which adds what's missing by then ([src/data/endless-series.ts](src/data/endless-series.ts)). Cancelling a session with the later ones ends the series too, or they would come back.
+
+Nobody is signed in when that runs. So it has a database role of its own, `app_scheduler`, which can only add upcoming sessions to series without an end (`withScheduler` in [src/db/client.ts](src/db/client.ts)).
 
 Whoever changes the sessions of an event locks the event first (`takeSession`), as every new booking does. That's what keeps them from waiting for each other forever.
 
@@ -160,6 +164,8 @@ So a migration runs on a copy of the real data in the preview, and on production
 **The guard.** If a preview has no branch of its own, Vercel gives it production's URLs. [src/db/migrations.ts](src/db/migrations.ts) compares hosts and stops that build before it changes anything. It also stops a build that's connected to another database than `neondb`.
 
 **One database on main.** Neon copies all of main's databases into a preview's branch, and may connect the preview to the wrong one. So don't create a second one on main. The tests have a branch called `tests`, with only `doorlist_test` on it. To make it again: create a branch from main that's never deleted, drop `neondb` on it, create `doorlist_test`, and save its connection string in Vercel as `TEST_DATABASE_URL` for Development.
+
+**The daily job** in `crons` only runs in production. It needs `CRON_SECRET` there, a long random text that Vercel sends along. Without it the job fails, and series without an end get no new dates. Vercel shows that under Cron Jobs.
 
 When you add a migration:
 

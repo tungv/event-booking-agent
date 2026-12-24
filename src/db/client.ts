@@ -40,15 +40,28 @@ function connect(): Database {
   return database;
 }
 
+/** The way to reach the database for whoever sent the request. */
+export function withTenant<T>(tenant: Tenant, run: (tx: Tx) => Promise<T>) {
+  return inRole("app_user", tenant, run);
+}
+
 /**
- * The only way to reach the database. `database` is deliberately not exported:
- * outside this function, queries would run as Neon's owner role, which ignores
- * row-level security.
+ * The way to reach it for the daily job, which works for all stores and for
+ * nobody in particular. Its role can only add sessions to series without an end.
+ */
+export function withScheduler<T>(run: (tx: Tx) => Promise<T>) {
+  return inRole("app_scheduler", { storeId: null, userId: null }, run);
+}
+
+/**
+ * `database` is deliberately not exported: outside this function, queries would
+ * run as Neon's owner role, which ignores row-level security.
  *
  * All three settings are local to the transaction, so a pooled connection never
  * carries one person's identity over to the next request.
  */
-export async function withTenant<T>(
+async function inRole<T>(
+  role: "app_user" | "app_scheduler",
   tenant: Tenant,
   run: (tx: Tx) => Promise<T>,
 ): Promise<T> {
@@ -58,7 +71,7 @@ export async function withTenant<T>(
   try {
     return await connect().transaction(async (tx) => {
       await tx.execute(sql`
-        select set_config('role', 'app_user', true),
+        select set_config('role', ${role}, true),
                set_config('app.user_id', ${tenant.userId ?? ""}, true),
                set_config('app.store_id', ${tenant.storeId ?? ""}, true)`);
       const result = await run(tx);

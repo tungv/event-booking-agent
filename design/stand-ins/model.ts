@@ -44,10 +44,12 @@ type Bookings = {
 function read(prompt: Prompt) {
   const asked = prompt.findLastIndex((message) => message.role === "user");
   const question = prompt[asked];
-  const text =
-    question?.role === "user"
-      ? question.content.map((p) => (p.type === "text" ? p.text : "")).join(" ")
-      : "";
+  const parts = question?.role === "user" ? question.content : [];
+  const text = parts
+    .map((p) => (p.type === "text" ? p.text : ""))
+    // The customers' assistant adds this. They didn't write it.
+    .filter((part) => !part.startsWith("<context>"))
+    .join(" ");
 
   const results = new Map<string, unknown>();
   let refusal = "";
@@ -208,7 +210,20 @@ const follow = (rules: (reading: Reading) => Step) =>
         await new Promise((done) => setTimeout(done, slow ? 60_000 : 400));
         const reading = read(prompt);
         const step = common(reading) ?? rules(reading);
-        return resultOf(step, `design_${++calls}`);
+        return {
+          ...resultOf(step, `design_${++calls}`),
+          // About what a real answer costs, so AgentOps has something to show.
+          usage: {
+            inputTokens: {
+              total: 1950,
+              noCache: 450,
+              cacheRead: 1500,
+              cacheWrite: undefined,
+            },
+            outputTokens: { total: 90, text: 90, reasoning: undefined },
+          },
+          providerMetadata: { gateway: { cost: "0.000144" } },
+        };
       },
     }),
     middleware: simulateStreamingMiddleware(),

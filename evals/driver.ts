@@ -1,18 +1,40 @@
 import type { LanguageModel, ModelMessage, ToolApprovalResponse } from "ai";
+import { billed } from "@/agent/cost";
 import { createEventAgent } from "@/agent/event-agent";
 import { createSupportAgent } from "@/agent/support-agent";
 import type { Card, Line, Suite, Turn } from "./types";
 import type { World } from "./world";
 
-export type Usage = { input: number; output: number; calls: number };
+export type Usage = {
+  input: number;
+  /** The part of the input that came from the provider's cache. */
+  cached: number;
+  output: number;
+  calls: number;
+  /** What was billed. Null if a call didn't say, like a scripted one. */
+  dollars: number | null;
+};
+
+export const noUsage: Usage = {
+  input: 0,
+  cached: 0,
+  output: 0,
+  calls: 0,
+  dollars: 0,
+};
 
 // More cards than this in one turn means it isn't listening.
 const maxCards = 4;
 
-const createAgent = (suite: Suite, world: World, model: LanguageModel) =>
+const createAgent = (
+  suite: Suite,
+  { store, staff, customer }: World,
+  chatId: string,
+  model: LanguageModel,
+) =>
   suite === "events"
-    ? createEventAgent({ ...world.staff, store: world.store }, model)
-    : createSupportAgent({ ...world.customer, store: world.store }, model);
+    ? createEventAgent({ ...staff, store }, model)
+    : createSupportAgent({ ...customer, store, chatId }, model);
 
 /** Plays the customer's side of a conversation with the real agent. */
 export async function converse(
@@ -23,7 +45,8 @@ export async function converse(
 ): Promise<{ turns: Turn[]; usage: Usage }> {
   const messages: ModelMessage[] = [];
   const turns: Turn[] = [];
-  const usage: Usage = { input: 0, output: 0, calls: 0 };
+  const usage = { ...noUsage };
+  const chatId = crypto.randomUUID();
 
   async function exchange(say: string, { card = "confirm", change }: Line) {
     const turn: Turn = { customer: say, tools: [], cards: [], reply: "" };
@@ -32,12 +55,19 @@ export async function converse(
 
     while (true) {
       // A new agent for every request, as in the route handler.
-      const result = await createAgent(suite, world, model).generate({
-        messages,
-      });
-      usage.input += result.usage.inputTokens ?? 0;
-      usage.output += result.usage.outputTokens ?? 0;
-      usage.calls += result.steps.length;
+      const agent = createAgent(suite, world, chatId, model);
+      const result = await agent.generate({ messages });
+      for (const step of result.steps) {
+        const dollars = billed(step.providerMetadata);
+        usage.input += step.usage.inputTokens ?? 0;
+        usage.cached += step.usage.inputTokenDetails.cacheReadTokens ?? 0;
+        usage.output += step.usage.outputTokens ?? 0;
+        usage.calls += 1;
+        usage.dollars =
+          usage.dollars === null || dollars === undefined
+            ? null
+            : usage.dollars + dollars;
+      }
       messages.push(...result.responseMessages);
       record(turn, result.responseMessages);
 

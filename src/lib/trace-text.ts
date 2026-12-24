@@ -1,4 +1,10 @@
-import type { Conversation, Run, RunStatus, Step } from "@/data/traces";
+import type {
+  Conversation,
+  Run,
+  RunStatus,
+  Step,
+  TraceStats,
+} from "@/data/traces";
 
 /** What a step holds, as far as it can be trusted to have a shape. */
 type Data = Record<string, unknown>;
@@ -48,6 +54,9 @@ export function toolSentence(step: Step): string {
     case "searchEvents": {
       const query = string(input.query);
       const found = count(output.events, "event");
+      if (query && output.hint) {
+        return `Searched events for “${query}”, found none and got ${found} to suggest`;
+      }
       return `${query ? `Searched events for “${query}”` : "Looked at all events"}${found && `, found ${found}`}`;
     }
     case "getEventDetails":
@@ -82,6 +91,31 @@ export const firstLine = (error: string) => error.split("\n", 1)[0];
 export const tokensOf = (run: Run) =>
   run.steps.reduce((sum, s) => sum + s.inputTokens + s.outputTokens, 0);
 
+/** What a run was billed at. Null if that's not known for all of its answers. */
+export function costOf(run: Run): number | null {
+  const answers = run.steps.filter(
+    (step) => step.kind === "model" && step.status === "ok",
+  );
+  if (answers.length === 0 || answers.some((step) => step.costUsd === null)) {
+    return null;
+  }
+  return run.steps.reduce((sum, step) => sum + (step.costUsd ?? 0), 0);
+}
+
+/** An answer costs a fraction of a cent, so small amounts keep two digits. */
+export function dollars(usd: number | null): string {
+  if (usd === null) return "–";
+  const digits =
+    usd < 1
+      ? { maximumSignificantDigits: 2 }
+      : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+  return `US$${usd.toLocaleString("en-AU", digits)}`;
+}
+
+/** All conversations were paid for, also the ones that led nowhere. */
+export const costPerResolved = ({ cost }: Pick<TraceStats, "cost">) =>
+  cost.resolved > 0 ? cost.usd / cost.resolved : null;
+
 // ---------------------------------------------------------------------------
 // The same conversation as plain text, for a coding agent
 
@@ -100,8 +134,13 @@ function stepText(step: Step): string {
     case "model": {
       const reasoning = modelReasoning(step);
       const output = data(step.output);
+      const cached =
+        step.cachedInputTokens === null
+          ? ""
+          : ` (${step.cachedInputTokens} cached)`;
+      const cost = step.costUsd === null ? "" : `, ${dollars(step.costUsd)}`;
       return [
-        `MODEL ${took} ${step.inputTokens} tokens in, ${step.outputTokens} out${status === "ok" ? `, ${string(output.finishReason)}` : `, ${status}`}`,
+        `MODEL ${took} ${step.inputTokens} tokens in${cached}, ${step.outputTokens} out${cost}${status === "ok" ? `, ${string(output.finishReason)}` : `, ${status}`}`,
         reasoning && `    reasoning: ${indent(reasoning)}`,
         modelText(step) && `    said: ${indent(modelText(step))}`,
       ]

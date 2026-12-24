@@ -5,6 +5,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgPolicy,
   pgRole,
@@ -477,6 +478,10 @@ export const agentSteps = pgTable(
     durationMs: integer("duration_ms").notNull().default(0),
     inputTokens: integer("input_tokens").notNull().default(0),
     outputTokens: integer("output_tokens").notNull().default(0),
+    /** The part of the input that was cheaper. Null if nobody said. */
+    cachedInputTokens: integer("cached_input_tokens"),
+    /** What the call was billed at. Null isn't free: it means nobody said. */
+    costUsd: numeric("cost_usd", { precision: 14, scale: 10, mode: "number" }),
   },
   (t) => [
     unique("agent_steps_run_position").on(t.runId, t.position),

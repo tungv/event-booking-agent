@@ -34,7 +34,7 @@ export async function POST(
     after(() => trace.close());
     return {
       agent: createSupportAgent(
-        { ...context, customerName },
+        { ...context, customerName, chatId: id },
         supportModel,
         trace,
       ),

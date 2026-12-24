@@ -203,7 +203,9 @@ export async function getConversation(tenant: StoreTenant, id: string) {
         startedAt: agentSteps.startedAt,
         durationMs: agentSteps.durationMs,
         inputTokens: agentSteps.inputTokens,
+        cachedInputTokens: agentSteps.cachedInputTokens,
         outputTokens: agentSteps.outputTokens,
+        costUsd: agentSteps.costUsd,
       })
       .from(agentSteps)
       .innerJoin(agentRuns, eq(agentRuns.id, agentSteps.runId))
@@ -244,6 +246,31 @@ export async function getTraceStats(tenant: StoreTenant, days: number) {
       })
       .from(agentRuns)
       .where(recent);
+    // What a model call cost is unknown before it was recorded, and for models
+    // outside AI Gateway. Such a conversation would look cheap, so it's left out.
+    const spent = tx
+      .select({
+        cost: sql<number>`sum(${agentSteps.costUsd})`.as("cost"),
+        resolved:
+          sql<boolean>`(array_agg(${runStatus} order by ${agentRuns.startedAt} desc))[1] = 'answered'`.as(
+            "resolved",
+          ),
+      })
+      .from(agentRuns)
+      .innerJoin(agentSteps, eq(agentSteps.runId, agentRuns.id))
+      .where(and(recent, eq(agentSteps.kind, "model")))
+      .groupBy(agentRuns.conversationId)
+      .having(
+        sql`bool_and(${agentSteps.costUsd} is not null) filter (where ${agentSteps.status} = 'ok')`,
+      )
+      .as("spent");
+    const [cost] = await tx
+      .select({
+        conversations: count(),
+        resolved: sql<number>`count(*) filter (where ${spent.resolved})::int`,
+        usd: sql<number>`coalesce(sum(${spent.cost}), 0)::float8`,
+      })
+      .from(spent);
     const endings = await tx
       .select({ status: runStatus, runs: count() })
       .from(agentRuns)
@@ -273,7 +300,11 @@ export async function getTraceStats(tenant: StoreTenant, days: number) {
         runs: sql<number>`count(distinct ${agentRuns.id})::int`,
         badRuns: sql<number>`(count(distinct ${agentRuns.id}) filter (where ${badRun} or ${badStep}))::int`,
         inputTokens: sql<number>`coalesce(sum(${agentSteps.inputTokens}), 0)::int`,
+        cachedInputTokens: sql<
+          number | null
+        >`sum(${agentSteps.cachedInputTokens})::int`,
         outputTokens: sql<number>`coalesce(sum(${agentSteps.outputTokens}), 0)::int`,
+        costUsd: sql<number | null>`sum(${agentSteps.costUsd})::float8`,
       })
       .from(agentRuns)
       .leftJoin(agentSteps, eq(agentSteps.runId, agentRuns.id))
@@ -297,7 +328,7 @@ export async function getTraceStats(tenant: StoreTenant, days: number) {
       .groupBy(agentSteps.tool, agentSteps.kind, agentSteps.status, sql`4`)
       .orderBy(desc(count()))
       .limit(20);
-    return { ...totals, endings, tools, versions, errors };
+    return { ...totals, cost, endings, tools, versions, errors };
   });
 }
 

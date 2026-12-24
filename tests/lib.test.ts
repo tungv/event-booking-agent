@@ -3,6 +3,7 @@ import { areaOf, mayEnter } from "@/lib/areas";
 import { buildIcs } from "@/lib/calendar";
 import { formatMoney, slugify, toMinor } from "@/lib/format";
 import { repeatDates } from "@/lib/repeat";
+import { search } from "@/lib/search";
 import {
   fromLocalInput,
   isTimeZone,
@@ -86,6 +87,33 @@ test("money follows the currency's own decimals", () => {
 
 test("slugs handle Vietnamese", () => {
   expect(slugify("Phở & Đêm Sài Gòn!")).toBe("pho-dem-sai-gon");
+});
+
+describe("search", () => {
+  const titles = ["Phở from scratch", "Đêm nhạc", "A cast of clay", "Cà phê"];
+  const find = (query: string) => search(titles, query, (title) => title);
+
+  test.each([
+    ["pho", ["Phở from scratch"]],
+    ["PHỞ", ["Phở from scratch"]],
+    // The same letters, stored as separate accents.
+    ["phở".normalize("NFD"), ["Phở from scratch"]],
+    ["dem nhac", ["Đêm nhạc"]],
+    // Someone who types the accent means it, so this isn't "cast".
+    ["cà", ["Cà phê"]],
+    ["yoga", []],
+  ])("%s", (query, found) => {
+    expect(find(query)).toEqual(found);
+  });
+
+  test("puts the best match first", () => {
+    expect(find("a clay cast")[0]).toBe("A cast of clay");
+  });
+
+  test("has everything when there are no words", () => {
+    expect(find("")).toEqual(titles);
+    expect(find("?!")).toEqual(titles);
+  });
 });
 
 test("calendar files escape and fold text", () => {

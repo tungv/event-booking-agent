@@ -20,6 +20,8 @@ import { withTenant } from "@/db/client";
 import { stores } from "@/db/schema";
 import {
   conversationText,
+  costPerResolved,
+  dollars,
   duration,
   firstLine,
   runLabel,
@@ -121,6 +123,7 @@ function createServer() {
       return untrusted(
         [
           `Last ${days} days: ${stats.conversations} conversations, ${stats.withProblems} with a problem. ${stats.runs} runs, median ${duration(stats.medianMs)}, 95th percentile ${duration(stats.slowMs)}.`,
+          `Model cost: ${dollars(stats.cost.usd)} for the ${stats.cost.conversations} conversations where it's known. ${stats.cost.resolved} of them ended with an answer, so ${dollars(costPerResolved(stats))} per resolved conversation.`,
           "## How runs ended",
           table(
             ["status", "meaning", "runs"],
@@ -152,7 +155,16 @@ function createServer() {
           ),
           "## Releases and models, newest first",
           table(
-            ["release", "model", "since", "runs", "bad runs", "tokens per run"],
+            [
+              "release",
+              "model",
+              "since",
+              "runs",
+              "bad runs",
+              "tokens per run",
+              "input cached",
+              "cost per run",
+            ],
             stats.versions.map((v) => [
               v.release || "local",
               v.model,
@@ -160,6 +172,10 @@ function createServer() {
               v.runs,
               v.badRuns,
               Math.round((v.inputTokens + v.outputTokens) / v.runs),
+              v.cachedInputTokens === null || v.inputTokens === 0
+                ? "–"
+                : `${Math.round((100 * v.cachedInputTokens) / v.inputTokens)}%`,
+              dollars(v.costUsd === null ? null : v.costUsd / v.runs),
             ]),
           ),
         ].join("\n\n"),

@@ -259,7 +259,10 @@ test("staff share the instructions, and the prompt asks for caching", async () =
   expect(JSON.stringify(robin.prompt[0])).toContain(
     "The next four weeks: Fri 2027-01-08, Sat 2027-01-09",
   );
-  expect(robin.providerOptions?.gateway?.caching).toBe("auto");
+  expect(robin.providerOptions?.gateway).toMatchObject({
+    caching: "auto",
+    disallowPromptTraining: true,
+  });
   expect(sam.prompt[1]).toMatchObject({
     role: "user",
     content: [

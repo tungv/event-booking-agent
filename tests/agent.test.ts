@@ -65,6 +65,7 @@ test("customers share everything up to their first message", async () => {
     expect(providerOptions?.gateway).toMatchObject({
       sessionId: "chat",
       caching: "auto",
+      disallowPromptTraining: true,
     });
     return prompt;
   };

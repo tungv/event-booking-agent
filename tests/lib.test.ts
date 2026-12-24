@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { areaOf, mayEnter } from "@/lib/areas";
 import { buildIcs } from "@/lib/calendar";
 import { formatMoney, slugify, toMinor } from "@/lib/format";
+import { repeatDates } from "@/lib/repeat";
 import {
   fromLocalInput,
   isTimeZone,
@@ -105,6 +106,40 @@ test("calendar files escape and fold text", () => {
   for (const line of ics.split("\r\n")) {
     expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
   }
+});
+
+describe("dates that repeat", () => {
+  // 8 January 2027 is a Friday, and the second one of the month.
+  test.each([
+    ["day", 3, [], "2027-01-08 2027-01-09 2027-01-10"],
+    ["week", 3, [], "2027-01-08 2027-01-15 2027-01-22"],
+    // Tuesday is before Friday, so it starts the week after.
+    ["week", 4, [2, 5], "2027-01-08 2027-01-12 2027-01-15 2027-01-19"],
+    // Weeks end on Sunday.
+    ["fortnight", 4, [0, 1], "2027-01-08 2027-01-10 2027-01-18 2027-01-22"],
+    ["date", 3, [], "2027-01-08 2027-02-08 2027-03-08"],
+    ["weekday", 3, [], "2027-01-08 2027-02-12 2027-03-12"],
+  ] as const)("every %s, %i times, also on %j", (repeat, times, days, dates) => {
+    expect(repeatDates("2027-01-08", repeat, times, [...days])).toEqual(
+      dates.split(" "),
+    );
+  });
+
+  test("the end of the month", () => {
+    expect(repeatDates("2027-12-31", "date", 4)).toEqual([
+      "2027-12-31",
+      "2028-01-31",
+      "2028-02-29",
+      "2028-03-31",
+    ]);
+    // The fifth Friday, or else the last one.
+    expect(repeatDates("2027-01-29", "weekday", 4)).toEqual([
+      "2027-01-29",
+      "2027-02-26",
+      "2027-03-26",
+      "2027-04-30",
+    ]);
+  });
 });
 
 describe("what the proxy guards", () => {

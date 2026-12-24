@@ -159,11 +159,13 @@ Previews hold a copy of real customer data, so keep them behind Vercel's login. 
 There are two, and each is created per request, for one person. Their tools call the same functions as the forms, as that person, so an assistant can't do more than they can.
 
 - **For customers** ([src/agent/support-agent.ts](src/agent/support-agent.ts)). Finds events, and books, changes and cancels.
-- **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Plan an event" in the back office. Writes a new event with all of its dates. It's a draft unless they ask to publish it. It can only create events: changing one, and adding images, happens on the event's page.
+- **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Plan an event" in the back office. Writes a new event with all of its dates, up to 120. For one that repeats, the model only gives the rule, and the server works out the dates ([src/lib/repeat.ts](src/lib/repeat.ts)). It's a draft unless they ask to publish it. It can only create events: changing one, and adding images, happens on the event's page.
 
 Whatever changes something waits for the person to confirm it. The server writes the confirmation text from what will be saved, not the model, and the database rehearses it first. Approvals are signed, so a made-up "they said yes" is rejected. Staff can also answer the card with a message, like "make it 8 seats", and get a new one.
 
 They run on `minimax/minimax-m3.1-flash`, because AI Gateway's free tier has no Claude models. With credits on the account, set `AGENT_MODEL`, for example to `anthropic/claude-haiku-5.5`.
+
+The free tier allows 5 requests per minute for each model, and one message takes 2 or 3. Production, previews, your computer and the evals share them. When they're used up, an assistant says after a few seconds that it's busy ([src/agent/model.ts](src/agent/model.ts)).
 
 ### Traces
 

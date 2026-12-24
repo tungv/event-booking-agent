@@ -103,9 +103,8 @@ function Part({
         >
           <span className="font-medium">{event.title}</span>
           <span className="block text-sm text-soft">
-            {event.sessions[0] ?? "No dates yet"}
-            {event.sessions.length > 1 &&
-              ` and ${event.sessions.length - 1} more`}
+            {event.first ?? "No dates yet"}
+            {event.dates > 1 && ` and ${event.dates - 1} more`}
           </span>
           <span className="block text-sm">
             {event.status === "published"

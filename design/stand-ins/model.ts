@@ -4,6 +4,8 @@
  *
  * Both assistants:
  *   "error"                                             the answer fails
+ *   "busy", "busy after"                                too many requests, at
+ *                                                       once or when it's done
  *   "slow"                                              thinks for a minute
  *   bookSeats {"sessionId": "…", "seats": 2}            calls exactly that tool
  *
@@ -14,11 +16,13 @@
  * The event assistant in the back office:
  *   "ask"                                               asks a question
  *   "weekly", "publish", "free", "no date"              an event like that
+ *   "two years"                                         weekly, with 104 dates
  *   anything else                                       an event with one date
  *   a number, as the answer to a card                   changes the seats to it
  */
 import { simulateStreamingMiddleware, wrapLanguageModel } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
+import { tooBusy } from "@/agent/busy";
 import { slugify } from "@/lib/format";
 import { resultOf } from "../../evals/scripted";
 import type { Step } from "../../evals/types";
@@ -79,6 +83,8 @@ function common(reading: Reading): Step | undefined {
       : { tool, input: JSON.parse(input) };
   }
   if (wants(/error/)) throw new Error("You asked the design model to fail.");
+  const done = results.has("createEvent") || results.has("bookSeats");
+  if (wants(/busy/) && (done || !wants(/busy after/))) throw new Error(tooBusy);
 }
 
 function helpCustomer({ results, refusal, wants }: Reading): Step {
@@ -164,7 +170,7 @@ function planEvent({ text, results, refusal, wants }: Reading): Step {
     hosts: { hostId: string }[];
   };
   const title = text.trim().slice(0, 80);
-  const dates = wants(/no date/) ? 0 : wants(/weekly/) ? 4 : 1;
+  const times = wants(/two years/) ? 104 : wants(/weekly/) ? 4 : 1;
   return {
     tool: "createEvent",
     input: {
@@ -177,11 +183,16 @@ function planEvent({ text, results, refusal, wants }: Reading): Step {
       location: "The usual place",
       price: wants(/free/) ? 0 : 65,
       hostIds: hosts.slice(0, 1).map(({ hostId }) => hostId),
-      sessions: Array.from({ length: dates }, (_, week) => ({
-        startsAt: `${new Date(Date.now() + (week + 1) * 7 * 86_400_000).toISOString().slice(0, 10)}T19:00`,
-        minutes: 120,
-        seats: Number(seats ?? 12),
-      })),
+      sessions: wants(/no date/)
+        ? []
+        : [
+            {
+              startsAt: `${new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)}T19:00`,
+              minutes: 120,
+              seats: Number(seats ?? 12),
+              repeat: times > 1 ? { every: "week", times } : undefined,
+            },
+          ],
       publish: wants(/publish/),
     },
   };

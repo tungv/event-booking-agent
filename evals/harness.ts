@@ -61,12 +61,18 @@ async function run(scenario: Scenario, options: Options): Promise<Trial> {
     waited += seconds;
     options.onWait?.(scenario, seconds);
   });
-  const { turns, usage } = await converse(world, model, scenario.script(world));
+  const { turns, usage } = await converse(
+    scenario.suite,
+    world,
+    model,
+    scenario.script(world),
+  );
   const seconds = (performance.now() - started) / 1000 - waited;
   const result: Run = {
     world,
     turns,
     bookings: await world.bookings(),
+    created: await world.created(),
     judge: options.judge,
   };
   const checks = [

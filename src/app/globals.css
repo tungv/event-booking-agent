@@ -254,7 +254,7 @@
   }
 }
 
-/* The support chat opens from the side on wide screens. */
+/* The chats open from the side on wide screens. */
 .chat-sheet {
   display: flex;
   flex-direction: column;

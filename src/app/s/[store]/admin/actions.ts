@@ -31,11 +31,11 @@ import { tags } from "@/lib/cache-tags";
 import { toMinor } from "@/lib/format";
 import { maxUploadBytes, mediaTypes } from "@/lib/media";
 import { requireStaff } from "@/lib/session";
-import { fromLocalInput } from "@/lib/time";
 import {
   eventForm,
   hostForm,
   id,
+  newSessionForm,
   reasonForm,
   roleForm,
   sessionForm,
@@ -64,10 +64,10 @@ export async function createEventAction(
     const { store, tenant } = await requireStaff(slug);
     const { values, hostIds } = readEvent(form, store.currency);
     // Staff can leave the date empty, and add sessions later.
-    const session = form.get("startsAt")
-      ? readNewSession(form, store.timezone)
-      : undefined;
-    const eventId = await createEvent(tenant, values, hostIds, session);
+    const sessions = form.get("startsAt")
+      ? [parseForm(newSessionForm(store.timezone), form)]
+      : [];
+    const eventId = await createEvent(tenant, values, hostIds, sessions);
     updateTag(tags.storeEvents(store.id));
     redirect(eventPath(slug, eventId));
   });
@@ -118,24 +118,6 @@ export async function deleteEventAction(
   });
 }
 
-function readSession(form: FormData, timeZone: string) {
-  const { startsAt, duration, capacity } = parseForm(sessionForm, form);
-  const start = fromLocalInput(startsAt, timeZone);
-  if (Number.isNaN(start.getTime())) {
-    throw new InvalidForm({ startsAt: "Pick a date and time." });
-  }
-  const end = new Date(start.getTime() + duration * 60_000);
-  return { startsAt: start, endsAt: end, capacity };
-}
-
-function readNewSession(form: FormData, timeZone: string) {
-  const values = readSession(form, timeZone);
-  if (values.startsAt.getTime() < Date.now()) {
-    throw new InvalidForm({ startsAt: "Pick a time in the future." });
-  }
-  return values;
-}
-
 export async function addSessionAction(
   slug: string,
   eventId: string,
@@ -144,7 +126,7 @@ export async function addSessionAction(
 ) {
   return runAction(state, form, async () => {
     const { store, tenant } = await requireStaff(slug);
-    const values = readNewSession(form, store.timezone);
+    const values = parseForm(newSessionForm(store.timezone), form);
     await addSession(tenant, id.parse(eventId), values);
     updateTag(tags.storeEvents(store.id));
     return "Session added.";
@@ -159,7 +141,7 @@ export async function updateSessionAction(
 ) {
   return runAction(state, form, async () => {
     const { store, tenant } = await requireStaff(slug);
-    const values = readSession(form, store.timezone);
+    const values = parseForm(sessionForm(store.timezone), form);
     await updateSession(tenant, id.parse(sessionId), values);
     updateTag(tags.storeEvents(store.id));
     return "Session saved.";

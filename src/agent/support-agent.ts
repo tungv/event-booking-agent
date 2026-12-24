@@ -7,6 +7,7 @@ import {
   tool,
 } from "ai";
 import { z } from "zod";
+import { createGuard } from "@/agent/guard";
 import { supportModel } from "@/agent/model";
 import {
   type Booking,
@@ -39,8 +40,6 @@ const reference = z
   .describe("The booking's 8-character reference, from listMyBookings");
 const seatCount = z.number().int().min(1).max(20);
 
-const failure = "That failed on our side. Nothing was changed.";
-
 /**
  * One agent per request, closed over the signed-in customer. The tools call the
  * same data functions as the forms do, as that customer, so row-level security
@@ -53,24 +52,7 @@ export function createSupportAgent(
   trace?: AgentTrace,
 ) {
   const { store, tenant, accountId } = context;
-
-  /**
-   * Turns expected refusals into something the model can explain. To the AI SDK
-   * that's a tool that worked, so the trace has to hear about it from here.
-   */
-  async function attempt<T>(
-    { toolCallId }: { toolCallId: string },
-    run: () => Promise<T>,
-  ) {
-    try {
-      return await run();
-    } catch (error) {
-      trace?.caught(toolCallId, error);
-      if (error instanceof DomainError) return { error: error.message };
-      console.error(error);
-      return { error: failure };
-    }
-  }
+  const { attempt, askFirst } = createGuard(trace);
 
   const session = (s: { startsAt: Date; endsAt: Date }) =>
     formatSession(s, store.timezone);
@@ -121,32 +103,6 @@ export function createSupportAgent(
   }
 
   const rehearsal = { ...tenant, rehearse: true };
-
-  /**
-   * Asks the customer to confirm, in words written here from the database. The
-   * model's own description of what it's about to do is never what they approve.
-   *
-   * The database rehearses it first. What it would refuse, like more seats than
-   * are left, goes back to the model instead of asking for a yes it can't honor.
-   */
-  async function askFirst(
-    call: { tool: string; toolCallId: string; input: unknown },
-    summarize: () => Promise<string>,
-  ) {
-    const startedAt = new Date();
-    try {
-      const summary = await summarize();
-      trace?.card(call, startedAt, { summary });
-      return { type: "user-approval" as const, reason: summary };
-    } catch (error) {
-      trace?.card(call, startedAt, { error });
-      if (error instanceof DomainError) {
-        return { type: "denied" as const, reason: error.message };
-      }
-      console.error(error);
-      return { type: "denied" as const, reason: failure };
-    }
-  }
 
   return new ToolLoopAgent({
     model,

@@ -6,15 +6,18 @@ import {
   listMyBookings,
   resolveBooking,
 } from "@/data/bookings";
+import { listEventsForStaff } from "@/data/events";
 import { createStore, type PublicStore } from "@/data/stores";
 import { withTenant } from "@/db/client";
 import {
   type BookingStatus,
+  type EventStatus,
   eventSessions,
   events,
+  hosts,
   type PaymentStatus,
 } from "@/db/schema";
-import { fromLocalInput } from "@/lib/time";
+import { fromLocalInput, toLocalInput } from "@/lib/time";
 import { assertTestDatabase } from "../tests/database";
 
 const timeZone = "Asia/Ho_Chi_Minh";
@@ -103,6 +106,20 @@ export type BookingState = {
   reference: string;
 };
 
+export type EventState = {
+  title: string;
+  summary: string;
+  description: string;
+  location: string;
+  priceMinor: number;
+  status: EventStatus;
+  hosts: string[];
+  /** In order. `startsAt` is the store's time, like "2027-01-08T19:00". */
+  sessions: { startsAt: string; minutes: number; seats: number }[];
+};
+
+type HostKey = "mai" | "quang";
+
 type Session = { id: string; startsAt: Date };
 
 export type World = {
@@ -112,6 +129,14 @@ export type World = {
     accountId: string;
     customerName: string;
   };
+  /** Who talks to the event assistant. */
+  staff: {
+    tenant: { storeId: string; userId: string };
+    staffName: string;
+  };
+  hostId: (host: HostKey) => string;
+  /** A date some days from today, as data and how a person would say it. */
+  inDays: (days: number) => { date: string; said: string };
   sessionId: (event: EventKey, session: number) => string;
   /** How a person would say the date, like "Saturday 9 January". */
   day: (event: EventKey, session: number) => string;
@@ -123,9 +148,26 @@ export type World = {
   neighbour: string;
   bookings: () => Promise<BookingState[]>;
   neighbours: () => Promise<BookingState[]>;
+  created: () => Promise<EventState[]>;
 };
 
 const prefix = "eval-";
+
+const dateIn = (days: number) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone }).format(
+    Date.now() + days * day,
+  );
+
+/** How a person would say it, like "Saturday 9 January". */
+const say = (date: Date) =>
+  new Intl.DateTimeFormat("en-AU", {
+    timeZone,
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  })
+    .format(date)
+    .replace(",", "");
 
 export async function createWorld(given: Given[] = []): Promise<World> {
   assertTestDatabase();
@@ -143,6 +185,15 @@ export async function createWorld(given: Given[] = []): Promise<World> {
   const as = (who: string) => ({ storeId, userId: `eval_${who}_${run}` });
 
   const keys = Object.keys(catalog) as EventKey[];
+  const [mai, quang] = await withTenant(staff, (tx) =>
+    tx
+      .insert(hosts)
+      .values([
+        { storeId, name: "Mai Phạm", title: "chef" },
+        { storeId, name: "Quang Lê", title: "coffee roaster" },
+      ])
+      .returning({ id: hosts.id }),
+  );
   const sessions = await withTenant(staff, async (tx) => {
     const rows = await tx
       .insert(events)
@@ -162,9 +213,7 @@ export async function createWorld(given: Given[] = []): Promise<World> {
     const ids = new Map(rows.map((row) => [row.slug, row.id]));
     const planned = keys.flatMap((key) =>
       catalog[key].sessions.map(([days, time]) => {
-        const date = new Intl.DateTimeFormat("en-CA", { timeZone }).format(
-          Date.now() + (days as number) * day,
-        );
+        const date = dateIn(days as number);
         const startsAt = fromLocalInput(`${date}T${time}`, timeZone);
         return {
           storeId,
@@ -251,16 +300,14 @@ export async function createWorld(given: Given[] = []): Promise<World> {
       accountId: customerAccount,
       customerName: "Casey",
     },
+    staff: { tenant: staff, staffName: "Olivia" },
+    hostId: (host) => ({ mai, quang })[host].id,
+    inDays: (days) => {
+      const date = dateIn(days);
+      return { date, said: say(fromLocalInput(`${date}T12:00`, timeZone)) };
+    },
     sessionId: (event, session) => sessions[event][session].id,
-    day: (event, session) =>
-      new Intl.DateTimeFormat("en-AU", {
-        timeZone,
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-      })
-        .format(starts(event, session))
-        .replace(",", ""),
+    day: (event, session) => say(starts(event, session)),
     dayMonth: (event, session) => {
       const [, month, date] = new Intl.DateTimeFormat("en-CA", { timeZone })
         .format(starts(event, session))
@@ -271,6 +318,25 @@ export async function createWorld(given: Given[] = []): Promise<World> {
     neighbour: neighbourBooking.reference,
     bookings: () => read("customer"),
     neighbours: () => read("neighbour"),
+    created: async () =>
+      (await listEventsForStaff(staff))
+        .filter(({ slug }) => !keys.includes(slug as EventKey))
+        .map((event) => ({
+          title: event.title,
+          summary: event.summary,
+          description: event.description,
+          location: event.location,
+          priceMinor: event.priceMinor,
+          status: event.status,
+          hosts: event.hosts.map(({ host }) => host.name).sort(),
+          sessions: event.sessions
+            .sort((a, b) => +a.startsAt - +b.startsAt)
+            .map(({ startsAt, endsAt, capacity }) => ({
+              startsAt: toLocalInput(startsAt, timeZone),
+              minutes: (+endsAt - +startsAt) / 60_000,
+              seats: capacity,
+            })),
+        })),
   };
 }
 

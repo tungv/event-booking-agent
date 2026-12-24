@@ -1,0 +1,29 @@
+import { revalidateTag } from "next/cache";
+import { createEventAgent } from "@/agent/event-agent";
+import { respond } from "@/agent/respond";
+import { tags } from "@/lib/cache-tags";
+import { currentProfile, requireStaff } from "@/lib/session";
+
+export const maxDuration = 60;
+
+export async function POST(
+  request: Request,
+  { params }: RouteContext<"/s/[store]/admin/assistant">,
+) {
+  const { store: slug } = await params;
+  return respond(request, async () => {
+    const [{ store, tenant }, user] = await Promise.all([
+      requireStaff(slug),
+      currentProfile(),
+    ]);
+    const agent = createEventAgent({
+      store,
+      tenant,
+      staffName: user?.profile.name ?? "",
+      // updateTag() only works in server actions. This is the same for the
+      // next visitor, and takes effect when the response has been sent.
+      onCreated: () => revalidateTag(tags.storeEvents(store.id), { expire: 0 }),
+    });
+    return { agent };
+  });
+}

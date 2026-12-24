@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AdminNav, AdminNavLink } from "@/components/admin-nav";
+import { EventAssistant } from "@/components/event-assistant";
 import { getStoreContext } from "@/lib/session";
 
 type Props = LayoutProps<"/s/[store]/admin">;
@@ -23,6 +24,11 @@ export default function AdminLayout({ children, params }: Props) {
         ))}
       </Suspense>
       {children}
+      <Suspense>
+        {params.then(({ store }) => (
+          <EventAssistant slug={store} />
+        ))}
+      </Suspense>
     </>
   );
 }

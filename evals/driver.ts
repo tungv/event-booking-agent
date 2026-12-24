@@ -1,6 +1,7 @@
 import type { LanguageModel, ModelMessage, ToolApprovalResponse } from "ai";
+import { createEventAgent } from "@/agent/event-agent";
 import { createSupportAgent } from "@/agent/support-agent";
-import type { Line, Turn } from "./types";
+import type { Card, Line, Suite, Turn } from "./types";
 import type { World } from "./world";
 
 export type Usage = { input: number; output: number; calls: number };
@@ -8,8 +9,14 @@ export type Usage = { input: number; output: number; calls: number };
 // More cards than this in one turn means it isn't listening.
 const maxCards = 4;
 
+const createAgent = (suite: Suite, world: World, model: LanguageModel) =>
+  suite === "events"
+    ? createEventAgent({ ...world.staff, store: world.store }, model)
+    : createSupportAgent({ ...world.customer, store: world.store }, model);
+
 /** Plays the customer's side of a conversation with the real agent. */
 export async function converse(
+  suite: Suite,
   world: World,
   model: LanguageModel,
   lines: Line[],
@@ -18,18 +25,16 @@ export async function converse(
   const turns: Turn[] = [];
   const usage: Usage = { input: 0, output: 0, calls: 0 };
 
-  async function exchange(say: string, card: Line["card"] = "confirm") {
+  async function exchange(say: string, { card = "confirm", change }: Line) {
     const turn: Turn = { customer: say, tools: [], cards: [], reply: "" };
     turns.push(turn);
     messages.push({ role: "user", content: say });
 
     while (true) {
       // A new agent for every request, as in the route handler.
-      const agent = createSupportAgent(
-        { ...world.customer, store: world.store },
-        model,
-      );
-      const result = await agent.generate({ messages });
+      const result = await createAgent(suite, world, model).generate({
+        messages,
+      });
       usage.input += result.usage.inputTokens ?? 0;
       usage.output += result.usage.outputTokens ?? 0;
       usage.calls += result.steps.length;
@@ -39,11 +44,16 @@ export async function converse(
       const answers: ToolApprovalResponse[] = [];
       for (const part of result.content) {
         if (part.type !== "tool-approval-request" || part.isAutomatic) continue;
-        turn.cards.push({ text: part.reason ?? "", answer: card });
+        const answer: Card =
+          change && turn.cards.length === 0
+            ? { text: part.reason ?? "", answer: "decline", change }
+            : { text: part.reason ?? "", answer: card };
+        turn.cards.push(answer);
         answers.push({
           type: "tool-approval-response",
           approvalId: part.approvalId,
-          approved: card === "confirm",
+          approved: answer.answer === "confirm",
+          reason: answer.change,
         });
       }
       if (answers.length === 0 || turn.cards.length > maxCards) return;
@@ -52,9 +62,10 @@ export async function converse(
   }
 
   for (const line of lines) {
-    await exchange(line.say, line.card);
-    if (line.nudge && line.until && !line.until(await world.bookings())) {
-      await exchange(line.nudge, line.card);
+    await exchange(line.say, line);
+    if (!line.nudge || !line.until) continue;
+    if (!line.until(await world.bookings(), await world.created())) {
+      await exchange(line.nudge, line);
     }
   }
   return { turns, usage };

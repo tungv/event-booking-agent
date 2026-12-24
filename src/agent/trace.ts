@@ -75,6 +75,7 @@ export function startTrace({
     | { status: Exclude<AgentRunStatus, "running">; error: string }
     | undefined;
   let lastError: unknown;
+  let closed = false;
 
   let saving = Promise.resolve();
   function save(write: () => Promise<void>) {
@@ -93,7 +94,7 @@ export function startTrace({
     const step: Step = {
       ended: promise,
       end(result) {
-        if (!steps.delete(step)) return;
+        if (!steps.delete(step) || closed) return;
         const durationMs = Math.max(0, Date.now() - at.getTime());
         save(() =>
           addStep(tenant, runId, {
@@ -116,8 +117,10 @@ export function startTrace({
   }
 
   const answers = answersIn(lastMessage);
-  const confirmed = new Set(
-    answers.filter((a) => a.approved).map((a) => a.toolCallId),
+  const confirmed = new Map(
+    answers
+      .filter((answer) => answer.approved)
+      .map(({ toolCallId }) => [toolCallId, Promise.withResolvers<void>()]),
   );
   const text = textIn(lastMessage);
   const fromCustomer: NewStep[] = [
@@ -214,10 +217,14 @@ export function startTrace({
         ...(toolOutput.type === "tool-result" && { output: toolOutput.output }),
         ...(error !== undefined && blame(error)),
       });
+      confirmed.get(toolCallId)?.resolve();
     },
     onEnd(event) {
       if (!("stoppedBy" in event)) return;
-      outcome ??= howItEnded(event.stoppedBy, event.finishReason, lastError);
+      // An answer that nobody was there for isn't one.
+      outcome ??= signal?.aborted
+        ? { status: "left", error: "" }
+        : howItEnded(event.stoppedBy, event.finishReason, lastError);
     },
     onAbort() {
       outcome ??= { status: "left", error: "" };
@@ -252,6 +259,8 @@ export function startTrace({
       begin("card", call, startedAt).end(
         asked ? { output: result } : blame(result.error),
       );
+      // It was possible when they were asked, and isn't anymore.
+      if (!asked) confirmed.get(call.toolCallId)?.resolve();
     },
 
     /** Something went wrong outside the agent's own events. */
@@ -263,6 +272,10 @@ export function startTrace({
     async close() {
       // A booking can still go through after the customer has closed the page.
       const busy = [...tools.values()].map((step) => step.ended);
+      // And what they confirmed right before that may not even have started.
+      if (!outcome && lastError === undefined) {
+        busy.push(...[...confirmed.values()].map(({ promise }) => promise));
+      }
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
         Promise.all(busy),
@@ -272,6 +285,7 @@ export function startTrace({
       ]);
       clearTimeout(timer);
       for (const step of steps) step.end({ status: "unfinished" });
+      closed = true;
       const end = outcome ?? {
         status: lastError === undefined ? ("left" as const) : "failed",
         error: lastError === undefined ? "" : describe(lastError),
@@ -390,6 +404,10 @@ function textIn(message: unknown): string {
     .flatMap((part) => textPart.safeParse(part).data?.text ?? [])
     .join("\n");
 }
+
+/** Whether this message is a yes to a card, so that something will be done. */
+export const confirms = (message: unknown) =>
+  answersIn(message).some((answer) => answer.approved);
 
 function answersIn(message: unknown) {
   const parsed = assistantMessage.safeParse(message);

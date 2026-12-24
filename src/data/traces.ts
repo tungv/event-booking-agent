@@ -6,6 +6,7 @@ import {
   agentRuns,
   agentSteps,
 } from "@/db/schema";
+import type { ConversationView } from "@/lib/validation";
 
 type StoreTenant = Tenant & { storeId: string };
 
@@ -86,12 +87,35 @@ export async function endRun(
 // owners their store's conversations, and anyone else only their own. Nothing
 // here says who the customer is: a booking's reference leads to them if needed.
 
-/** A run whose function was killed never got to say how it ended. */
-export type RunStatus = AgentRunStatus | "lost";
+/**
+ * What only shows later. A run is "lost" when its function was killed before it
+ * could say how it ended, and "unconfirmed" when nobody ever answered its card.
+ */
+export type RunStatus = AgentRunStatus | "lost" | "unconfirmed";
 
 // Well past the route's maxDuration, so it can't still be going.
 const isLost = sql`(${agentRuns.status} = 'running' and ${agentRuns.startedAt} < now() - interval '5 minutes')`;
-const runStatus = sql<RunStatus>`case when ${isLost} then 'lost' else ${agentRuns.status}::text end`;
+// Table names are spelled out, since Drizzle's bare "id" would mean the later
+// run's in there.
+const isLatest = sql`not exists (
+  select 1 from agent_runs later
+  where later.store_id = agent_runs.store_id
+    and later.conversation_id = agent_runs.conversation_id
+    and later.started_at > agent_runs.started_at
+)`;
+// Long enough to have decided. Answering after all takes it back, since nothing
+// about this is saved.
+const isUnconfirmed = sql`(${agentRuns.status} = 'waiting' and ${agentRuns.endedAt} < now() - interval '30 minutes' and ${isLatest})`;
+const runStatus = sql<RunStatus>`case when ${isLost} then 'lost' when ${isUnconfirmed} then 'unconfirmed' else ${agentRuns.status}::text end`;
+// Closing the page right after pressing Confirm is fine, once it's done.
+const gotIt = sql`exists (
+  select 1 from agent_steps yes
+  join agent_steps done on done.run_id = yes.run_id and done.tool_call_id = yes.tool_call_id
+  where yes.run_id = agent_runs.id and yes.kind = 'customer' and yes.tool_call_id <> ''
+    and done.kind = 'tool' and done.status = 'ok'
+)`;
+/** The customer went away in the middle, and didn't come back to it. */
+const isAbandoned = sql`(${isUnconfirmed} or (${agentRuns.status} = 'left' and ${isLatest} and not ${gotIt}))`;
 const badRun = sql`(${agentRuns.status} in ('failed', 'step_limit', 'token_limit') or ${isLost})`;
 const badStep = sql`${agentSteps.status} = 'failed'`;
 
@@ -102,8 +126,6 @@ const percentile = (at: number, of: SQL | typeof agentSteps.durationMs) =>
   sql<
     number | null
   >`(percentile_cont(${sql.raw(String(at))}) within group (order by ${of}))::int`;
-
-export type ConversationView = "problems" | "all";
 
 export async function listConversations(
   tenant: StoreTenant,
@@ -147,6 +169,7 @@ export async function listConversations(
       .having(
         and(
           view === "problems" ? sql`${problems} > 0` : undefined,
+          view === "abandoned" ? sql`bool_or(${isAbandoned})` : undefined,
           search
             ? sql`bool_or(${said} ilike ${pattern} or ${agentSteps.error} ilike ${pattern} or ${agentRuns.error} ilike ${pattern} or ${agentSteps.tool} ilike ${pattern})`
             : undefined,
@@ -240,6 +263,7 @@ export async function getTraceStats(tenant: StoreTenant, days: number) {
           where ${badRun} or exists (
             select 1 from agent_steps s where s.run_id = agent_runs.id and s.status = 'failed'
           ))::int`,
+        abandoned: sql<number>`count(*) filter (where ${isAbandoned})::int`,
         runs: count(),
         medianMs: percentile(0.5, milliseconds),
         slowMs: percentile(0.95, milliseconds),

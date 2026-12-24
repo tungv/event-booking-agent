@@ -20,6 +20,7 @@ export const runLabel: Record<RunStatus, string> = {
   token_limit: "Cut short",
   failed: "Failed",
   left: "Customer left",
+  unconfirmed: "Never confirmed",
   lost: "Never finished",
 };
 

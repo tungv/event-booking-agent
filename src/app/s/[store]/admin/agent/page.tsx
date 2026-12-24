@@ -11,7 +11,7 @@ import {
 import { formatDate, formatTime } from "@/lib/format";
 import { requireOwner } from "@/lib/session";
 import { costPerResolved, dollars, duration } from "@/lib/trace-text";
-import { traceFilter } from "@/lib/validation";
+import { type ConversationView, traceFilter } from "@/lib/validation";
 
 type Props = PageProps<"/s/[store]/admin/agent">;
 
@@ -61,6 +61,7 @@ async function AgentOps({ params, searchParams }: Props) {
               [
                 ["all", "All"],
                 ["problems", "With a problem"],
+                ["abandoned", "Abandoned"],
               ] as const
             ).map(([option, label]) => (
               <Link
@@ -90,13 +91,17 @@ async function AgentOps({ params, searchParams }: Props) {
             </button>
           </form>
         </div>
+        {view === "abandoned" && (
+          <p className="mt-4 max-w-prose text-sm text-soft">
+            The customer left before the answer was done, or didn’t answer a
+            card within 30 minutes.
+          </p>
+        )}
         {conversations.length === 0 ? (
           <p className="panel mt-5 p-6 text-soft">
             {q
               ? `Nothing in the last ${listDays} days matches “${q}”.`
-              : view === "problems"
-                ? `Nothing went wrong in the last ${listDays} days.`
-                : `Nobody has asked the assistant anything in the last ${listDays} days.`}
+              : nothing[view]}
           </p>
         ) : (
           <ul className="panel mt-5 divide-y divide-line">
@@ -116,11 +121,18 @@ async function AgentOps({ params, searchParams }: Props) {
   );
 }
 
+const nothing: Record<ConversationView, string> = {
+  all: `Nobody has asked the assistant anything in the last ${listDays} days.`,
+  problems: `Nothing went wrong in the last ${listDays} days.`,
+  abandoned: `Nobody left in the middle in the last ${listDays} days.`,
+};
+
 function Numbers({ stats }: { stats: TraceStats }) {
   const cost = costPerResolved(stats);
   const numbers = [
     { value: stats.conversations, label: "Conversations" },
     { value: stats.withProblems, label: "Had a problem" },
+    { value: stats.abandoned, label: "Abandoned" },
     { value: duration(stats.medianMs), label: "Typical time to respond" },
     {
       // A single one costs a fraction of a cent.
@@ -130,9 +142,13 @@ function Numbers({ stats }: { stats: TraceStats }) {
   ];
   return (
     <section aria-label={`Last ${statsDays} days`}>
-      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Three that count conversations, and below them two that measure. */}
+      <dl className="grid gap-4 sm:grid-cols-6">
         {numbers.map(({ value, label }) => (
-          <div key={label} className="panel flex flex-col-reverse p-5">
+          <div
+            key={label}
+            className="panel flex flex-col-reverse p-5 sm:col-span-2 sm:nth-[n+4]:col-span-3"
+          >
             <dt className="mt-1 text-soft">{label}</dt>
             <dd className="font-display text-4xl font-bold">{value}</dd>
           </div>

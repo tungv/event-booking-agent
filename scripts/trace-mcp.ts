@@ -26,6 +26,7 @@ import {
   firstLine,
   runLabel,
 } from "@/lib/trace-text";
+import { conversationViews } from "@/lib/validation";
 
 const instructions = `Traces of the booking assistant in this repository (src/agent/support-agent.ts): what customers asked, what the model answered, which tools it used, and what went wrong.
 
@@ -122,7 +123,7 @@ function createServer() {
       const stats = await getTraceStats(await ownerOf(store), days);
       return untrusted(
         [
-          `Last ${days} days: ${stats.conversations} conversations, ${stats.withProblems} with a problem. ${stats.runs} runs, median ${duration(stats.medianMs)}, 95th percentile ${duration(stats.slowMs)}.`,
+          `Last ${days} days: ${stats.conversations} conversations, ${stats.withProblems} with a problem, ${stats.abandoned} abandoned. ${stats.runs} runs, median ${duration(stats.medianMs)}, 95th percentile ${duration(stats.slowMs)}.`,
           `Model cost: ${dollars(stats.cost.usd)} for the ${stats.cost.conversations} conversations where it's known. ${stats.cost.resolved} of them ended with an answer, so ${dollars(costPerResolved(stats))} per resolved conversation.`,
           "## How runs ended",
           table(
@@ -187,10 +188,10 @@ function createServer() {
     "list_conversations",
     {
       description:
-        "Lists a store's recent conversations, newest first, with their ids. Shows only those with a problem unless you ask for all.",
+        "Lists a store's recent conversations, newest first, with their ids. Shows only those with a problem unless you ask for another view. In an abandoned one the customer left before the answer was done, or never answered a card.",
       inputSchema: z.object({
         store,
-        view: z.enum(["problems", "all"]).default("problems"),
+        view: z.enum(conversationViews).default("problems"),
         search: z
           .string()
           .max(200)

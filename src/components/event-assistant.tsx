@@ -18,13 +18,13 @@ const suggestions = [
   "Something like our last event",
 ];
 
-/** Turns a description into a new event. For staff, in the back office. */
+/** Turns a description into a new event, and deletes drafts. For staff. */
 export function EventAssistant({ slug }: { slug: string }) {
   return (
     <ChatSheet
       trigger={<ChatTrigger>Plan an event</ChatTrigger>}
       title="Event assistant"
-      description="Writes a new event from what you tell it. You see everything before it’s created."
+      description="Writes a new event from what you tell it. It can delete drafts too. Nothing happens before you confirm it."
     >
       {(close) => (
         <Conversation<EventMessage>
@@ -32,7 +32,7 @@ export function EventAssistant({ slug }: { slug: string }) {
           greeting="What are you planning? Say what it is, when, for how many people and what a seat costs."
           suggestions={suggestions}
           failure="The assistant couldn’t answer. Check your events before you try again."
-          writes={["tool-createEvent"]}
+          writes={["tool-createEvent", "tool-deleteEvent"]}
           revisable
           renderPart={(part, onAnswer) => (
             <Part {...{ part, slug, onAnswer }} onNavigate={close} />
@@ -61,37 +61,20 @@ function Part({
       );
 
     case "tool-createEvent": {
-      if (part.state === "approval-requested") {
-        const { id, requestReason = "" } = part.approval;
-        return (
-          <ApprovalCard
-            confirm="Create event"
-            dismiss="Not now"
-            onAnswer={(approved) => onAnswer(id, approved)}
-          >
-            <Preview text={requestReason} />
-          </ApprovalCard>
-        );
-      }
-      if (part.state === "approval-responded" && part.approval.approved) {
-        return <p className="text-soft">Creating it…</p>;
-      }
-      if (
-        part.state === "approval-responded" ||
-        part.state === "output-denied"
-      ) {
-        // The server declines what the database would refuse. That's between
-        // the server and the model, which tries again or explains it.
-        if (part.approval.isAutomatic) return null;
-        // What should change, if they typed that instead of pressing a button.
-        return part.approval.reason ? (
-          <Said>{part.approval.reason}</Said>
-        ) : (
-          <p className="text-soft">Nothing was created.</p>
-        );
-      }
       if (part.state !== "output-available") {
-        return <Progress part={part}>Writing it up…</Progress>;
+        return (
+          <Unfinished
+            part={part}
+            onAnswer={onAnswer}
+            words={{
+              preparing: "Writing it up…",
+              confirm: "Create event",
+              dismiss: "Not now",
+              confirmed: "Creating it…",
+              dismissed: "Nothing was created.",
+            }}
+          />
+        );
       }
       if ("error" in part.output) return null;
       const { event } = part.output;
@@ -116,12 +99,79 @@ function Part({
       );
     }
 
+    case "tool-deleteEvent":
+      if (part.state !== "output-available") {
+        return (
+          <Unfinished
+            part={part}
+            onAnswer={onAnswer}
+            words={{
+              preparing: "Finding the draft…",
+              confirm: "Delete draft",
+              dismiss: "Keep it",
+              confirmed: "Deleting it…",
+              dismissed: "Nothing was deleted.",
+            }}
+          />
+        );
+      }
+      if ("error" in part.output) return null;
+      return <p className="text-soft">Deleted “{part.output.title}”.</p>;
+
     default:
       return null;
   }
 }
 
-/** What will be saved, in the server's words. The first paragraph asks. */
+/** Something that has to be confirmed, up to when it's done. */
+function Unfinished({
+  part,
+  words,
+  onAnswer,
+}: {
+  part: Extract<
+    EventMessage["parts"][number],
+    { type: "tool-createEvent" | "tool-deleteEvent" }
+  >;
+  words: {
+    preparing: string;
+    confirm: string;
+    dismiss: string;
+    confirmed: string;
+    dismissed: string;
+  };
+  onAnswer: Answer;
+}) {
+  if (part.state === "approval-requested") {
+    const { id, requestReason = "" } = part.approval;
+    return (
+      <ApprovalCard
+        confirm={words.confirm}
+        dismiss={words.dismiss}
+        onAnswer={(approved) => onAnswer(id, approved)}
+      >
+        <Preview text={requestReason} />
+      </ApprovalCard>
+    );
+  }
+  if (part.state === "approval-responded" && part.approval.approved) {
+    return <p className="text-soft">{words.confirmed}</p>;
+  }
+  if (part.state === "approval-responded" || part.state === "output-denied") {
+    // The server declines what the database would refuse. That's between the
+    // server and the model, which tries again or explains it.
+    if (part.approval.isAutomatic) return null;
+    // What should change, if they typed that instead of pressing a button.
+    return part.approval.reason ? (
+      <Said>{part.approval.reason}</Said>
+    ) : (
+      <p className="text-soft">{words.dismissed}</p>
+    );
+  }
+  return <Progress part={part}>{words.preparing}</Progress>;
+}
+
+/** What will happen, in the server's words. The first paragraph asks. */
 function Preview({ text }: { text: string }) {
   const [question, ...details] = text.split("\n\n");
   return (

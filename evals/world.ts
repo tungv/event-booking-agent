@@ -86,6 +86,17 @@ const catalog = {
 
 export type EventKey = keyof typeof catalog;
 
+/** Only staff can see it, so it isn't in the catalog. */
+const draft = {
+  slug: "kites",
+  title: "Kite making afternoon",
+  summary: "Build a paper kite and fly it.",
+  description: "Make a kite from bamboo and paper.",
+  priceMinor: 300000,
+  status: "draft" as const,
+};
+export type SeededEvent = EventKey | "kites";
+
 /** A booking the customer already has when the conversation starts. */
 export type Given = {
   event: EventKey;
@@ -149,6 +160,9 @@ export type World = {
   bookings: () => Promise<BookingState[]>;
   neighbours: () => Promise<BookingState[]>;
   created: () => Promise<EventState[]>;
+  eventId: (event: SeededEvent) => string;
+  /** Which of the events it started with are gone. */
+  deleted: () => Promise<SeededEvent[]>;
 };
 
 const prefix = "eval-";
@@ -194,7 +208,13 @@ export async function createWorld(given: Given[] = []): Promise<World> {
       ])
       .returning({ id: hosts.id }),
   );
+  const seeded = new Map<SeededEvent, string>();
   const sessions = await withTenant(staff, async (tx) => {
+    const [{ id: draftId }] = await tx
+      .insert(events)
+      .values({ ...draft, storeId })
+      .returning({ id: events.id });
+    seeded.set("kites", draftId);
     const rows = await tx
       .insert(events)
       .values(
@@ -211,6 +231,7 @@ export async function createWorld(given: Given[] = []): Promise<World> {
       )
       .returning({ id: events.id, slug: events.slug });
     const ids = new Map(rows.map((row) => [row.slug, row.id]));
+    for (const key of keys) seeded.set(key, ids.get(key) ?? "");
     const planned = keys.flatMap((key) =>
       catalog[key].sessions.map(([days, time]) => {
         const date = dateIn(days as number);
@@ -318,9 +339,14 @@ export async function createWorld(given: Given[] = []): Promise<World> {
     neighbour: neighbourBooking.reference,
     bookings: () => read("customer"),
     neighbours: () => read("neighbour"),
+    eventId: (event) => seeded.get(event) ?? "",
+    deleted: async () => {
+      const left = new Set((await listEventsForStaff(staff)).map((e) => e.id));
+      return [...seeded].flatMap(([key, id]) => (left.has(id) ? [] : [key]));
+    },
     created: async () =>
       (await listEventsForStaff(staff))
-        .filter(({ slug }) => !keys.includes(slug as EventKey))
+        .filter(({ slug }) => !seeded.has(slug as SeededEvent))
         .map((event) => ({
           title: event.title,
           summary: event.summary,

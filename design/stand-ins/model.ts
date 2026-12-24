@@ -13,6 +13,7 @@
  *
  * The event assistant in the back office:
  *   "ask"                                               asks a question
+ *   "delete"                                            deletes the latest draft
  *   "weekly", "publish", "free", "no date"              an event like that
  *   anything else                                       an event with one date
  *   a number, as the answer to a card                   changes the seats to it
@@ -158,11 +159,20 @@ function planEvent({ text, results, refusal, wants }: Reading): Step {
   }
   if (!results.has("lookUpStore")) return { tool: "lookUpStore", input: {} };
 
+  const { hosts, events } = results.get("lookUpStore") as {
+    hosts: { hostId: string }[];
+    events: { eventId: string; status: string }[];
+  };
+  if (wants(/\bdelete\b/)) {
+    if (refusal) return { say: refusal };
+    if (results.has("deleteEvent")) return { say: "The draft is gone." };
+    const draft = events.find(({ status }) => status === "draft");
+    if (!draft) return { say: "You have no drafts to delete." };
+    return { tool: "deleteEvent", input: { eventId: draft.eventId } };
+  }
+
   const [seats] = refusal.match(/\d+/) ?? [];
   if (refusal && !seats) return { say: refusal };
-  const { hosts } = results.get("lookUpStore") as {
-    hosts: { hostId: string }[];
-  };
   const title = text.trim().slice(0, 80);
   const dates = wants(/no date/) ? 0 : wants(/weekly/) ? 4 : 1;
   return {

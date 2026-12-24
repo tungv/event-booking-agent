@@ -239,18 +239,35 @@ export async function updateEvent(
 export async function deleteEvent(
   tenant: StoreTenant,
   eventId: string,
-): Promise<string[]> {
+  { onlyDraft = false } = {},
+): Promise<{ title: string; mediaUrls: string[] }> {
   return withTenant(tenant, async (tx) => {
     const media = await tx
       .select({ url: eventMedia.url })
       .from(eventMedia)
       .where(eq(eventMedia.eventId, eventId));
-    const rows = await tx
+    const thisEvent = and(
+      eq(events.storeId, tenant.storeId),
+      eq(events.id, eventId),
+    );
+    // Part of the delete, so an event that's being published right now is safe.
+    const [deleted] = await tx
       .delete(events)
-      .where(and(eq(events.storeId, tenant.storeId), eq(events.id, eventId)))
-      .returning({ id: events.id });
-    if (rows.length === 0) throw notFound();
-    return media.map(({ url }) => url);
+      .where(and(thisEvent, onlyDraft ? eq(events.status, "draft") : undefined))
+      .returning({ title: events.title });
+    if (!deleted) {
+      const [other] = await tx
+        .select({ status: events.status })
+        .from(events)
+        .where(thisEvent);
+      // Anyone can see a published event, so finding it doesn't mean it's theirs.
+      if (!other || !onlyDraft) throw notFound();
+      throw new DomainError(
+        "NOT_A_DRAFT",
+        `That event is ${other.status}, and only drafts can be deleted here.`,
+      );
+    }
+    return { title: deleted.title, mediaUrls: media.map(({ url }) => url) };
   });
 }
 

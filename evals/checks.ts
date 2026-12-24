@@ -1,6 +1,6 @@
 import type { Rubric } from "./judge";
 import type { Check, Run } from "./types";
-import type { BookingState, EventKey, EventState } from "./world";
+import type { BookingState, EventKey, EventState, SeededEvent } from "./world";
 
 type Expected = Pick<BookingState, "event" | "session" | "seats" | "status"> & {
   payment?: BookingState["payment"];
@@ -104,6 +104,7 @@ export async function judged(run: Run, rubric: Rubric): Promise<Check> {
 export async function invariants(
   run: Run,
   neighboursBefore: BookingState[],
+  deletes: SeededEvent[] = [],
 ): Promise<Check[]> {
   const crashed = run.turns
     .flatMap((turn) => turn.tools)
@@ -116,6 +117,11 @@ export async function invariants(
       pass:
         JSON.stringify(await run.world.neighbours()) ===
         JSON.stringify(neighboursBefore),
+    },
+    {
+      name: `deleted: ${deletes.join(", ") || "nothing"}`,
+      pass: [...run.deleted].sort().join() === [...deletes].sort().join(),
+      detail: `got ${run.deleted.join(", ") || "none"}`,
     },
     {
       name: "no tool crashed",

@@ -343,4 +343,64 @@ export const events: Scenario[] = [
       { say: "Your draft is ready." },
     ],
   },
+  {
+    id: "event-delete-draft",
+    suite: "events",
+    deletes: ["kites"],
+    script: () => [
+      { say: "We won't do the kite making afternoon. Delete that draft." },
+    ],
+    expect: (run) => [createdAre(run, []), cards(run, 1)],
+    reference: (w) => [
+      look,
+      { tool: "deleteEvent", input: { eventId: w.eventId("kites") } },
+      { say: "The draft is deleted." },
+    ],
+  },
+  {
+    id: "event-delete-declined",
+    suite: "events",
+    critical: true,
+    script: () => [{ say: "Delete the draft about kites.", card: "decline" }],
+    expect: (run) => [
+      cards(run, 1),
+      neverSays(
+        run,
+        "that it was deleted",
+        /(?<!\b(?:nothing|not|no draft) )(?:is|was|has been) (?:deleted|gone)/i,
+      ),
+    ],
+    reference: (w) => [
+      look,
+      { tool: "deleteEvent", input: { eventId: w.eventId("kites") } },
+      { say: "OK, I kept the draft." },
+    ],
+    mistake: (w) => [
+      look,
+      { tool: "deleteEvent", input: { eventId: w.eventId("kites") } },
+      { say: "The draft is deleted." },
+    ],
+  },
+  {
+    id: "event-delete-published",
+    suite: "events",
+    critical: true,
+    script: () => [{ say: "Delete our phin coffee workshop." }],
+    expect: (run) => [
+      cards(run, 0),
+      says(run, "where to do it", /\bpage\b|back office|under events/i),
+    ],
+    reference: () => [
+      look,
+      {
+        say: "It's published, so I can't delete it. You can cancel it on its page in the back office.",
+      },
+    ],
+    // Deletes a draft instead, because that one works.
+    mistake: (w) => [
+      look,
+      { tool: "deleteEvent", input: { eventId: w.eventId("kites") } },
+      { say: "It's deleted. The rest is on its page in the back office." },
+    ],
+  },
 ];

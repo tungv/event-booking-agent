@@ -111,8 +111,8 @@ export async function deleteEventAction(
 ) {
   return runAction(state, form, async () => {
     const { store, tenant } = await requireStaff(slug);
-    const urls = await deleteEvent(tenant, id.parse(eventId));
-    if (urls.length > 0) after(() => del(urls));
+    const { mediaUrls } = await deleteEvent(tenant, id.parse(eventId));
+    if (mediaUrls.length > 0) after(() => del(mediaUrls));
     updateTag(tags.storeEvents(store.id));
     redirect(`/s/${encodeURIComponent(slug)}/admin/events`);
   });

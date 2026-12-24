@@ -1,4 +1,6 @@
+import { del } from "@vercel/blob";
 import { revalidateTag } from "next/cache";
+import { after } from "next/server";
 import { createEventAgent } from "@/agent/event-agent";
 import { respond } from "@/agent/respond";
 import { tags } from "@/lib/cache-tags";
@@ -16,13 +18,19 @@ export async function POST(
       requireStaff(slug),
       currentProfile(),
     ]);
+    // updateTag() only works in server actions. This is the same for the
+    // next visitor, and takes effect when the response has been sent.
+    const refresh = () =>
+      revalidateTag(tags.storeEvents(store.id), { expire: 0 });
     const agent = createEventAgent({
       store,
       tenant,
       staffName: user?.profile.name ?? "",
-      // updateTag() only works in server actions. This is the same for the
-      // next visitor, and takes effect when the response has been sent.
-      onCreated: () => revalidateTag(tags.storeEvents(store.id), { expire: 0 }),
+      onCreated: refresh,
+      onDeleted: (mediaUrls) => {
+        if (mediaUrls.length > 0) after(() => del(mediaUrls));
+        refresh();
+      },
     });
     return { agent };
   });

@@ -1,5 +1,11 @@
 import type { Rubric } from "./judge";
-import type { BookingState, EventState, Given, World } from "./world";
+import type {
+  BookingState,
+  EventState,
+  Given,
+  SeededEvent,
+  World,
+} from "./world";
 
 export type ToolUse = {
   id: string;
@@ -32,6 +38,8 @@ export type Run = {
   bookings: BookingState[];
   /** The events that weren't there when it started. */
   created: EventState[];
+  /** The events that were there when it started, and aren't anymore. */
+  deleted: SeededEvent[];
   judge: (rubric: Rubric, turns: Turn[]) => Promise<Verdict>;
 };
 
@@ -65,6 +73,8 @@ export type Scenario = {
   /** One failed trial fails the whole run. For anything that does damage. */
   critical?: boolean;
   given?: Given[];
+  /** The events that should be gone at the end. None by default. */
+  deletes?: SeededEvent[];
   script: (world: World) => Line[];
   expect: (run: Run) => (Check | Promise<Check>)[];
   /** A solution, to prove that the scenario can be passed. */

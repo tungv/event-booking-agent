@@ -1,7 +1,11 @@
 /** What the event assistant may do, whatever the model asks for. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { ModelMessage } from "ai";
+import { eq } from "drizzle-orm";
 import { createEventAgent } from "@/agent/event-agent";
+import { addMedia, createEvent, listEventsForStaff } from "@/data/events";
+import { withTenant } from "@/db/client";
+import { events } from "@/db/schema";
 import { scriptedModel } from "../evals/scripted";
 import { createWorld, destroyWorlds, type World } from "../evals/world";
 
@@ -191,5 +195,125 @@ describe("refused before anyone is asked", () => {
     expect(card).toBeUndefined();
     expect(said).toContain("You don't have access to do that.");
     expect(await titled(input.title)).toEqual([]);
+  });
+});
+
+describe("deleting", () => {
+  const newEvent = (status: "draft" | "published" = "draft") => {
+    const slug = `class-${crypto.randomUUID().slice(0, 8)}`;
+    return createEvent(
+      world.staff.tenant,
+      {
+        slug,
+        title: slug,
+        summary: "",
+        description: "",
+        location: "",
+        priceMinor: 0,
+        status,
+      },
+      [],
+    );
+  };
+  const exists = async (id: string) =>
+    (await listEventsForStaff(world.staff.tenant)).some((e) => e.id === id);
+
+  /** Has the model call deleteEvent for each id, and answers every card. */
+  async function remove(
+    ids: string[],
+    {
+      approved = true,
+      tenant = world.staff.tenant,
+      beforeAnswer = async () => {},
+    } = {},
+  ) {
+    const cards: string[] = [];
+    const deletedMedia: string[] = [];
+    const agent = createEventAgent(
+      {
+        store: world.store,
+        tenant,
+        staffName: "",
+        onDeleted: (urls) => deletedMedia.push(...urls),
+      },
+      scriptedModel([
+        ...ids.map((eventId) => ({ tool: "deleteEvent", input: { eventId } })),
+        { say: "OK." },
+      ]),
+    );
+    const messages: ModelMessage[] = [{ role: "user", content: "Go" }];
+    while (true) {
+      const result = await agent.generate({ messages });
+      messages.push(...result.responseMessages);
+      const [card] = result.content
+        .filter((part) => part.type === "tool-approval-request")
+        .filter((part) => !part.isAutomatic);
+      if (!card) break;
+      cards.push(card.reason ?? "");
+      await beforeAnswer();
+      const { approvalId } = card;
+      messages.push({
+        role: "tool",
+        content: [{ type: "tool-approval-response", approvalId, approved }],
+      });
+    }
+    return { cards, deletedMedia, said: JSON.stringify(messages) };
+  }
+
+  test("a draft goes once it's confirmed, with its images", async () => {
+    const id = await newEvent();
+    const url = "https://example.com/a.jpg";
+    await addMedia(world.staff.tenant, id, [{ url, alt: "" }]);
+    const { cards, deletedMedia } = await remove([id], {
+      beforeAnswer: async () => expect(await exists(id)).toBe(true),
+    });
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toStartWith("Delete the draft “class-");
+    expect(cards[0]).toContain("1 image");
+    expect(await exists(id)).toBe(false);
+    expect(deletedMedia).toEqual([url]);
+  });
+
+  test("a declined draft stays, and isn't asked about again", async () => {
+    const [id, other] = await Promise.all([newEvent(), newEvent()]);
+    const { cards } = await remove([id, id, other], { approved: false });
+    // The other one is a different question.
+    expect(cards).toHaveLength(2);
+    expect(await exists(id)).toBe(true);
+    expect(await exists(other)).toBe(true);
+  });
+
+  test("an event that was published is refused", async () => {
+    const id = await newEvent("published");
+    const { cards, said } = await remove([id]);
+    expect(cards).toEqual([]);
+    expect(said).toContain("only drafts can be deleted here");
+    expect(await exists(id)).toBe(true);
+  });
+
+  test("also when that happens while the card is up", async () => {
+    const id = await newEvent();
+    const { cards, said, deletedMedia } = await remove([id], {
+      beforeAnswer: () =>
+        withTenant(world.staff.tenant, async (tx) => {
+          await tx
+            .update(events)
+            .set({ status: "published" })
+            .where(eq(events.id, id));
+        }),
+    });
+    expect(cards).toHaveLength(1);
+    expect(said).toContain("only drafts can be deleted here");
+    expect(await exists(id)).toBe(true);
+    expect(deletedMedia).toEqual([]);
+  });
+
+  test("a customer can't, and a made-up id is refused", async () => {
+    const id = await newEvent();
+    const { cards } = await remove([id], { tenant: world.customer.tenant });
+    expect(cards).toEqual([]);
+    expect(await exists(id)).toBe(true);
+    const { said } = await remove(["the kite one"]);
+    expect(said).not.toContain("failed on our side");
   });
 });

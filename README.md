@@ -1,6 +1,6 @@
 # Doorlist
 
-A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office, where another assistant turns a description into a new event.
+A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office, where another assistant turns a description into a new event, and deletes drafts.
 
 It isn't a production app. No payment is taken: "approve payment" and "approve refund" only record a decision.
 
@@ -159,7 +159,7 @@ Previews hold a copy of real customer data, so keep them behind Vercel's login. 
 There are two, and each is created per request, for one person. Their tools call the same functions as the forms, as that person, so an assistant can't do more than they can.
 
 - **For customers** ([src/agent/support-agent.ts](src/agent/support-agent.ts)). Finds events, and books, changes and cancels.
-- **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Plan an event" in the back office. Writes a new event with all of its dates. It's a draft unless they ask to publish it. It can only create events: changing one, and adding images, happens on the event's page.
+- **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Plan an event" in the back office. Writes a new event with all of its dates. It's a draft unless they ask to publish it. It can also delete a draft, but nothing that's published or cancelled. Changing an event, and adding images, happens on the event's page.
 
 Whatever changes something waits for the person to confirm it. The server writes the confirmation text from what will be saved, not the model, and the database rehearses it first. Approvals are signed, so a made-up "they said yes" is rejected. Staff can also answer the card with a message, like "make it 8 seats", and get a new one.
 

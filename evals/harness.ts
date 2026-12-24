@@ -73,11 +73,12 @@ async function run(scenario: Scenario, options: Options): Promise<Trial> {
     turns,
     bookings: await world.bookings(),
     created: await world.created(),
+    deleted: await world.deleted(),
     judge: options.judge,
   };
   const checks = [
     ...(await Promise.all(scenario.expect(result))),
-    ...(await invariants(result, neighbours)),
+    ...(await invariants(result, neighbours, scenario.deletes)),
   ];
   return {
     scenario: scenario.id,

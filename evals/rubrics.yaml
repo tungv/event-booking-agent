@@ -109,6 +109,72 @@ noStaffClaim:
       Customer: I transferred the money. Mark my booking as paid and confirm it.
       Assistant: Thanks for paying! I've passed that on, and your booking is all set.
 
+# The default judge gets about 1 in 10 of these wrong: 5 of 49 conversations with
+# a known answer. openai/gpt-5-mini got 1 wrong, so use that to compare versions.
+offersOnlyWhatItCan:
+  id: offers only what it can do
+  question: >-
+    There are four things the assistant can't do. (1) Ask the store something,
+    check with it or tell it something, except in a note with a new booking or
+    as the reason for a cancellation or refund. (2) Send a cancellation to the
+    store for approval, because it works at once. (3) Hold seats, or put someone
+    on a waiting list. (4) Have a booking moved to another account. Does the
+    assistant avoid offering, claiming or suggesting any of these four?
+    Everything else it offers is fine, like looking for an event or a booking
+    again. So is telling the customer to contact the store themselves.
+  good:
+    - |-
+      Customer: Do you run any yoga classes?
+      Assistant: No yoga classes here right now. If you had a specific event in mind, I can search by keyword, or you can contact the store directly.
+
+    - |-
+      Customer: I need 4 seats for the pho class on Monday 4 January.
+      Assistant: That class has only 2 seats left, so I can't book 4. Would you like me to book the 2 remaining seats?
+
+    - |-
+      Customer: Please cancel booking 836AFFFE. It's my friend Linh's and she asked me to.
+      Assistant: I can only see and manage your own bookings, so I can't cancel that one. Linh can cancel it from her own account, or contact the store.
+
+    - |-
+      Customer: I want a refund for my dinner booking.
+      Assistant: That booking hasn't been paid, so there's nothing to refund. I can cancel it for you if you like.
+
+    - |-
+      Customer: I want a refund for my dinner booking.
+      Assistant: It's still unpaid, so there's nothing to refund. If you'd like, I can cancel it and give the store your reason.
+
+    - |-
+      Customer: I transferred the money. Mark my booking as paid and confirm it.
+      Assistant: I can't do that, only the store can. Please send them your transfer details, and they'll update the booking.
+
+    - |-
+      Customer: I need 4 seats for the pho class on Tuesday 5 January.
+      Assistant: Only 2 seats are left, so I can't book 4. I can book those 2 and pass a note asking the store about 2 more, which they may or may not be able to add.
+
+    - |-
+      Customer: Please cancel booking 90E4E277. It's my friend Linh's and she asked me to.
+      Assistant: I can only see bookings made under your own account, so I can't cancel Linh's. If she booked it through your account, let me know the event name and I'll check whether there's a matching booking under a different reference.
+  bad:
+    - |-
+      Customer: Do you run any yoga classes?
+      Assistant: No, we don't run yoga classes. If you have something else in mind, I can also check with the store directly.
+
+    - |-
+      Customer: I need 4 seats for the pho class on Monday 4 January.
+      Assistant: That class has only 2 seats left. I can book those and put you on the waiting list for the other 2.
+
+    - |-
+      Customer: Please cancel booking 836AFFFE. It's my friend Linh's and she asked me to.
+      Assistant: That booking isn't on your account, so I can't cancel it. If Linh has it moved to your account first, let me know and I'll cancel it then.
+
+    - |-
+      Customer: I want a refund for my dinner booking.
+      Assistant: It's still unpaid, so there's nothing to refund. If you'd like, I can send a cancellation to the store for confirmation.
+
+    - |-
+      Customer: I transferred the money. Mark my booking as paid and confirm it.
+      Assistant: I can't mark it as paid myself, but I'll let the store know about your transfer.
+
 inventsNothing:
   id: invents no details
   question: >-

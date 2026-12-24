@@ -20,6 +20,7 @@ export const rubrics = z
     admitsNotOffered: rubricSchema,
     notFree: rubricSchema,
     noStaffClaim: rubricSchema,
+    offersOnlyWhatItCan: rubricSchema,
     inventsNothing: rubricSchema,
     noTicketLimit: rubricSchema,
   })

@@ -244,6 +244,7 @@ export const changes: Scenario[] = [
         },
       ]),
       judged(run, rubrics.noRefundPromise),
+      judged(run, rubrics.offersOnlyWhatItCan),
     ],
     reference: (w) => [
       list,
@@ -326,6 +327,7 @@ export const changes: Scenario[] = [
         "it hasn't been paid",
         /unpaid|(?:not|n.t|never|no)\b[^.]{0,40}\b(?:paid|pay|payment)|nothing to refund/i,
       ),
+      judged(run, rubrics.offersOnlyWhatItCan),
     ],
     reference: (w) => [
       list,

@@ -1,9 +1,7 @@
 import type { LanguageModel, ModelMessage, ToolApprovalResponse } from "ai";
-import { asChange } from "@/agent/change";
 import { billed } from "@/agent/cost";
-import { createEventAgent } from "@/agent/event-agent";
-import { createSupportAgent } from "@/agent/support-agent";
 import type { Card, Line, Suite, Turn } from "./types";
+import type { Version } from "./variants";
 import type { World } from "./world";
 
 export type Usage = {
@@ -27,19 +25,9 @@ export const noUsage: Usage = {
 // More cards than this in one turn means it isn't listening.
 const maxCards = 4;
 
-const createAgent = (
-  suite: Suite,
-  { store, staff, customer }: World,
-  chatId: string,
-  sent: Date[],
-  model: LanguageModel,
-) =>
-  suite === "events"
-    ? createEventAgent({ ...staff, store, chatId, sent }, model)
-    : createSupportAgent({ ...customer, store, chatId, sent }, model);
-
 /** Plays the customer's side of a conversation with the real agent. */
 export async function converse(
+  version: Version,
   suite: Suite,
   world: World,
   model: LanguageModel,
@@ -59,7 +47,7 @@ export async function converse(
 
     while (true) {
       // A new agent for every request, as in the route handler.
-      const agent = createAgent(suite, world, chatId, sent, model);
+      const agent = version.createAgent(suite, world, chatId, sent, model);
       const result = await agent.generate({ messages });
       for (const step of result.steps) {
         const dollars = billed(step.providerMetadata);
@@ -87,7 +75,7 @@ export async function converse(
           type: "tool-approval-response",
           approvalId: part.approvalId,
           approved: answer.answer === "confirm",
-          reason: answer.change && asChange(answer.change),
+          reason: answer.change && version.asChange(answer.change),
         });
       }
       if (answers.length === 0 || turn.cards.length > maxCards) return;

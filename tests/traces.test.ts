@@ -171,7 +171,13 @@ async function request(
     onMessage?: (message: UIMessage) => "leave" | undefined;
   } = {},
 ): Promise<UIMessage[]> {
-  const customer = { ...at.customer, store: at.store, chatId, ...context };
+  const customer = {
+    ...at.customer,
+    store: at.store,
+    chatId,
+    sent: [new Date()],
+    ...context,
+  };
   const trace = startTrace({
     tenant: customer.tenant,
     accountId: customer.accountId,
@@ -241,7 +247,8 @@ async function requestAndLeave(
         lastMessage: chat.messages.at(-1),
         signal,
       });
-      return { agent: createSupportAgent(customer, script, trace), trace };
+      const context = { ...customer, sent: chat.sent };
+      return { agent: createSupportAgent(context, script, trace), trace };
     },
   );
   if (how === "abort") browser.abort();

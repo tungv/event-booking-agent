@@ -75,7 +75,9 @@ export const paymentStatus = pgEnum("payment_status", [
   "refund_declined",
 ]);
 
-/** How a run of the assistant ended, as far as the customer is concerned. */
+/** Which assistant: "support" is the customers' one, "event" the staff's. */
+export const agentName = pgEnum("agent_name", ["support", "event"]);
+/** How a run of an assistant ended, for the person who asked. */
 export const agentRunStatus = pgEnum("agent_run_status", [
   "running",
   "answered",
@@ -85,6 +87,7 @@ export const agentRunStatus = pgEnum("agent_run_status", [
   "failed",
   "left",
 ]);
+/** "customer" is whoever is asking, which is someone from staff for "event". */
 export const agentStepKind = pgEnum("agent_step_kind", [
   "customer",
   "model",
@@ -444,7 +447,7 @@ export const bookings = pgTable(
 );
 
 /**
- * Traces of the assistant. The server writes them as the customer it's working
+ * Traces of the assistants. The server writes them as the person it's working
  * for, so these policies let someone add to their own conversation and nothing
  * else. 0004_agent_trace_rules.sql takes away editing and deleting.
  */
@@ -454,13 +457,20 @@ export const agentConversations = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     storeId: uuid("store_id").notNull(),
     accountId: uuid("account_id").notNull(),
-    // Made up by the browser, so it only means something within one account.
+    agent: agentName("agent").notNull().default("support"),
+    // Made up by the browser, so it only means something within one account and
+    // one assistant.
     chatId: text("chat_id").notNull(),
     createdAt,
   },
   (t) => [
     unique("agent_conversations_store_id_id").on(t.storeId, t.id),
-    unique("agent_conversations_chat").on(t.storeId, t.accountId, t.chatId),
+    unique("agent_conversations_chat").on(
+      t.storeId,
+      t.accountId,
+      t.agent,
+      t.chatId,
+    ),
     foreignKey({
       name: "agent_conversations_account_fk",
       columns: [t.storeId, t.accountId],
@@ -476,7 +486,7 @@ export const agentConversations = pgTable(
     pgPolicy("agent_conversations_start_own", {
       for: "insert",
       to: appUser,
-      withCheck: sql`${inStore} and account_id = ${currentAccount}`,
+      withCheck: sql`${inStore} and account_id = ${currentAccount} and (agent = 'support' or ${isStaff})`,
     }),
   ],
 );
@@ -486,7 +496,7 @@ const inOwnConversation = sql`exists (
   where c.id = conversation_id and c.account_id = ${currentAccount}
 )`;
 
-/** One request to the assistant. Confirming a card starts another. */
+/** One request to an assistant. Confirming a card starts another. */
 export const agentRuns = pgTable(
   "agent_runs",
   {
@@ -630,6 +640,7 @@ export type Role = (typeof accountRole.enumValues)[number];
 export type BookingStatus = (typeof bookingStatus.enumValues)[number];
 export type PaymentStatus = (typeof paymentStatus.enumValues)[number];
 export type EventStatus = (typeof eventStatus.enumValues)[number];
+export type AgentName = (typeof agentName.enumValues)[number];
 export type AgentRunStatus = (typeof agentRunStatus.enumValues)[number];
 export type AgentStepKind = (typeof agentStepKind.enumValues)[number];
 export type AgentStepStatus = (typeof agentStepStatus.enumValues)[number];

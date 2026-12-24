@@ -45,6 +45,7 @@ import {
 } from "@/data/traces";
 import { withTenant } from "@/db/client";
 import {
+  type AgentName,
   agentConversations,
   agentRuns,
   agentSteps,
@@ -279,7 +280,7 @@ describe("tenant isolation", () => {
   });
 });
 
-describe("traces of the assistant", () => {
+describe("traces of the assistants", () => {
   const step = {
     kind: "customer" as const,
     position: 0,
@@ -287,12 +288,16 @@ describe("traces of the assistant", () => {
     output: { text: "Hello" },
   };
   type Person = Awaited<ReturnType<Shop["customer"]>>;
-  async function chat(person: Person, chatId = "chat") {
+  async function chat(
+    person: Pick<Person, "storeId" | "userId" | "accountId">,
+    chatId = "chat",
+    agent: AgentName = "support",
+  ) {
     const id = crypto.randomUUID();
     const { accountId } = person;
     await startRun(
       person,
-      { accountId, chatId },
+      { accountId, agent, chatId },
       { id, model: "test", release: "", startedAt: new Date() },
       [step],
     );
@@ -337,6 +342,36 @@ describe("traces of the assistant", () => {
     const again = await chat(one, "shared");
     expect(second.conversationId).not.toBe(first.conversationId);
     expect(again.conversationId).toBe(first.conversationId);
+  });
+
+  test("only staff talk to the staff's assistant", async () => {
+    const [customer, helper, colleague] = await Promise.all([
+      a.customer("curious"),
+      a.customer("planner"),
+      a.customer("colleague"),
+    ]);
+    await Promise.all(
+      [helper, colleague].map(({ accountId }) =>
+        setAccountRole(a.staff, accountId, "staff"),
+      ),
+    );
+    expect(await code(chat(customer, "plan", "event"))).toBe("FORBIDDEN");
+    const { conversationId } = await chat(helper, "plan", "event");
+    const reads = async (tenant: Parameters<typeof getConversation>[0]) =>
+      (await getConversation(tenant, conversationId))?.agent;
+    expect(await reads(a.staff)).toBe("event");
+    expect(await reads(helper)).toBe("event");
+    // What staff type is between them and the owners.
+    expect(await reads(colleague)).toBeUndefined();
+    expect(await reads(customer)).toBeUndefined();
+  });
+
+  test("the same chat id with two assistants makes two conversations", async () => {
+    const helper = await a.customer("both");
+    await setAccountRole(a.staff, helper.accountId, "staff");
+    const booking = await chat(helper, "shared");
+    const planning = await chat(helper, "shared", "event");
+    expect(planning.conversationId).not.toBe(booking.conversationId);
   });
 
   test("nobody writes in someone else's, not even staff", async () => {

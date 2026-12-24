@@ -1,16 +1,22 @@
 import "server-only";
-import type { LanguageModelUsage, ProviderMetadata, Telemetry } from "ai";
+import type {
+  LanguageModel,
+  LanguageModelUsage,
+  ProviderMetadata,
+  Telemetry,
+} from "ai";
 import { z } from "zod";
+import { changeIn } from "@/agent/change";
 import { billed } from "@/agent/cost";
 import { addStep, endRun, type NewStep, startRun } from "@/data/traces";
 import { DomainError } from "@/db/errors";
-import type { AgentRunStatus, AgentStepKind } from "@/db/schema";
+import type { AgentName, AgentRunStatus, AgentStepKind } from "@/db/schema";
 import { maskFor } from "@/lib/mask";
 
 const longestText = 10_000;
 /** Fields that hold a customer's own words to the store, like an allergy. */
 const privateFields = new Set(["note", "reason"]);
-/** How long to wait for a tool that's still busy after the customer has left. */
+/** How long to wait for a tool that's still busy after they have left. */
 const patience = 5_000;
 
 type End = Partial<
@@ -30,7 +36,7 @@ type Step = { end: (result: End) => void; ended: Promise<void> };
 export type AgentTrace = ReturnType<typeof startTrace>;
 
 /**
- * Records one run of the assistant: what the customer said, each answer of the
+ * Records one run of an assistant: what the person said, each answer of the
  * model, each card and each tool call. Plug `telemetry` into the agent, and
  * call `close` when the response has ended, whichever way it did.
  *
@@ -38,31 +44,36 @@ export type AgentTrace = ReturnType<typeof startTrace>;
  * is refused rolls back and its trace doesn't, and a function that's killed
  * leaves the steps up to then. Saving never delays or breaks the conversation.
  *
- * The customer's name, email addresses, phone numbers and notes are taken out
+ * The person's name, email addresses, phone numbers and notes are taken out
  * before anything is saved, so nobody who reads a trace can see them.
  */
 export function startTrace({
+  agent,
   tenant,
   accountId,
-  customer,
+  person,
   chatId,
   model,
   lastMessage,
   retry = false,
   signal,
 }: {
-  tenant: { storeId: string; userId: string };
+  agent: AgentName;
+  tenant: { storeId: string; userId: string | null };
+  /** Whoever is asking, a customer or someone from staff. */
   accountId: string;
   /** Only to recognise the name and take it out. */
-  customer: { name: string; storeName: string };
+  person: { name: string; storeName: string };
   chatId: string;
-  model: string;
+  model: LanguageModel;
   /** The newest message only. The rest is the browser's word for what happened. */
   lastMessage: unknown;
   retry?: boolean;
   signal?: AbortSignal;
 }) {
-  const storable = storableFor(customer);
+  const storable = storableFor(
+    maskFor(person, agent === "event" ? "[staff]" : "[customer]"),
+  );
   const runId = crypto.randomUUID();
   const startedAt = new Date();
   const steps = new Set<Step>();
@@ -123,11 +134,11 @@ export function startTrace({
       .map(({ toolCallId }) => [toolCallId, Promise.withResolvers<void>()]),
   );
   const text = textIn(lastMessage);
-  const fromCustomer: NewStep[] = [
-    ...answers.map(({ tool, toolCallId, approved }) => ({
+  const fromPerson: NewStep[] = [
+    ...answers.map(({ tool, toolCallId, approved, change }) => ({
       tool,
       toolCallId,
-      output: { approved },
+      output: { approved, ...(change && { text: change }) },
     })),
     ...(text ? [{ output: { text, ...(retry && { retry }) } }] : []),
   ].map((step) => ({
@@ -140,14 +151,14 @@ export function startTrace({
   save(() =>
     startRun(
       tenant,
-      { accountId, chatId },
+      { accountId, agent, chatId },
       {
         id: runId,
-        model,
+        model: typeof model === "string" ? model : model.modelId,
         release: process.env.VERCEL_GIT_COMMIT_SHA ?? "",
         startedAt,
       },
-      fromCustomer,
+      fromPerson,
     ),
   );
 
@@ -247,7 +258,7 @@ export function startTrace({
       caught.set(toolCallId, error);
     },
 
-    /** The customer was asked to confirm, or the request was turned down first. */
+    /** They were asked to confirm, or the request was turned down first. */
     card(
       call: { tool: string; toolCallId: string; input: unknown },
       startedAt: Date,
@@ -350,8 +361,7 @@ export function describe(error: unknown): string {
 }
 
 /** Makes a value safe to keep: without personal details, and not too long. */
-function storableFor(customer: { name: string; storeName: string }) {
-  const mask = maskFor(customer);
+function storableFor(mask: (text: string) => string) {
   return <T>(value: T): T => {
     if (value === undefined) return value;
     return JSON.parse(
@@ -394,7 +404,10 @@ const answerPart = z.object({
   type: z.string().startsWith("tool-"),
   toolCallId: z.string(),
   state: z.literal("approval-responded"),
-  approval: z.object({ approved: z.boolean() }),
+  approval: z.object({
+    approved: z.boolean(),
+    reason: z.string().optional().catch(undefined),
+  }),
 });
 
 function textIn(message: unknown): string {
@@ -415,10 +428,13 @@ function answersIn(message: unknown) {
   return parsed.data.parts.flatMap((part) => {
     const answer = answerPart.safeParse(part).data;
     if (!answer) return [];
+    const { approved, reason } = answer.approval;
     return {
       tool: answer.type.slice("tool-".length),
       toolCallId: answer.toolCallId,
-      approved: answer.approval.approved,
+      approved,
+      // What they typed instead of pressing a button.
+      change: approved || !reason ? undefined : changeIn(reason),
     };
   });
 }

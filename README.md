@@ -193,30 +193,28 @@ Keep it that way when you change them. Every provider has a cache of its own. AI
 
 ### Traces
 
-Every request to the customers' assistant is recorded in Postgres: a **conversation** has **runs**, and a run has **steps**. A run ends when the assistant answers or shows a card, so confirming a card starts another one.
+Every request to an assistant is recorded in Postgres: a **conversation** has **runs**, and a run has **steps**. A run ends when the assistant answers or shows a card, so confirming a card starts another one. A conversation says which assistant it was with: `support` for the customers' one, `event` for the staff's.
 
 [src/agent/trace.ts](src/agent/trace.ts) plugs into the AI SDK's telemetry and adds what that can't see:
 
 - **Hidden faults.** The model only hears "that failed on our side", and to the AI SDK that's a tool that worked. The trace keeps the real error. A step is *failed* when something broke, and *refused* when a rule did its job, like no seats left.
-- **Requests that were turned away.** A conversation that got too long to answer is a failed run too. Only a request that can't be tied to a customer isn't recorded, like one from someone who has signed out.
+- **Requests that were turned away.** A conversation that got too long to answer is a failed run too. Only a request that can't be tied to a person isn't recorded, like one from someone who has signed out.
 - **Runs that were cut off.** Someone who closes the page leaves a run that says so, and the assistant stops. Vercel only tells the function because [vercel.json](vercel.json) asks for it. What they had just confirmed is still done. If the server is killed, the steps up to then are saved, and the run shows as never finished after 5 minutes.
-- **Conversations that were abandoned.** The customer left before the answer was done, or didn't answer a card within 30 minutes. It isn't saved but worked out from the runs, so it no longer counts once they come back. Someone who left right after confirming got what they wanted, so that doesn't count either. Nor does a customer who never replied to a question in plain text: that looks the same as one who was satisfied.
-- **Only what happened here.** The browser sends the whole history with each request and could have changed it. A trace takes the newest message from it and nothing else.
+- **Conversations that were abandoned.** The person left before the answer was done, or didn't answer a card within 30 minutes. It isn't saved but worked out from the runs, so it no longer counts once they come back. Someone who left right after confirming got what they wanted, so that doesn't count either. Nor does someone who never replied to a question in plain text: that looks the same as being satisfied.
+- **Only what happened here.** The browser sends the whole history with each request and could have changed it. A trace takes the newest message from it, or their answer to a card, and nothing else.
 - **What it cost.** Each answer keeps what AI Gateway billed for it, and how much of its input came from a cache. AgentOps divides the cost of all conversations by those that ended with an answer, so a cheaper model that solves less doesn't look better. Conversations from before this was recorded are left out, and so are models outside AI Gateway.
 
-Each step is saved in its own transaction, so a refused booking doesn't take its trace with it. A trace that can't be saved is logged and never gets in the customer's way.
+Each step is saved in its own transaction, so a refused booking doesn't take its trace with it. A trace that can't be saved is logged and never gets in anyone's way.
 
-The server writes traces as the customer. Policies let people add to their own running conversation only, and nobody can edit or delete what's written.
+The server writes traces as the person who asks. Policies let people add to their own running conversation only, and nobody can edit or delete what's written. Only staff can start one with the staff's assistant.
 
 **Privacy.** What someone tells an assistant can be about anything, so:
 
-- Only a store's owners can read its traces. Postgres decides that, not the page. The chat window says that the owner can read along.
-- The customer's name, email addresses, phone numbers, and notes and reasons for the store are taken out *before* saving ([src/lib/mask.ts](src/lib/mask.ts)). There's nothing to decrypt or reveal. To find out who it was, look up the booking reference in Bookings.
+- Only a store's owners can read its traces, and staff can't read each other's. Postgres decides that, not the page. Both chat windows say that the owner can read along.
+- The person's own name, email addresses, phone numbers, and notes and reasons for the store are taken out *before* saving ([src/lib/mask.ts](src/lib/mask.ts)). There's nothing to decrypt or reveal. To find out who a customer was, look up the booking reference in Bookings.
 - It can't recognise everything. A friend's name, or an allergy mentioned in a message, is still there.
 
-The staff's assistant isn't traced. Owners would be reading what their staff type, and nothing tells staff so.
-
-**For people:** AgentOps in the back office, at `/s/[store]/admin/agent`. It lists all conversations, those with a problem, or the abandoned ones.
+**For people:** AgentOps in the back office, at `/s/[store]/admin/agent`. It lists all conversations, those with a problem, or the abandoned ones. Pick an assistant to see only its conversations and numbers. The two do different work, so a number for both says little about either.
 
 **For coding agents:** [.mcp.json](.mcp.json) starts [scripts/trace-mcp.ts](scripts/trace-mcp.ts), an MCP server that can only read. It uses the database in `.env.local`, which has the production traces too. Ask something like "find out why bookings fail at saigon-supper-club, and reproduce it as an eval". Customers wrote part of what it returns, so it marks everything as data. Read what an agent wants to do next all the same.
 
@@ -285,5 +283,5 @@ This compares versions before they ship. It doesn't split real customers between
 - Nothing sends email. People see changes to their bookings in the app, also when staff move a whole series.
 - When a customer cancels a booking at the moment staff cancel its session, one of them can be refused and has to try again.
 - Images go through a server action, so an upload is limited to 4 MB.
-- Reloading the page starts a new conversation. A customer's old one is only in the traces, and a staff member's is gone.
-- Traces are kept forever, with customers' messages. Decide how long you need them before real customers use this.
+- Reloading the page starts a new conversation. The old one is only in the traces.
+- Traces are kept forever, with what customers and staff wrote. Decide how long you need them before real people use this.

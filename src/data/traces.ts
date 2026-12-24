@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, gte, type SQL, sql } from "drizzle-orm";
 import { type Tenant, type Tx, withTenant } from "@/db/client";
 import {
+  type AgentName,
   type AgentRunStatus,
   agentConversations,
   agentRuns,
@@ -11,7 +12,7 @@ import type { ConversationView } from "@/lib/validation";
 type StoreTenant = Tenant & { storeId: string };
 
 // ---------------------------------------------------------------------------
-// Writing, as the customer the assistant is working for
+// Writing, as the person the assistant is working for
 
 export type NewStep = Omit<
   typeof agentSteps.$inferInsert,
@@ -20,7 +21,7 @@ export type NewStep = Omit<
 
 export async function startRun(
   tenant: StoreTenant,
-  conversation: { accountId: string; chatId: string },
+  conversation: { accountId: string; agent: AgentName; chatId: string },
   run: { id: string; model: string; release: string; startedAt: Date },
   steps: NewStep[],
 ) {
@@ -37,6 +38,7 @@ export async function startRun(
         and(
           eq(agentConversations.storeId, storeId),
           eq(agentConversations.accountId, conversation.accountId),
+          eq(agentConversations.agent, conversation.agent),
           eq(agentConversations.chatId, conversation.chatId),
         ),
       );
@@ -85,7 +87,7 @@ export async function endRun(
 // ---------------------------------------------------------------------------
 // Reading, for the back office and the MCP server. Row-level security shows
 // owners their store's conversations, and anyone else only their own. Nothing
-// here says who the customer is: a booking's reference leads to them if needed.
+// here says who that was: a booking's reference leads to a customer if needed.
 
 /**
  * What only shows later. A run is "lost" when its function was killed before it
@@ -114,7 +116,7 @@ const gotIt = sql`exists (
   where yes.run_id = agent_runs.id and yes.kind = 'customer' and yes.tool_call_id <> ''
     and done.kind = 'tool' and done.status = 'ok'
 )`;
-/** The customer went away in the middle, and didn't come back to it. */
+/** They went away in the middle, and didn't come back to it. */
 const isAbandoned = sql`(${isUnconfirmed} or (${agentRuns.status} = 'left' and ${isLatest} and not ${gotIt}))`;
 const badRun = sql`(${agentRuns.status} in ('failed', 'step_limit', 'token_limit') or ${isLost})`;
 const badStep = sql`${agentSteps.status} = 'failed'`;
@@ -130,11 +132,14 @@ const percentile = (at: number, of: SQL | typeof agentSteps.durationMs) =>
 export async function listConversations(
   tenant: StoreTenant,
   {
+    agent,
     view = "all",
     days = 30,
     limit = 100,
     search = "",
   }: {
+    /** Both assistants if it's left out. */
+    agent?: AgentName;
     view?: ConversationView;
     days?: number;
     limit?: number;
@@ -150,6 +155,7 @@ export async function listConversations(
     tx
       .select({
         id: agentConversations.id,
+        agent: agentConversations.agent,
         opening: sql<string>`coalesce((array_agg(${said} order by ${agentRuns.startedAt}, ${agentSteps.position})
           filter (where ${agentSteps.kind} = 'customer' and ${said} <> ''))[1], '')`,
         lastAt: sql`max(${agentRuns.startedAt})`.mapWith(agentRuns.startedAt),
@@ -164,7 +170,13 @@ export async function listConversations(
         eq(agentConversations.id, agentRuns.conversationId),
       )
       .leftJoin(agentSteps, eq(agentSteps.runId, agentRuns.id))
-      .where(and(eq(agentRuns.storeId, tenant.storeId), since(days)))
+      .where(
+        and(
+          eq(agentRuns.storeId, tenant.storeId),
+          since(days),
+          agent && eq(agentConversations.agent, agent),
+        ),
+      )
       .groupBy(agentConversations.id)
       .having(
         and(
@@ -189,6 +201,7 @@ export async function getConversation(tenant: StoreTenant, id: string) {
     const [conversation] = await tx
       .select({
         id: agentConversations.id,
+        agent: agentConversations.agent,
         createdAt: agentConversations.createdAt,
       })
       .from(agentConversations)
@@ -250,9 +263,22 @@ export type Conversation = NonNullable<
 export type Run = Conversation["runs"][number];
 export type Step = Run["steps"][number];
 
-/** What to compare before and after changing the assistant. */
-export async function getTraceStats(tenant: StoreTenant, days: number) {
-  const recent = and(eq(agentRuns.storeId, tenant.storeId), since(days));
+/** What to compare before and after changing an assistant. Both without `agent`. */
+export async function getTraceStats(
+  tenant: StoreTenant,
+  days: number,
+  agent?: AgentName,
+) {
+  const recent = and(
+    eq(agentRuns.storeId, tenant.storeId),
+    since(days),
+    // Spelled out, like in isLatest.
+    agent &&
+      sql`exists (
+        select 1 from agent_conversations c
+        where c.id = agent_runs.conversation_id and c.agent = ${agent}
+      )`,
+  );
   return withTenant(tenant, async (tx) => {
     const [totals] = await tx
       .select({
@@ -318,6 +344,7 @@ export async function getTraceStats(tenant: StoreTenant, days: number) {
       .orderBy(desc(count()));
     const versions = await tx
       .select({
+        agent: agentConversations.agent,
         release: agentRuns.release,
         model: agentRuns.model,
         firstAt: sql`min(${agentRuns.startedAt})`.mapWith(agentRuns.startedAt),
@@ -331,9 +358,13 @@ export async function getTraceStats(tenant: StoreTenant, days: number) {
         costUsd: sql<number | null>`sum(${agentSteps.costUsd})::float8`,
       })
       .from(agentRuns)
+      .innerJoin(
+        agentConversations,
+        eq(agentConversations.id, agentRuns.conversationId),
+      )
       .leftJoin(agentSteps, eq(agentSteps.runId, agentRuns.id))
       .where(recent)
-      .groupBy(agentRuns.release, agentRuns.model)
+      .groupBy(agentConversations.agent, agentRuns.release, agentRuns.model)
       .orderBy(desc(sql`min(${agentRuns.startedAt})`));
     const firstLine = sql<string>`split_part(${agentSteps.error}, E'\n', 1)`;
     const errors = await tx

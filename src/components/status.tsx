@@ -1,6 +1,11 @@
 import type { RunStatus } from "@/data/traces";
-import type { BookingStatus, EventStatus, PaymentStatus } from "@/db/schema";
-import { runLabel } from "@/lib/trace-text";
+import type {
+  AgentName,
+  BookingStatus,
+  EventStatus,
+  PaymentStatus,
+} from "@/db/schema";
+import { agentLabel, runLabel } from "@/lib/trace-text";
 
 const tones = {
   open: "bg-open-wash text-open",
@@ -83,6 +88,10 @@ export function BookingBadges({
 export function EventBadge({ status }: { status: EventStatus }) {
   const [tone, label] = event[status];
   return <Badge tone={tone}>{label}</Badge>;
+}
+
+export function AgentBadge({ agent }: { agent: AgentName }) {
+  return <Badge tone="gone">{agentLabel[agent]}</Badge>;
 }
 
 export function RunBadge({ status }: { status: RunStatus }) {

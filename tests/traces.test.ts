@@ -1,11 +1,20 @@
 /**
- * Plays the browser's side of the support route with a scripted model, against
- * the real agent and database, and checks what the trace says afterwards.
+ * Plays the browser's side of the assistants' routes with a scripted model,
+ * against the real agents and database, and checks what the trace says
+ * afterwards.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { createAgentUIStream, readUIMessageStream, type UIMessage } from "ai";
+import {
+  type Agent,
+  createAgentUIStream,
+  readUIMessageStream,
+  type ToolSet,
+  type UIMessage,
+} from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Client } from "pg";
+import { asChange } from "@/agent/change";
+import { createEventAgent } from "@/agent/event-agent";
 import { respond } from "@/agent/respond";
 import { createSupportAgent } from "@/agent/support-agent";
 import {
@@ -13,6 +22,7 @@ import {
   describe as describeError,
   startTrace,
 } from "@/agent/trace";
+import { findMembership } from "@/data/accounts";
 import {
   getConversation,
   getTraceStats,
@@ -136,8 +146,12 @@ const says = (text: string): UIMessage => ({
   parts: [{ type: "text", text }],
 });
 
-/** What useChat does when the customer presses a button on a card. */
-function answer(messages: UIMessage[], approved: boolean): UIMessage[] {
+/** What useChat does when they press a button on a card, or type a change. */
+function answer(
+  messages: UIMessage[],
+  approved: boolean,
+  reason?: string,
+): UIMessage[] {
   return messages.map((message) => ({
     ...message,
     parts: message.parts.map((part) =>
@@ -145,14 +159,20 @@ function answer(messages: UIMessage[], approved: boolean): UIMessage[] {
         ? ({
             ...part,
             state: "approval-responded",
-            approval: { ...part.approval, approved },
+            approval: { ...part.approval, approved, reason },
           } as UIMessage["parts"][number])
         : part,
     ),
   }));
 }
 
-/** One request, like the route handler's. */
+type Browser = {
+  signal?: AbortSignal;
+  close?: boolean;
+  onMessage?: (message: UIMessage) => "leave" | undefined;
+};
+
+/** One request to the customers' assistant, like the route handler's. */
 async function request(
   chatId: string,
   messages: UIMessage[],
@@ -160,15 +180,10 @@ async function request(
   {
     at = world,
     context = {},
-    signal,
-    close = true,
-    onMessage,
-  }: {
+    ...browser
+  }: Browser & {
     at?: World;
     context?: Partial<Parameters<typeof createSupportAgent>[0]>;
-    signal?: AbortSignal;
-    close?: boolean;
-    onMessage?: (message: UIMessage) => "leave" | undefined;
   } = {},
 ): Promise<UIMessage[]> {
   const customer = {
@@ -179,19 +194,60 @@ async function request(
     ...context,
   };
   const trace = startTrace({
+    agent: "support",
     tenant: customer.tenant,
     accountId: customer.accountId,
-    customer: { name: customer.customerName, storeName: customer.store.name },
+    person: { name: customer.customerName, storeName: customer.store.name },
     chatId,
     model: "scripted",
     lastMessage: messages.at(-1),
-    signal,
+    signal: browser.signal,
   });
+  const agent = createSupportAgent(customer, script, trace);
+  return exchange(agent, trace, messages, browser);
+}
+
+/** The same for the staff's assistant. */
+async function plan(
+  chatId: string,
+  messages: UIMessage[],
+  script: MockLanguageModelV4,
+  at = world,
+): Promise<UIMessage[]> {
+  const { store } = at;
+  const { tenant, staffName } = at.staff;
+  const membership = await findMembership(store.slug, tenant.userId);
+  const trace = startTrace({
+    agent: "event",
+    tenant,
+    accountId: membership?.accountId ?? "",
+    person: { name: staffName, storeName: store.name },
+    chatId,
+    model: "scripted",
+    lastMessage: messages.at(-1),
+  });
+  const sent = messages
+    .filter(({ role }) => role === "user")
+    .map(() => new Date());
+  const agent = createEventAgent(
+    { store, tenant, staffName, chatId, sent },
+    script,
+    trace,
+  );
+  return exchange(agent, trace, messages);
+}
+
+async function exchange<TOOLS extends ToolSet>(
+  agent: Agent<never, TOOLS>,
+  trace: AgentTrace,
+  messages: UIMessage[],
+  { signal, close = true, onMessage }: Browser = {},
+): Promise<UIMessage[]> {
   let latest: UIMessage | undefined;
   const last = messages.at(-1);
   try {
     const stream = await createAgentUIStream({
-      agent: createSupportAgent(customer, script, trace),
+      agent,
       uiMessages: messages,
       abortSignal: signal,
       onError: (error) => {
@@ -236,9 +292,10 @@ async function requestAndLeave(
     }),
     async (chat) => {
       trace = startTrace({
+        agent: "support",
         tenant: customer.tenant,
         accountId: customer.accountId,
-        customer: {
+        person: {
           name: customer.customerName,
           storeName: customer.store.name,
         },
@@ -629,6 +686,112 @@ describe("a trace", () => {
     );
   });
 });
+
+test("staff who plan an event are traced too, and kept apart", async () => {
+  const shop = await createWorld();
+  worlds.push(shop.store.id);
+  const boss = shop.staff.tenant;
+  const opening = "A glazing night, says Olivia (olivia@example.com)";
+  const draft = (seats: number) => ({
+    tool: "createEvent",
+    input: {
+      title: "Glazing night with Olivia",
+      summary: "Glaze a pot.",
+      description: "You glaze a pot.",
+      price: 650000,
+      sessions: [
+        { startsAt: `${shop.inDays(9).date}T19:00`, minutes: 90, seats },
+      ],
+    },
+  });
+  const first = await plan(
+    "plan",
+    [says(opening)],
+    model({ tool: "lookUpStore", input: {} }, draft(12)),
+    shop,
+  );
+  const second = await plan(
+    "plan",
+    answer(first, false, asChange("Olivia wants 8 seats")),
+    model(draft(8)),
+    shop,
+  );
+  await plan("plan", answer(second, true), model({ say: "It's in." }), shop);
+  // Both make up their ids in the browser, so they could be the same.
+  await request("plan", [says("A seat please")], model({ say: "Which?" }), {
+    at: shop,
+  });
+
+  const listed = async (agent?: "support" | "event") =>
+    (await listConversations(boss, { agent })).map((c) => [c.agent, c.opening]);
+  const planned = ["event", "A glazing night, says [staff] ([email])"];
+  const asked = ["support", "A seat please"];
+  expect(await listed()).toEqual([asked, planned]);
+  expect(await listed("event")).toEqual([planned]);
+  expect(await listed("support")).toEqual([asked]);
+
+  // What they typed on the card can be searched for as well.
+  const [found] = await listConversations(boss, { search: "8 seats" });
+  const { agent, runs = [] } = (await getConversation(boss, found.id)) ?? {};
+  expect(agent).toBe("event");
+  expect(runs.map((run) => run.status)).toEqual([
+    "waiting",
+    "waiting",
+    "answered",
+  ]);
+  expect(runs.map(outline)).toEqual([
+    [
+      "customer ok",
+      "model ok",
+      "tool lookUpStore ok",
+      "model ok",
+      "card createEvent ok",
+    ],
+    ["customer createEvent ok", "model ok", "card createEvent ok"],
+    ["customer createEvent ok", "tool createEvent ok", "model ok"],
+  ]);
+  expect(runs[1].steps[0].output).toEqual({
+    approved: false,
+    text: "[staff] wants 8 seats",
+  });
+  expect(runs[2].steps[0].output).toEqual({ approved: true });
+  expect(runs[1].steps[2].output).toEqual({
+    summary: expect.stringContaining("8 seats"),
+  });
+  expect(JSON.stringify(runs).toLowerCase()).not.toContain("olivia");
+  expect(await shop.created()).toMatchObject([
+    { title: "Glazing night with Olivia", sessions: [{ seats: 8 }] },
+  ]);
+
+  // Planning events doesn't count as helping customers.
+  const [both, events, support] = await Promise.all([
+    getTraceStats(boss, 7),
+    getTraceStats(boss, 7, "event"),
+    getTraceStats(boss, 7, "support"),
+  ]);
+  expect(both).toMatchObject({ conversations: 2, runs: 4 });
+  expect(both.versions.map((v) => [v.agent, v.runs]).sort()).toEqual([
+    ["event", 3],
+    ["support", 1],
+  ]);
+  expect(support).toMatchObject({
+    conversations: 1,
+    runs: 1,
+    tools: [],
+    cost: { conversations: 1, resolved: 1, usd: 0.00025 },
+  });
+  expect(events).toMatchObject({
+    conversations: 1,
+    runs: 3,
+    withProblems: 0,
+    cost: { conversations: 1, resolved: 1, usd: 0.001 },
+  });
+  expect(events.tools.map((t) => `${t.kind} ${t.tool}`).sort()).toEqual([
+    "card createEvent",
+    "tool createEvent",
+    "tool lookUpStore",
+  ]);
+}, 20_000);
 
 test("an error starts with its root cause", () => {
   const cause = new Error('column "seats_left" does not exist');

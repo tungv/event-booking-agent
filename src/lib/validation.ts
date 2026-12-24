@@ -157,7 +157,9 @@ export const roleForm = z.object({
 export const bookingView = z.enum(bookingViews).catch("review");
 export const conversationViews = ["all", "problems", "abandoned"] as const;
 export type ConversationView = (typeof conversationViews)[number];
+export const agentNames = ["support", "event"] as const;
 export const traceFilter = z.object({
+  agent: z.enum(agentNames).optional().catch(undefined),
   view: z.enum(conversationViews).catch("all"),
   q: z.string().trim().max(200).catch(""),
 });

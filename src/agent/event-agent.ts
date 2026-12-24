@@ -10,6 +10,7 @@ import { z } from "zod";
 import { createGuard, declined } from "@/agent/guard";
 import { cached, withContext } from "@/agent/history";
 import { eventModel } from "@/agent/model";
+import type { AgentTrace } from "@/agent/trace";
 import {
   createEvent,
   listEventsForStaff,
@@ -204,9 +205,9 @@ export function createEventAgent(
   { store, tenant, staffName, chatId, sent, onCreated }: Context,
   // The evals compare models, and replace them with scripted ones.
   model: LanguageModel = eventModel,
+  trace?: AgentTrace,
 ) {
-  // Not traced: traces are for what customers ask, and the owner reads them.
-  const { attempt, askFirst } = createGuard();
+  const { attempt, askFirst } = createGuard(trace);
 
   async function read(input: z.output<typeof draft>) {
     const { price, ...values } = check(eventForm, {
@@ -448,6 +449,7 @@ Write short, plain sentences without Markdown.`,
     // "they said yes" is rejected. Sending a real one twice doesn't create the
     // event twice, because its web address is taken by then.
     experimental_toolApprovalSecret: process.env.TOOL_APPROVAL_SECRET,
+    telemetry: trace && { integrations: trace.telemetry },
   });
 }
 

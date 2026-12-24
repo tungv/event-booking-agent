@@ -3,12 +3,12 @@ import {
   type InferAgentUIMessage,
   isStepCount,
   type LanguageModel,
-  type ModelMessage,
   ToolLoopAgent,
   tool,
 } from "ai";
 import { z } from "zod";
 import { createGuard } from "@/agent/guard";
+import { cached, withContext } from "@/agent/history";
 import { supportModel } from "@/agent/model";
 import {
   type Booking,
@@ -44,27 +44,14 @@ type Context = {
   customerName: string;
   /** The same for each request of a conversation. */
   chatId: string;
+  /** When they sent each of their messages, from sentTimes. */
+  sent: Date[];
 };
 
 const reference = z
   .string()
   .describe("The booking's 8-character reference, from listMyBookings");
 const seatCount = z.number().int().min(1).max(20);
-
-/** Puts what's different for each request as late in the prompt as possible. */
-function withContext(messages: ModelMessage[], lines: string[]) {
-  const text = `<context>\n${lines.filter(Boolean).join("\n")}\n</context>`;
-  const newest = messages.findLastIndex(({ role }) => role === "user");
-  return messages.map((message, index): ModelMessage => {
-    if (index !== newest || message.role !== "user") return message;
-    const { content } = message;
-    const said =
-      typeof content === "string"
-        ? [{ type: "text" as const, text: content }]
-        : content;
-    return { ...message, content: [{ type: "text", text }, ...said] };
-  });
-}
 
 /**
  * One agent per request, closed over the signed-in customer. The tools call the
@@ -134,40 +121,30 @@ export function createSupportAgent(
 
   const rehearsal = { ...tenant, rehearse: true };
 
-  const now = new Date();
   return new ToolLoopAgent({
     model,
     stopWhen: isStepCount(8),
     maxOutputTokens: 1200,
-    providerOptions: {
-      gateway: {
-        // Each provider has a cache of its own, so use few of them. These two
-        // don't train on prompts. Models that they don't have ignore this.
-        order: ["togetherai", "parasail"],
-        sessionId: context.chatId,
-        // Claude only caches what's marked. Other models do it by themselves.
-        caching: "auto",
-      },
-    },
+    providerOptions: cached(context.chatId),
     prepareCall: ({ prompt, messages, ...call }) => ({
       ...call,
       messages: withContext(
         typeof prompt === "string"
           ? [{ role: "user", content: prompt }]
           : (messages ?? prompt ?? []),
-        [
+        context.sent,
+        (sent) => [
           context.customerName &&
             `The customer's name: ${context.customerName}`,
-          `Now: ${formatDate(now, store.timezone)}, ${formatTime(now, store.timezone)}`,
+          `Sent: ${formatDate(sent, store.timezone)}, ${formatTime(sent, store.timezone)}`,
         ],
       ),
     }),
     // Nothing in here may differ between customers, or from one minute to the
-    // next. Providers charge a tenth for the start of a prompt they've seen
-    // before, up to the first difference, and the tools come after this.
+    // next. See history.ts.
     instructions: `You are the booking assistant of ${store.name}, a store that runs events. You help a customer find events, book seats, change or cancel bookings, and request refunds.
 
-The app adds the customer's name and the current time to their newest message, inside <context>. All times you see and give are in the time zone ${store.timezone}.
+The app adds the customer's name and the time they sent it to each of their messages, inside <context>. All times you see and give are in the time zone ${store.timezone}.
 
 How to work:
 - Look things up with your tools before you answer. Never guess an event, a time, a price, how many seats are left, or the state of a booking.

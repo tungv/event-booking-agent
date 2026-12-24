@@ -47,7 +47,7 @@ function read(prompt: Prompt) {
   const parts = question?.role === "user" ? question.content : [];
   const text = parts
     .map((p) => (p.type === "text" ? p.text : ""))
-    // The customers' assistant adds this. They didn't write it.
+    // The assistants add this. The person didn't write it.
     .filter((part) => !part.startsWith("<context>"))
     .join(" ");
 

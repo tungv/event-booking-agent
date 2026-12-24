@@ -1028,9 +1028,9 @@ describe("changing a series", () => {
     expect(await code(updateSeries(a.staff, ids[1], from(2, 5, 4)))).toBe(
       "SERIES_TOO_SHORT",
     );
-    expect(await code(updateSeries(a.staff, ids[1], from(2, 5, mostDates + 1)))).toBe(
-      "SERIES_TOO_LONG",
-    );
+    expect(
+      await code(updateSeries(a.staff, ids[1], from(2, 5, mostDates + 1))),
+    ).toBe("SERIES_TOO_LONG");
     // Someone who still sees three sessions would add the others once more.
     expect(await code(updateSeries(a.staff, ids[0], from(1, 3, 6)))).toBe(
       "SERIES_CHANGED",

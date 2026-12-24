@@ -9,6 +9,7 @@ import {
 } from "ai";
 import { z } from "zod";
 import { createGuard } from "@/agent/guard";
+import { cached, withContext } from "@/agent/history";
 import { eventModel } from "@/agent/model";
 import {
   createEvent,
@@ -28,13 +29,17 @@ import {
   toRule,
   weekdayOf,
 } from "@/lib/repeat";
-import { today, toLocalInput } from "@/lib/time";
+import { toLocalInput } from "@/lib/time";
 import { eventForm, newSessionForm } from "@/lib/validation";
 
 type Context = {
   store: PublicStore;
   tenant: { storeId: string; userId: string | null };
   staffName: string;
+  /** The same for each request of a conversation. */
+  chatId: string;
+  /** When they sent each of their messages, from sentTimes. */
+  sent: Date[];
   /** Called after saving an event, to refresh what's cached. */
   onCreated?: () => void;
 };
@@ -191,9 +196,9 @@ function declined(messages: ModelMessage[]): boolean {
     );
 }
 
-/** Models are bad at weekdays, so this has the dates of the next four weeks. */
-function calendar(timeZone: string): string {
-  const first = Date.parse(today(timeZone));
+/** Models are bad at weekdays, so this has the dates of four weeks. */
+function calendar(from: Date, timeZone: string): string {
+  const first = Date.parse(toLocalInput(from, timeZone).slice(0, 10));
   return Array.from({ length: 28 }, (_, i) => {
     const date = new Date(first + i * day);
     const weekday = date.toLocaleDateString("en", {
@@ -211,7 +216,7 @@ function calendar(timeZone: string): string {
  * delete what's already there.
  */
 export function createEventAgent(
-  { store, tenant, staffName, onCreated }: Context,
+  { store, tenant, staffName, chatId, sent, onCreated }: Context,
   // The evals compare models, and replace them with scripted ones.
   model: LanguageModel = eventModel,
 ) {
@@ -336,10 +341,27 @@ export function createEventAgent(
     model,
     stopWhen: isStepCount(8),
     maxOutputTokens: 4000,
-    instructions: `You are the event assistant of ${store.name}, a store that runs events. You help ${staffName || "its staff"} turn an idea into a new event.
+    providerOptions: cached(chatId),
+    prepareCall: ({ prompt, messages, ...call }) => ({
+      ...call,
+      messages: withContext(
+        typeof prompt === "string"
+          ? [{ role: "user", content: prompt }]
+          : (messages ?? prompt ?? []),
+        sent,
+        (sent) => [
+          staffName && `From: ${staffName}`,
+          `Sent: ${toLocalInput(sent, store.timezone).replace("T", " ")}`,
+        ],
+      ),
+    }),
+    // Nothing in here may differ between people, or from one minute to the
+    // next. See history.ts. The dates are from the day the conversation started,
+    // so that they stay the same when it goes on after midnight.
+    instructions: `You are the event assistant of ${store.name}, a store that runs events. You help its staff turn an idea into a new event.
 
-Now: ${toLocalInput(new Date(), store.timezone).replace("T", " ")} (${store.timezone}). All times you see and give are in this time zone. Prices are in ${store.currency}.
-The next four weeks: ${calendar(store.timezone)}.
+The app adds who wrote it and the time they sent it to each of their messages, inside <context>. All times you see and give are in the time zone ${store.timezone}. Prices are in ${store.currency}.
+The next four weeks: ${calendar(sent[0] ?? new Date(), store.timezone)}.
 
 How to work:
 - Start with lookUpStore. It has the hosts, and what the store's other events are like.

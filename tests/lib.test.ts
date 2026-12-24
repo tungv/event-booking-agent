@@ -6,6 +6,7 @@ import {
   fromLocalInput,
   isTimeZone,
   offsetName,
+  today,
   toLocalInput,
 } from "@/lib/time";
 import {
@@ -29,6 +30,13 @@ describe("store time zones", () => {
     const date = fromLocalInput(local, zone);
     expect(date.toISOString()).toBe(utc);
     expect(toLocalInput(date, zone)).toBe(local);
+  });
+
+  test("today depends on where you are", () => {
+    // They're 25 hours apart, so it's never the same date in both.
+    const [ahead, behind] = ["Pacific/Kiritimati", "Pacific/Pago_Pago"];
+    expect(today(ahead)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(today(ahead) > today(behind)).toBe(true);
   });
 
   test("rejects nonsense", () => {

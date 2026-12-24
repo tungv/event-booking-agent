@@ -63,7 +63,11 @@ export async function createEventAction(
   return runAction(state, form, async () => {
     const { store, tenant } = await requireStaff(slug);
     const { values, hostIds } = readEvent(form, store.currency);
-    const eventId = await createEvent(tenant, values, hostIds);
+    // Staff can leave the date empty, and add sessions later.
+    const session = form.get("startsAt")
+      ? readNewSession(form, store.timezone)
+      : undefined;
+    const eventId = await createEvent(tenant, values, hostIds, session);
     updateTag(tags.storeEvents(store.id));
     redirect(eventPath(slug, eventId));
   });
@@ -124,6 +128,14 @@ function readSession(form: FormData, timeZone: string) {
   return { startsAt: start, endsAt: end, capacity };
 }
 
+function readNewSession(form: FormData, timeZone: string) {
+  const values = readSession(form, timeZone);
+  if (values.startsAt.getTime() < Date.now()) {
+    throw new InvalidForm({ startsAt: "Pick a time in the future." });
+  }
+  return values;
+}
+
 export async function addSessionAction(
   slug: string,
   eventId: string,
@@ -132,10 +144,7 @@ export async function addSessionAction(
 ) {
   return runAction(state, form, async () => {
     const { store, tenant } = await requireStaff(slug);
-    const values = readSession(form, store.timezone);
-    if (values.startsAt.getTime() < Date.now()) {
-      throw new InvalidForm({ startsAt: "Pick a time in the future." });
-    }
+    const values = readNewSession(form, store.timezone);
     await addSession(tenant, id.parse(eventId), values);
     updateTag(tags.storeEvents(store.id));
     return "Session added.";

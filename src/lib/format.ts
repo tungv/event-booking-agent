@@ -1,4 +1,4 @@
-const locale = "en-AU";
+export const locale = "en-AU";
 
 function fractionDigits(currency: string): number {
   return (

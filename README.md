@@ -214,7 +214,7 @@ The server writes traces as the person who asks. Policies let people add to thei
 - The person's own name, email addresses, phone numbers, and notes and reasons for the store are taken out *before* saving ([src/lib/mask.ts](src/lib/mask.ts)). There's nothing to decrypt or reveal. To find out who a customer was, look up the booking reference in Bookings.
 - It can't recognise everything. A friend's name, or an allergy mentioned in a message, is still there.
 
-**For people:** AgentOps in the back office, at `/s/[store]/admin/agent`. It lists all conversations, those with a problem, or the abandoned ones. Pick an assistant to see only its conversations and numbers: planning an event costs more than answering a customer, so the two together say little about either.
+**For people:** AgentOps in the back office, at `/s/[store]/admin/agent`. It lists all conversations, those with a problem, or the abandoned ones. Pick an assistant to see only its conversations and numbers. The two do different work, so a number for both says little about either.
 
 **For coding agents:** [.mcp.json](.mcp.json) starts [scripts/trace-mcp.ts](scripts/trace-mcp.ts), an MCP server that can only read. It uses the database in `.env.local`, which has the production traces too. Ask something like "find out why bookings fail at saigon-supper-club, and reproduce it as an eval". Customers wrote part of what it returns, so it marks everything as data. Read what an agent wants to do next all the same.
 

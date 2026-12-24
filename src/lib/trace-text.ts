@@ -66,8 +66,12 @@ export function toolSentence(step: Step): string {
       const found = count(output.bookings, "booking");
       return `Looked up their bookings${found && `, found ${found}`}`;
     }
-    case "bookSeats":
-      return worked ? "Made the booking" : "Tried to make the booking";
+    case "bookSeats": {
+      if (!worked) return "Tried to make the booking";
+      const several = count(output.bookings, "booking");
+      // Traces from before it could book several dates have only one, elsewhere.
+      return `Made ${several && several !== "1 booking" ? several : "the booking"}`;
+    }
     case "changeBooking":
       return `${worked ? "Changed" : "Tried to change"} booking${booking}`;
     case "cancelBooking":

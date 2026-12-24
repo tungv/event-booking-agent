@@ -50,6 +50,20 @@
       "when": 1798099234805,
       "tag": "0006_agent_step_cost",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798127270126,
+      "tag": "0007_repeating_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798127270385,
+      "tag": "0008_repeating_rules",
+      "breakpoints": true
     }
   ]
 }

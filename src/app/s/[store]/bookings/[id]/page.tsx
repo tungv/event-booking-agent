@@ -5,12 +5,17 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { AddToCalendar } from "@/components/add-to-calendar";
 import { ConfirmForm } from "@/components/confirm-form";
-import { ActionForm, SubmitButton, TextArea } from "@/components/form";
+import {
+  ActionForm,
+  CheckField,
+  SubmitButton,
+  TextArea,
+} from "@/components/form";
 import { SeatsInput } from "@/components/seats-input";
 import { SessionPicker } from "@/components/session-picker";
 import { Blocks } from "@/components/skeleton";
 import { BookingBadges } from "@/components/status";
-import { type Booking, getMyBooking } from "@/data/bookings";
+import { type Booking, getMyBooking, listGroup } from "@/data/bookings";
 import type { Availability } from "@/data/events";
 import type { PublicStore } from "@/data/stores";
 import { toCalendarEntry } from "@/lib/booking-calendar";
@@ -44,6 +49,9 @@ const headline: Record<Booking["status"], string> = {
   cancelled: "This booking is cancelled",
 };
 
+const isOpen = ({ status }: Booking) =>
+  status === "pending" || status === "confirmed";
+
 async function BookingDetails({ params }: Pick<Props, "params">) {
   const { store: slug, id } = await params;
   const path = `/s/${slug}/bookings/${id}`;
@@ -58,10 +66,13 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
   const protocol = requestHeaders.get("x-forwarded-proto") ?? "http";
   const entry = toCalendarEntry(booking, store, `${protocol}://${host}`);
 
-  const sessions = await getLiveSessions(store.id);
+  const [sessions, group] = await Promise.all([
+    getLiveSessions(store.id),
+    listGroup(tenant, booking),
+  ]);
   // A session leaves the live list once it starts, or when it's cancelled.
   const upcoming = sessions.some((s) => s.sessionId === booking.sessionId);
-  const open = booking.status === "pending" || booking.status === "confirmed";
+  const open = isOpen(booking);
 
   return (
     <div className="grid gap-8">
@@ -122,11 +133,17 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
         </dl>
       </div>
 
+      {group.length > 1 && (
+        <BookedTogether store={store} booking={booking} group={group} />
+      )}
       {open && upcoming && (
         <ChangeBooking
           store={store}
           booking={booking}
           sessions={sessions.filter((s) => s.eventId === booking.eventId)}
+          later={group.filter(
+            (other) => isOpen(other) && other.startsAt > booking.startsAt,
+          )}
         />
       )}
       {booking.status === "cancelled" && booking.paymentStatus === "paid" && (
@@ -136,14 +153,52 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
   );
 }
 
+function BookedTogether({
+  store,
+  booking,
+  group,
+}: {
+  store: PublicStore;
+  booking: Booking;
+  group: Booking[];
+}) {
+  return (
+    <section aria-labelledby="together">
+      <h2 id="together" className="font-display text-xl font-semibold">
+        You booked {group.length} dates together
+      </h2>
+      <ul className="panel mt-4 divide-y divide-line">
+        {group.map((other) => (
+          <li
+            key={other.id}
+            className="relative flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-3 hover:bg-paper"
+          >
+            <Link
+              href={`/s/${store.slug}/bookings/${other.id}`}
+              aria-current={other.id === booking.id ? "page" : undefined}
+              className="after:absolute after:inset-0 aria-[current=page]:font-semibold"
+            >
+              {formatSession(other, store.timezone)}
+            </Link>
+            <BookingBadges {...other} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function ChangeBooking({
   store,
   booking,
   sessions,
+  later,
 }: {
   store: PublicStore;
   booking: Booking;
   sessions: Availability[];
+  /** Open ones for later dates that they booked together with this one. */
+  later: Booking[];
 }) {
   const paid = booking.paymentStatus === "paid";
   // Their own seats are free for them to reuse in the session they're in.
@@ -214,17 +269,19 @@ function ChangeBooking({
             maxLength={300}
             rows={2}
           />
+          {later.length > 0 && (
+            <CheckField name="later">
+              Also cancel the {later.length}{" "}
+              {later.length === 1 ? "later date" : "later dates"} you booked
+              with it
+            </CheckField>
+          )}
           {paid && (
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                name="requestRefund"
-                defaultChecked
-                className="accent-curtain"
-              />
-              Ask for a refund of{" "}
-              {formatMoney(booking.totalMinor, store.currency)}
-            </label>
+            <CheckField name="requestRefund" defaultChecked>
+              {later.length > 0
+                ? "Ask for a refund of what’s paid"
+                : `Ask for a refund of ${formatMoney(booking.totalMinor, store.currency)}`}
+            </CheckField>
           )}
         </ConfirmForm>
       </div>

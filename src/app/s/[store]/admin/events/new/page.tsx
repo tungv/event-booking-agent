@@ -17,7 +17,7 @@ export default function NewEventPage({ params }: Props) {
         New event
       </h1>
       <p className="mt-2 text-soft">
-        You can add images and more sessions once it’s saved.
+        You can add images and other sessions once it’s saved.
       </p>
       <div className="panel mt-6 p-6">
         <Suspense fallback={<Lines count={8} />}>
@@ -50,6 +50,7 @@ async function NewEventForm({ params }: Pick<Props, "params">) {
           timeZone={store.timezone}
           min={today(store.timezone)}
           optional
+          repeats
         />
       </fieldset>
       <SubmitButton pending="Creating…">Create event</SubmitButton>

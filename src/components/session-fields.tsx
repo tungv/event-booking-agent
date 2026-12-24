@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import {
   DatePicker,
   DatePickerContent,
@@ -19,6 +20,7 @@ import { formatDate, formatTime, locale } from "@/lib/format";
 import { fromLocalInput } from "@/lib/time";
 import { CalendarMonth } from "./calendar-month";
 import { FieldNote, FormContext, TextField } from "./form";
+import { type InSeries, RepeatFields } from "./repeat-fields";
 
 const usualDurations = [
   { minutes: 30, label: "30 min" },
@@ -31,7 +33,8 @@ const usualDurations = [
 /**
  * When a session starts, how long it takes and how many seats it has. Submits
  * `startsAt` like a `datetime-local` input would, `duration` in minutes, and
- * `capacity`.
+ * `capacity`. With `repeats`, also what RepeatFields submits. With `series` too,
+ * but only along with `later`, which they have to check first.
  */
 export function SessionFields({
   timeZone,
@@ -40,6 +43,8 @@ export function SessionFields({
   capacity = 12,
   min,
   optional = false,
+  repeats = false,
+  series,
 }: {
   /** Where the event is. The date and time are read there. */
   timeZone: string;
@@ -51,12 +56,19 @@ export function SessionFields({
   min?: string;
   /** Submits an empty `startsAt` if there's no date. */
   optional?: boolean;
+  /** Lets them add more sessions like it on other dates. */
+  repeats?: boolean;
+  /** Lets them change the sessions after it too. `later` is how many there are. */
+  series?: InSeries & { later: number };
 }) {
   const { fieldErrors } = use(FormContext);
   const [date, setDate] = useState(startsAt.slice(0, 10) || null);
   const [time, setTime] = useState(startsAt.slice(11) || null);
   const [minutes, setMinutes] = useState<number | null>(duration);
+  const [later, setLater] = useState(false);
   const invalid = fieldErrors.startsAt ? true : undefined;
+  // Later ones that were cancelled or detached. They count, but don't change.
+  const kept = series ? series.times - series.index - series.later : 0;
 
   return (
     <div className="grid gap-4">
@@ -171,6 +183,38 @@ export function SessionFields({
         required
         className="w-24"
       />
+
+      {repeats && <RepeatFields date={date} />}
+      {series && (
+        <div className="grid gap-1.5">
+          {/* biome-ignore lint/a11y/noLabelWithoutControl: Checkbox is one */}
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <Checkbox
+              name="later"
+              checked={later}
+              onCheckedChange={(checked) => setLater(checked === true)}
+            >
+              <CheckboxIndicator />
+            </Checkbox>
+            {series.later === 0
+              ? "Add more sessions to its series"
+              : series.later === 1
+                ? "Also change the later session it repeats on"
+                : `Also change the ${series.later} later sessions it repeats on`}
+          </label>
+          <p className="text-[0.8125rem] text-soft">
+            {later
+              ? "Bookings move along with their session. Nobody gets a message about it, so tell them yourself."
+              : "If you don’t, this session is on its own from now on, and changes to its series skip it."}
+            {later &&
+              kept > 0 &&
+              (kept === 1
+                ? " One that was cancelled or changed on its own stays as it is."
+                : ` The ${kept} that were cancelled or changed on their own stay as they are.`)}
+          </p>
+        </div>
+      )}
+      {series && later && <RepeatFields date={date} series={series} />}
     </div>
   );
 }

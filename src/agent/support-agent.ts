@@ -14,7 +14,7 @@ import {
   type Booking,
   cancelBooking,
   changeBooking,
-  createBooking,
+  createBookings,
   getMyBooking,
   listMyBookings,
   requestRefund,
@@ -33,6 +33,7 @@ import {
   formatTime,
   seats,
 } from "@/lib/format";
+import { mostBooked } from "@/lib/repeat";
 import { search } from "@/lib/search";
 import type { AgentTrace } from "./trace";
 
@@ -98,20 +99,24 @@ export function createSupportAgent(
     return booking;
   }
 
-  async function findSession(sessionId: string) {
-    const [sessions, events] = await Promise.all([
+  /** Earliest first, with the event they're all in. */
+  async function findSessions(ids: string[]) {
+    const [open, events] = await Promise.all([
       getAvailability(tenant),
       listPublishedEvents(store.id),
     ]);
-    const found = sessions.find((s) => s.sessionId === sessionId);
-    const event = events.find((e) => e.id === found?.eventId);
-    if (!found || !event) {
+    const wanted = new Set(ids);
+    const sessions = open.filter((s) => wanted.has(s.sessionId));
+    const event = events.find((e) => e.id === sessions[0]?.eventId);
+    if (!event || sessions.length < wanted.size) {
       throw new DomainError(
         "SESSION_NOT_FOUND",
-        "That session isn't open for booking. Search again for current ones.",
+        wanted.size > 1
+          ? "Not all of those sessions are open for booking. Search again for current ones."
+          : "That session isn't open for booking. Search again for current ones.",
       );
     }
-    return { session: found, event };
+    return { sessions, event };
   }
 
   const rehearsal = { ...tenant, rehearse: true };
@@ -245,25 +250,40 @@ Write short, plain sentences without Markdown. The app shows events and bookings
           })),
       }),
       bookSeats: tool({
-        description: "Books seats in one session for the customer.",
+        description:
+          "Books seats in one session for the customer, or the same seats in several sessions of one event at once.",
         inputSchema: z.object({
           sessionId: z.string().describe("From searchEvents"),
-          seats: seatCount,
+          moreSessionIds: z
+            .array(z.string())
+            .max(mostBooked - 1)
+            .optional()
+            .describe(
+              "The other sessions, only if the customer asked for several dates",
+            ),
+          seats: seatCount.describe("In each session"),
           note: z
             .string()
             .max(500)
             .optional()
             .describe("Only what the customer asked to pass on to the store"),
         }),
-        execute: ({ note = "", ...values }, call) =>
+        execute: ({ sessionId, moreSessionIds = [], note = "", seats }, call) =>
           attempt(call, async () => {
-            await findSession(values.sessionId);
-            const { id } = await createBooking(tenant, accountId, {
-              ...values,
+            const sessionIds = [sessionId, ...moreSessionIds];
+            await findSessions(sessionIds);
+            const made = await createBookings(tenant, accountId, {
+              sessionIds,
+              seats,
               note,
             });
-            const booking = await getMyBooking(tenant, { id });
-            return { booking: booking && describeBooking(booking) };
+            const ids = new Set(made.map(({ id }) => id));
+            const mine = await listMyBookings(tenant);
+            return {
+              bookings: mine
+                .filter(({ id }) => ids.has(id))
+                .map(describeBooking),
+            };
           }),
       }),
       changeBooking: tool({
@@ -333,17 +353,26 @@ Write short, plain sentences without Markdown. The app shows events and bookings
     toolApproval: {
       bookSeats: (input, { toolCallId }) =>
         askFirst({ tool: "bookSeats", toolCallId, input }, async () => {
-          const found = await findSession(input.sessionId);
-          await createBooking(rehearsal, accountId, { ...input, note: "" });
-          const total = found.event.priceMinor * input.seats;
-          return `Book ${seats(input.seats)} for ${found.event.title}, ${session(found.session)}. Total: ${formatMoney(total, store.currency)}.`;
+          const sessionIds = [input.sessionId, ...(input.moreSessionIds ?? [])];
+          const { sessions, event } = await findSessions(sessionIds);
+          await createBookings(rehearsal, accountId, {
+            sessionIds,
+            seats: input.seats,
+            note: "",
+          });
+          const total = event.priceMinor * input.seats * sessions.length;
+          const dates =
+            sessions.length === 1
+              ? `, ${session(sessions[0])}`
+              : ` on each of ${sessions.length} dates: ${sessions.map(session).join("; ")}`;
+          return `Book ${seats(input.seats)} for ${event.title}${dates}. Total: ${formatMoney(total, store.currency)}.`;
         }),
       changeBooking: (input, { toolCallId }) =>
         askFirst({ tool: "changeBooking", toolCallId, input }, async () => {
           const booking = await findBooking(input.reference);
           const to =
             input.sessionId && input.sessionId !== booking.sessionId
-              ? (await findSession(input.sessionId)).session
+              ? (await findSessions([input.sessionId])).sessions[0]
               : booking;
           await changeBooking(rehearsal, booking.id, {
             sessionId: input.sessionId ?? booking.sessionId,

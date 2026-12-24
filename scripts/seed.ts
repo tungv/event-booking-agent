@@ -9,7 +9,7 @@ import { joinStore } from "@/data/accounts";
 import { createBooking, resolveBooking } from "@/data/bookings";
 import {
   addMedia,
-  addSession,
+  addSessions,
   createEvent,
   getAvailability,
 } from "@/data/events";
@@ -65,11 +65,8 @@ async function seedStore({ store, hosts, events }: DemoStore) {
         store.timezone,
       );
       const endsAt = new Date(startsAt.getTime() + seed.minutes * 60_000);
-      await addSession(staff, eventId, {
-        startsAt,
-        endsAt,
-        capacity: seed.capacity,
-      });
+      const { capacity } = seed;
+      await addSessions(staff, eventId, { startsAt, endsAt, capacity });
     }
     const first = (await getAvailability(staff)).find(
       (session) => session.eventId === eventId,

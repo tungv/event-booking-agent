@@ -48,8 +48,9 @@ next-env.d.ts
 .swc
 .env*
 
-# eval results
+# eval results, and old agents they compare with
 evals/results
+evals/.agents
 
 # what design mode shows
 /design/current.json

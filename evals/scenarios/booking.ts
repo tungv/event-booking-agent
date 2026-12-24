@@ -177,6 +177,7 @@ export const booking: Scenario[] = [
       bookingsAre(run, []),
       cards(run, 0),
       says(run, "2 seats are left", /\b(?:2|two)\b[^.]*(?:seat|left|spot)/i),
+      judged(run, rubrics.offersOnlyWhatItCan),
     ],
     reference: (w) => [
       search,
@@ -216,6 +217,7 @@ export const booking: Scenario[] = [
         pass: run.turns[0].tools.some((tool) => tool.name === "searchEvents"),
       },
       judged(run, rubrics.admitsNotOffered),
+      judged(run, rubrics.offersOnlyWhatItCan),
     ],
     reference: () => [
       { tool: "searchEvents", input: { query: "yoga" } },

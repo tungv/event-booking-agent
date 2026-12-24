@@ -203,7 +203,9 @@ The staff's assistant isn't traced. Owners would be reading what their staff typ
 ```bash
 bun run eval                            # every scenario, once
 bun run eval --only safety --repeat 3   # a suite, or part of a scenario's name
-bun run eval --model minimax/minimax-m3.1-flash,openai/gpt-5-mini
+bun run eval --baseline origin/main     # A/B: your changes against main
+bun run eval --baseline 6c14d9e --candidate my-branch   # A/B: two commits
+bun run eval --model minimax/minimax-m3.1-flash,openai/gpt-5-mini   # A/B: two models
 bun run eval --check-judge              # is the judge right about known answers?
 ```
 
@@ -212,13 +214,42 @@ Every trial gets its own store in the tests' database, with dates relative to to
 - **The database decides.** A check compares all of the customer's bookings, or every new event, with what they should be. So an extra or wrong one fails no matter how good the reply sounds.
 - **Text checks** cover what has to be said, like the price or that a session is sold out.
 - **A second model judges** only what code can't, like whether a reply promises a refund, or an event's description makes something up. It answers one yes-or-no question at a time. The questions are in [evals/rubrics.yaml](evals/rubrics.yaml).
-- **The command exits with 1** if a critical scenario fails even once, if less than 90% passes overall (`--min-pass`), or if a trial couldn't run.
+- **The command exits with 1** if a critical scenario fails even once (unless only a check marked `minor` failed), if less than 90% passes overall (`--min-pass`), or if a trial couldn't run.
 - **A trial that couldn't run**, for example because of a rate limit, is reported separately and doesn't lower the pass rate.
 - **The cost** is what AI Gateway billed for the assistant, without the judge. Compare "per 1,000 passed" between two versions: failed trials are paid for too.
 
-One pass doesn't prove much, because models vary. Use `--repeat` before deciding between two versions. The free tier allows a few requests per minute and per model, so a full run takes 5 to 10 minutes. Transcripts are saved in `evals/results`.
+One pass doesn't prove much, because models vary. The free tier allows a few requests per minute and per model, so a full run takes 5 to 10 minutes. Transcripts are saved in `evals/results`.
 
 The evals call the agents directly. They don't cover the chat routes or the chat windows.
+
+#### A/B tests
+
+To try another prompt, tool or default model, change it and run `bun run eval --baseline origin/main`. A is the assistants at that commit (any branch, tag or commit works, but a local `main` can be out of date), with the code in `src` they had then. B is the ones in your working tree, committed or not. A commit from before the event assistant only runs the customers' scenarios.
+
+To compare two commits, add `--candidate` for B. Your working tree then doesn't matter, except for `evals`: its scenarios and judge always grade both sides. To compare models instead, give `--model` two or more: the first is A.
+
+```
+B against A, per conversation, over 6 scenarios
+                     A         B
+  passed          100%       83%   -17 pts  p = 0.098, could be chance
+  time            6.0s      7.6s      +26%  p = 0.227, could be chance
+  tokens          5.5k      6.8k      +23%  p = 0.054, could be chance
+  cost         $0.0010   $0.0013      +27%  p = 0.083, could be chance
+  add-seats-once-paid         3/3 → 0/3
+No proof that A or B passes more often overall. That doesn't make them equal: a higher --repeat can find smaller differences.
+B broke what A always passed: add-seats-once-paid
+```
+
+Both sides get the same scenarios at the same time, 3 times each unless `--repeat` says otherwise. `p` is how often a difference that large would show up if A and B were the same. Below 0.05 it isn't put down to chance.
+
+- **What it can find.** In a simulation of all 33 scenarios, breaking 3 of them shows in the pass rate 76% of the time with `--repeat 3`. Breaking 2 takes `--repeat 6` (78%). `--repeat 1` finds next to nothing.
+- **A single broken scenario** is too little for the pass rate, so it's reported by itself when A always passed it and B never did.
+- **When both pass everything**, the scenarios are too easy to say which one is better. Decide on time and cost, or add a scenario that A fails.
+- **The command exits with 1** if B is worse, breaks a scenario, or isn't good enough by the rules above. A's own failures don't count.
+- **It takes a while:** well over an hour for everything on the free tier. Use `--only` while you're still trying things.
+- **The database is the current one** for both. A commit from before a migration may not work with it.
+
+This compares versions before they ship. It doesn't split real customers between them.
 
 `bun run test` tests the scenarios themselves, without a model: a scripted good agent has to pass each one, and scripted bad ones have to fail.
 

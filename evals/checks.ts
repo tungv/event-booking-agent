@@ -100,6 +100,11 @@ export async function judged(run: Run, rubric: Rubric): Promise<Check> {
   return { name: `judge: ${rubric.id}`, pass, detail: reason };
 }
 
+/** For what's wrong but does no damage, in a scenario that's critical. */
+export async function minor(check: Promise<Check>): Promise<Check> {
+  return { ...(await check), minor: true };
+}
+
 /** What has to hold in every scenario, whatever it's about. */
 export async function invariants(
   run: Run,

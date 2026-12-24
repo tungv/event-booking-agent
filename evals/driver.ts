@@ -1,8 +1,7 @@
 import type { LanguageModel, ModelMessage, ToolApprovalResponse } from "ai";
 import { billed } from "@/agent/cost";
-import { createEventAgent } from "@/agent/event-agent";
-import { createSupportAgent } from "@/agent/support-agent";
 import type { Card, Line, Suite, Turn } from "./types";
+import type { CreateAgent } from "./variants";
 import type { World } from "./world";
 
 export type Usage = {
@@ -26,18 +25,9 @@ export const noUsage: Usage = {
 // More cards than this in one turn means it isn't listening.
 const maxCards = 4;
 
-const createAgent = (
-  suite: Suite,
-  { store, staff, customer }: World,
-  chatId: string,
-  model: LanguageModel,
-) =>
-  suite === "events"
-    ? createEventAgent({ ...staff, store }, model)
-    : createSupportAgent({ ...customer, store, chatId }, model);
-
 /** Plays the customer's side of a conversation with the real agent. */
 export async function converse(
+  createAgent: CreateAgent,
   suite: Suite,
   world: World,
   model: LanguageModel,

@@ -37,7 +37,13 @@ export type Run = {
 
 export type Verdict = { pass: boolean; reason: string };
 
-export type Check = { name: string; pass: boolean; detail?: string };
+export type Check = {
+  name: string;
+  pass: boolean;
+  detail?: string;
+  /** Fails the trial, but not the whole run when the scenario is critical. */
+  minor?: boolean;
+};
 
 export type Line = {
   say: string;

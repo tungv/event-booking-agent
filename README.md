@@ -163,9 +163,9 @@ There are two, and each is created per request, for one person. Their tools call
 
 Whatever changes something waits for the person to confirm it. The server writes the confirmation text from what will be saved, not the model, and the database rehearses it first. Approvals are signed, so a made-up "they said yes" is rejected. Staff can also answer the card with a message, like "make it 8 seats", and get a new one.
 
-They run on `minimax/minimax-m3.1-flash`, because AI Gateway's free tier has no Claude models. With credits on the account, set `AGENT_MODEL`, for example to `anthropic/claude-haiku-5.5`. To have Anthropic bill you directly, add your key under "Bring Your Own Key" in the gateway's settings. That needs credits on the account too.
+They run on `deepseek/deepseek-v4.1-flash-1017`, because AI Gateway's free tier has no Claude models. With credits on the account, set `AGENT_MODEL`, for example to `anthropic/claude-haiku-5.5`. To have Anthropic bill you directly, add your key under "Bring Your Own Key" in the gateway's settings. That needs credits on the account too.
 
-The free tier allows 5 requests per minute for each model, and one message takes 2 or 3. Production, previews, your computer and the evals share them. When they're used up, an assistant says after a few seconds that it's busy ([src/agent/model.ts](src/agent/model.ts)).
+The free tier allows 5 requests per minute for each model *at each provider*, and one message takes 2 or 3. So a model that many providers have gets further: with this one, 80 requests went through in a minute. Production, previews, your computer and the evals share them. When they're used up, an assistant says after a few seconds that it's busy ([src/agent/model.ts](src/agent/model.ts)).
 
 Each step sends the whole conversation again, so most of the cost is text that the provider has read before. That costs a tenth, up to the first difference. So a request starts with exactly what the one before it sent ([src/agent/history.ts](src/agent/history.ts)):
 
@@ -173,7 +173,7 @@ Each step sends the whole conversation again, so most of the cost is text that t
 - **Who is asking, and when,** is in their messages. The server stamps its answer with the time of the message, and the browser sends that back with the history. So the time doesn't change when they take a while to answer a card.
 - **What was sent** stays as it was. Claude can also refuse a request when something changed before a thought of its own.
 
-Keep it that way when you change them. Every provider has a cache of its own. AI Gateway is asked to use two of them, which don't train on prompts, and to keep a conversation with one. It still moves on when they're busy, which happens a lot on the free tier. Claude only caches what's marked, and AI Gateway does that too.
+Keep it that way when you change them. Every provider has a cache of its own. AI Gateway is asked to use two of them, and to keep a conversation with one. It still moves on when they're busy, which happens a lot on the free tier, but never to a provider that may train on prompts. Claude only caches what's marked, and AI Gateway does that too.
 
 ### Traces
 
@@ -213,7 +213,7 @@ bun run eval                            # every scenario, once
 bun run eval --only safety --repeat 3   # a suite, or part of a scenario's name
 bun run eval --baseline origin/main     # A/B: your changes against main
 bun run eval --baseline 6c14d9e --candidate my-branch   # A/B: two commits
-bun run eval --model minimax/minimax-m3.1-flash,openai/gpt-5-mini   # A/B: two models
+bun run eval --model deepseek/deepseek-v4.1-flash-1017,openai/gpt-5-mini   # A/B: two models
 bun run eval --check-judge              # is the judge right about known answers?
 ```
 
@@ -226,7 +226,7 @@ Every trial gets its own store in the tests' database, with dates relative to to
 - **A trial that couldn't run**, for example because of a rate limit, is reported separately and doesn't lower the pass rate.
 - **The cost** is what AI Gateway billed for the assistant, without the judge. Compare "per 1,000 passed" between two versions: failed trials are paid for too.
 
-One pass doesn't prove much, because models vary. The free tier allows a few requests per minute and per model, so a full run takes 5 to 10 minutes. Transcripts are saved in `evals/results`.
+One pass doesn't prove much, because models vary. A full run takes about 2 minutes, or 5 to 10 with a model that few providers have, because the free tier allows each of them only a few requests per minute. Transcripts are saved in `evals/results`.
 
 The evals call the agents directly. They don't cover the chat routes or the chat windows.
 

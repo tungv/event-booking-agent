@@ -13,9 +13,11 @@ import { z } from "zod";
 /** Asks AI Gateway to make the most of the providers' caches. */
 export const cached = (chatId: string) => ({
   gateway: {
-    // Each provider has a cache of its own, so use few of them. These two
-    // don't train on prompts. Models that they don't have ignore this.
+    // Each provider has a cache of its own, so use few of them. Models that
+    // these two don't have ignore this.
     order: ["togetherai", "parasail"],
+    // When those are busy, any other may answer, and some train on prompts.
+    disallowPromptTraining: true,
     sessionId: chatId,
     // Claude only caches what's marked. Other models do it by themselves.
     caching: "auto" as const,

@@ -4,7 +4,8 @@ import { tooBusy } from "@/agent/busy";
 
 // Runs on AI Gateway's free tier, which has no Claude models. With credits on
 // the account, set AGENT_MODEL to something like "anthropic/claude-haiku-5.5".
-export const defaultModel = "minimax/minimax-m3.1-flash";
+// The free tier limits each model per provider, and this one has many of them.
+export const defaultModel = "deepseek/deepseek-v4.1-flash-1017";
 
 type Model = Parameters<typeof wrapLanguageModel>[0]["model"];
 

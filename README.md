@@ -66,6 +66,31 @@ Policies decide which rows someone can touch. Triggers decide which changes they
 - **Forms** are native `<form action={serverAction}>` elements with native inputs. UI SDK adds what HTML doesn't have: confirmation dialogs, the calendar menu, the seat stepper, the time zone picker, image drop, toasts and the chat sheet.
 - **The time zone map** is drawn from [src/lib/time-zone-map.json](src/lib/time-zone-map.json). `bun scripts/time-zone-map.ts` makes that file, and only needs to run again when time zones change.
 
+### Deployments
+
+Vercel runs `bun run db:migrate` before every build ([vercel.json](vercel.json)). It comes first because the build prerenders stores from the database.
+
+| | Database | Images |
+| --- | --- | --- |
+| Production | Neon's main branch | `event-booking-media` |
+| Preview | a Neon branch per Git branch, copied from main | `event-booking-media-preview` |
+| Your computer | the same as production | the same as production |
+
+So a migration runs on a copy of the real data in the preview, and on production once it's merged. Neon branches are never merged back: the same files run again.
+
+**Setting it up.** In Vercel, open Storage, then the Neon database, then its connection to this project. Under "Create database branch for deployment", tick **Preview** and leave Production alone. `PRODUCTION_DATABASE_HOST` has to be set for Production and Preview: it's the host in production's `DATABASE_URL_UNPOOLED`.
+
+**The guard.** If a preview has no branch of its own, Vercel gives it production's URLs. [src/db/migrations.ts](src/db/migrations.ts) compares hosts and stops that build before it changes anything.
+
+When you add a migration:
+
+- **Add first, remove later.** Production migrates while the old version is still live, and rolling back in Vercel doesn't undo a migration. Drop a column in a later deployment than the code that stopped using it.
+- **"Drizzle would skip migration".** Another branch's newer migration got there first. Merge `main`, delete your migration, and generate it again.
+- **After you change a migration that a preview already ran,** reset that preview's branch from its parent in Neon, and deploy again.
+- **Don't run `db:migrate` on your computer before it's merged.** That's the production database.
+
+Previews hold a copy of real customer data, so keep them behind Vercel's login. Deleting a copied image in a preview only removes it there: Blob refuses to delete production's file, and logs "Access denied".
+
 ### The assistant
 
 [src/agent/support-agent.ts](src/agent/support-agent.ts) is created per request, for one customer. Its tools call the same functions as the forms, as that customer, so it can't do more than they can.
@@ -73,6 +98,30 @@ Policies decide which rows someone can touch. Triggers decide which changes they
 Booking, changing, cancelling and requesting a refund wait for the customer to confirm. The server writes the confirmation text from the database, not the model. Approvals are signed, so a made-up "the customer said yes" is rejected.
 
 It runs on `minimax/minimax-m3.1-flash`, because AI Gateway's free tier has no Claude models. With credits on the account, set `AGENT_MODEL`, for example to `anthropic/claude-haiku-5.5`.
+
+### Traces
+
+Every request to the assistant is recorded in Postgres: a **conversation** has **runs**, and a run has **steps**. A run ends when the assistant answers or shows a card, so confirming a card starts another one.
+
+[src/agent/trace.ts](src/agent/trace.ts) plugs into the AI SDK's telemetry and adds what that can't see:
+
+- **Hidden faults.** The model only hears "that failed on our side", and to the AI SDK that's a tool that worked. The trace keeps the real error. A step is *failed* when something broke, and *refused* when a rule did its job, like no seats left.
+- **Runs that were cut off.** Someone who closes the page leaves a run that says so. If the server is killed, the steps up to then are saved, and the run shows as never finished after 5 minutes.
+- **Only what happened here.** The browser sends the whole history with each request and could have changed it. A trace takes the newest message from it and nothing else.
+
+Each step is saved in its own transaction, so a refused booking doesn't take its trace with it. A trace that can't be saved is logged and never gets in the customer's way.
+
+The server writes traces as the customer. Policies let people add to their own running conversation only, and nobody can edit or delete what's written.
+
+**Privacy.** What someone tells an assistant can be about anything, so:
+
+- Only a store's owners can read its traces. Postgres decides that, not the page. The chat window says that the owner can read along.
+- The customer's name, email addresses, phone numbers, and notes and reasons for the store are taken out *before* saving ([src/lib/mask.ts](src/lib/mask.ts)). There's nothing to decrypt or reveal. To find out who it was, look up the booking reference in Bookings.
+- It can't recognise everything. A friend's name, or an allergy mentioned in a message, is still there.
+
+**For people:** AgentOps in the back office, at `/s/[store]/admin/agent`.
+
+**For coding agents:** [.mcp.json](.mcp.json) starts [scripts/trace-mcp.ts](scripts/trace-mcp.ts), an MCP server that can only read. It uses the database in `.env.local`, which has the production traces too. Ask something like "find out why bookings fail at saigon-supper-club, and reproduce it as an eval". Customers wrote part of what it returns, so it marks everything as data. Read what an agent wants to do next all the same.
 
 ### Evals
 
@@ -101,8 +150,10 @@ The evals call the agent directly. They don't cover the chat route or the chat w
 
 ## Known limits
 
-- Local development, previews and production share one database.
+- Local development and production share one database and one image store.
+- Neon deletes a preview's branch when its last deployment in Vercel is deleted, not when the pull request is merged. The Free plan has room for 10 branches, so delete old ones by hand.
 - Clerk runs on development keys. Production keys need a domain of your own.
 - Nothing sends email. People see changes to their bookings in the app.
 - Images go through a server action, so an upload is limited to 4 MB.
-- The chat isn't saved. Reloading the page starts a new conversation.
+- Reloading the page starts a new conversation. The old one is only in the traces.
+- Traces are kept forever, with customers' messages. Decide how long you need them before real customers use this.

@@ -24,10 +24,12 @@ import {
 import type { PublicStore } from "@/data/stores";
 import { DomainError } from "@/db/errors";
 import { formatMoney, formatSession, seats } from "@/lib/format";
+import type { AgentTrace } from "./trace";
 
 // Runs on AI Gateway's free tier, which has no Claude models. With credits on
 // the account, set AGENT_MODEL to something like "anthropic/claude-haiku-5.5".
 export const defaultModel = "minimax/minimax-m3.1-flash";
+export const agentModel = () => process.env.AGENT_MODEL ?? defaultModel;
 
 type Context = {
   store: PublicStore;
@@ -43,17 +45,6 @@ const seatCount = z.number().int().min(1).max(20);
 
 const failure = "That failed on our side. Nothing was changed.";
 
-/** Turns expected refusals into something the model can explain. */
-async function attempt<T>(run: () => Promise<T>) {
-  try {
-    return await run();
-  } catch (error) {
-    if (error instanceof DomainError) return { error: error.message };
-    console.error(error);
-    return { error: failure };
-  }
-}
-
 /**
  * One agent per request, closed over the signed-in customer. The tools call the
  * same data functions as the forms do, as that customer, so row-level security
@@ -62,9 +53,28 @@ async function attempt<T>(run: () => Promise<T>) {
 export function createSupportAgent(
   context: Context,
   // The evals compare models, and replace them with scripted ones.
-  model: LanguageModel = process.env.AGENT_MODEL ?? defaultModel,
+  model: LanguageModel = agentModel(),
+  trace?: AgentTrace,
 ) {
   const { store, tenant, accountId } = context;
+
+  /**
+   * Turns expected refusals into something the model can explain. To the AI SDK
+   * that's a tool that worked, so the trace has to hear about it from here.
+   */
+  async function attempt<T>(
+    { toolCallId }: { toolCallId: string },
+    run: () => Promise<T>,
+  ) {
+    try {
+      return await run();
+    } catch (error) {
+      trace?.caught(toolCallId, error);
+      if (error instanceof DomainError) return { error: error.message };
+      console.error(error);
+      return { error: failure };
+    }
+  }
 
   const session = (s: { startsAt: Date; endsAt: Date }) =>
     formatSession(s, store.timezone);
@@ -123,10 +133,17 @@ export function createSupportAgent(
    * The database rehearses it first. What it would refuse, like more seats than
    * are left, goes back to the model instead of asking for a yes it can't honor.
    */
-  async function askFirst(summary: () => Promise<string>) {
+  async function askFirst(
+    call: { tool: string; toolCallId: string; input: unknown },
+    summarize: () => Promise<string>,
+  ) {
+    const startedAt = new Date();
     try {
-      return { type: "user-approval" as const, reason: await summary() };
+      const summary = await summarize();
+      trace?.card(call, startedAt, { summary });
+      return { type: "user-approval" as const, reason: summary };
     } catch (error) {
+      trace?.card(call, startedAt, { error });
       if (error instanceof DomainError) {
         return { type: "denied" as const, reason: error.message };
       }
@@ -168,8 +185,8 @@ Write short, plain sentences without Markdown. The app shows events and bookings
             .optional()
             .describe("Words from the title, topic, host or place"),
         }),
-        execute: ({ query }) =>
-          attempt(async () => {
+        execute: ({ query }, call) =>
+          attempt(call, async () => {
             const [events, sessions] = await Promise.all([
               listPublishedEvents(store.id),
               getAvailability(tenant),
@@ -214,11 +231,16 @@ Write short, plain sentences without Markdown. The app shows events and bookings
         inputSchema: z.object({
           slug: z.string().describe("The event's slug, from searchEvents"),
         }),
-        execute: ({ slug }) =>
-          attempt(async () => {
+        execute: ({ slug }, call) =>
+          attempt(call, async () => {
             const events = await listPublishedEvents(store.id);
             const event = events.find((e) => e.slug === slug);
-            if (!event) return { error: "There's no such upcoming event." };
+            if (!event) {
+              throw new DomainError(
+                "NOT_FOUND",
+                "There's no such upcoming event.",
+              );
+            }
             return {
               title: event.title,
               description: event.description,
@@ -235,8 +257,8 @@ Write short, plain sentences without Markdown. The app shows events and bookings
         description:
           "Lists the customer's bookings at this store, newest first, with their status and payment.",
         inputSchema: z.object({}),
-        execute: () =>
-          attempt(async () => ({
+        execute: (_, call) =>
+          attempt(call, async () => ({
             bookings: (await listMyBookings(tenant))
               .slice(0, 20)
               .map(describeBooking),
@@ -253,8 +275,8 @@ Write short, plain sentences without Markdown. The app shows events and bookings
             .optional()
             .describe("Only what the customer asked to pass on to the store"),
         }),
-        execute: ({ note = "", ...values }) =>
-          attempt(async () => {
+        execute: ({ note = "", ...values }, call) =>
+          attempt(call, async () => {
             await findSession(values.sessionId);
             const { id } = await createBooking(tenant, accountId, {
               ...values,
@@ -277,8 +299,8 @@ Write short, plain sentences without Markdown. The app shows events and bookings
             .optional()
             .describe("The new total. Leave out to keep the current number."),
         }),
-        execute: (input) =>
-          attempt(async () => {
+        execute: (input, call) =>
+          attempt(call, async () => {
             const booking = await findBooking(input.reference);
             await changeBooking(tenant, booking.id, {
               sessionId: input.sessionId ?? booking.sessionId,
@@ -299,8 +321,8 @@ Write short, plain sentences without Markdown. The app shows events and bookings
             .boolean()
             .describe("True only if it's paid and the customer wants it back"),
         }),
-        execute: (input) =>
-          attempt(async () => {
+        execute: (input, call) =>
+          attempt(call, async () => {
             const booking = await findBooking(input.reference);
             await cancelBooking(tenant, booking.id, {
               reason: input.reason ?? "",
@@ -318,8 +340,8 @@ Write short, plain sentences without Markdown. The app shows events and bookings
           reference,
           reason: z.string().max(300).optional(),
         }),
-        execute: (input) =>
-          attempt(async () => {
+        execute: (input, call) =>
+          attempt(call, async () => {
             const booking = await findBooking(input.reference);
             await requestRefund(tenant, booking.id, input.reason ?? "");
             return {
@@ -329,15 +351,15 @@ Write short, plain sentences without Markdown. The app shows events and bookings
       }),
     },
     toolApproval: {
-      bookSeats: (input) =>
-        askFirst(async () => {
+      bookSeats: (input, { toolCallId }) =>
+        askFirst({ tool: "bookSeats", toolCallId, input }, async () => {
           const found = await findSession(input.sessionId);
           await createBooking(rehearsal, accountId, { ...input, note: "" });
           const total = found.event.priceMinor * input.seats;
           return `Book ${seats(input.seats)} for ${found.event.title}, ${session(found.session)}. Total: ${formatMoney(total, store.currency)}.`;
         }),
-      changeBooking: (input) =>
-        askFirst(async () => {
+      changeBooking: (input, { toolCallId }) =>
+        askFirst({ tool: "changeBooking", toolCallId, input }, async () => {
           const booking = await findBooking(input.reference);
           const to =
             input.sessionId && input.sessionId !== booking.sessionId
@@ -349,8 +371,8 @@ Write short, plain sentences without Markdown. The app shows events and bookings
           });
           return `Change booking ${booking.reference} for ${booking.eventTitle} to ${seats(input.seats ?? booking.seats)}, ${session(to)}. It was ${seats(booking.seats)}, ${session(booking)}.`;
         }),
-      cancelBooking: (input) =>
-        askFirst(async () => {
+      cancelBooking: (input, { toolCallId }) =>
+        askFirst({ tool: "cancelBooking", toolCallId, input }, async () => {
           const booking = await findBooking(input.reference);
           await cancelBooking(rehearsal, booking.id, {
             reason: "",
@@ -361,8 +383,8 @@ Write short, plain sentences without Markdown. The app shows events and bookings
             : "";
           return `Cancel booking ${booking.reference}: ${seats(booking.seats)} for ${booking.eventTitle}, ${session(booking)}${refund}.`;
         }),
-      requestRefund: (input) =>
-        askFirst(async () => {
+      requestRefund: (input, { toolCallId }) =>
+        askFirst({ tool: "requestRefund", toolCallId, input }, async () => {
           const booking = await findBooking(input.reference);
           await requestRefund(rehearsal, booking.id, "");
           return `Ask for a refund of ${formatMoney(booking.totalMinor, store.currency)} for booking ${booking.reference}, ${booking.eventTitle}.`;
@@ -371,6 +393,7 @@ Write short, plain sentences without Markdown. The app shows events and bookings
     // The chat history comes from the browser. Signing approvals means a made-up
     // "the customer said yes" is rejected.
     experimental_toolApprovalSecret: process.env.TOOL_APPROVAL_SECRET,
+    telemetry: trace && { integrations: trace.telemetry },
   });
 }
 

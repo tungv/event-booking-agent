@@ -28,8 +28,23 @@ import {
 } from "@/data/events";
 import { createHost, listHosts } from "@/data/hosts";
 import { createStore } from "@/data/stores";
+import {
+  addStep,
+  endRun,
+  getConversation,
+  listConversations,
+  startRun,
+} from "@/data/traces";
 import { withTenant } from "@/db/client";
-import { bookings, eventSessions, events, storeAccounts } from "@/db/schema";
+import {
+  agentConversations,
+  agentRuns,
+  agentSteps,
+  bookings,
+  eventSessions,
+  events,
+  storeAccounts,
+} from "@/db/schema";
 
 const run = crypto.randomUUID().slice(0, 8);
 const user = (name: string) => `test_${run}_${name}`;
@@ -186,6 +201,134 @@ describe("tenant isolation", () => {
     expect(await listMyBookings(inA)).toHaveLength(1);
     expect(await listMyBookings(inB)).toHaveLength(0);
   });
+});
+
+describe("traces of the assistant", () => {
+  const step = {
+    kind: "customer" as const,
+    position: 0,
+    startedAt: new Date(),
+    output: { text: "Hello" },
+  };
+  type Person = Awaited<ReturnType<Shop["customer"]>>;
+  async function chat(person: Person, chatId = "chat") {
+    const id = crypto.randomUUID();
+    const { accountId } = person;
+    await startRun(
+      person,
+      { accountId, chatId },
+      { id, model: "test", release: "", startedAt: new Date() },
+      [step],
+    );
+    const [{ conversationId }] = await withTenant(person, (tx) =>
+      tx
+        .select({ conversationId: agentRuns.conversationId })
+        .from(agentRuns)
+        .where(eq(agentRuns.id, id)),
+    );
+    return { id, conversationId };
+  }
+
+  test("only the store's owners read other people's", async () => {
+    const [talker, nosy, elsewhere, helper] = await Promise.all([
+      a.customer("talker"),
+      a.customer("nosy"),
+      b.customer("talker"),
+      a.customer("reader"),
+    ]);
+    await setAccountRole(a.staff, helper.accountId, "staff");
+    const { conversationId } = await chat(talker);
+    const sees = async (tenant: Parameters<typeof getConversation>[0]) =>
+      (await getConversation(tenant, conversationId)) !== null;
+    expect(await sees(a.staff)).toBe(true);
+    expect(await sees(talker)).toBe(true);
+    expect(await sees(nosy)).toBe(false);
+    expect(await sees(helper)).toBe(false);
+    expect(await sees(b.staff)).toBe(false);
+    expect(await sees(elsewhere)).toBe(false);
+    expect(await sees({ storeId: a.storeId, userId: b.ownerId })).toBe(false);
+    expect(await listConversations(nosy)).toEqual([]);
+    expect(await listConversations(helper)).toEqual([]);
+  });
+
+  test("the same chat id from two people makes two conversations", async () => {
+    const [one, two] = await Promise.all([
+      a.customer("same1"),
+      a.customer("same2"),
+    ]);
+    const first = await chat(one, "shared");
+    const second = await chat(two, "shared");
+    const again = await chat(one, "shared");
+    expect(second.conversationId).not.toBe(first.conversationId);
+    expect(again.conversationId).toBe(first.conversationId);
+  });
+
+  test("nobody writes in someone else's, not even staff", async () => {
+    const [victim, forger] = await Promise.all([
+      a.customer("victim"),
+      a.customer("forger"),
+    ]);
+    const { id, conversationId } = await chat(victim);
+    for (const intruder of [forger, a.staff]) {
+      expect(await code(addStep(intruder, id, { ...step, position: 1 }))).toBe(
+        "FORBIDDEN",
+      );
+      expect(
+        await code(
+          withTenant(intruder, (tx) =>
+            tx.insert(agentRuns).values({
+              storeId: a.storeId,
+              conversationId,
+              model: "test",
+              startedAt: new Date(),
+            }),
+          ),
+        ),
+      ).toBe("FORBIDDEN");
+      await endRun(intruder, id, { status: "failed", error: "ha" });
+    }
+    const [run] = (await getConversation(a.staff, conversationId))?.runs ?? [];
+    expect(run).toMatchObject({ status: "running", error: "" });
+    expect(run.steps).toHaveLength(1);
+  });
+
+  test("what's written stays written", async () => {
+    const talker = await a.customer("rewriter");
+    const { id, conversationId } = await chat(talker);
+    await endRun(talker, id, { status: "answered", error: "" });
+    // The run has ended, so it can't end differently or get more steps.
+    await endRun(talker, id, { status: "failed", error: "changed my mind" });
+    expect(await code(addStep(talker, id, { ...step, position: 1 }))).toBe(
+      "FORBIDDEN",
+    );
+    for (const who of [talker, a.staff]) {
+      for (const change of [
+        sql`update agent_steps set output = null where run_id = ${id}`,
+        sql`update agent_runs set model = 'other' where id = ${id}`,
+        sql`update agent_conversations set chat_id = 'x' where id = ${conversationId}`,
+        sql`delete from ${agentSteps} where run_id = ${id}`,
+        sql`delete from ${agentRuns} where id = ${id}`,
+        sql`delete from ${agentConversations} where id = ${conversationId}`,
+      ]) {
+        expect(await code(withTenant(who, (tx) => tx.execute(change)))).toBe(
+          "FORBIDDEN",
+        );
+      }
+    }
+    const trace = await getConversation(a.staff, conversationId);
+    expect(trace?.runs).toMatchObject([{ status: "answered", error: "" }]);
+  }, 20_000);
+});
+
+// app_user gets every privilege on a new table, so one without row-level
+// security would show each store's rows to all the others.
+test("every table has row-level security", async () => {
+  const { rows } = await owner.query(
+    `select relname from pg_class
+     where relnamespace = 'public'::regnamespace and relkind = 'r'
+       and not relrowsecurity`,
+  );
+  expect(rows).toEqual([]);
 });
 
 describe("what customers can't do", () => {

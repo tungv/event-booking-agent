@@ -1,10 +1,13 @@
+import type { RunStatus } from "@/data/traces";
 import type { BookingStatus, EventStatus, PaymentStatus } from "@/db/schema";
+import { runLabel } from "@/lib/trace-text";
 
 const tones = {
   open: "bg-open-wash text-open",
   few: "bg-few-wash text-few",
   gone: "bg-gone-wash text-gone",
   curtain: "bg-curtain-wash text-curtain",
+  fault: "bg-fault-wash text-fault",
 };
 
 function Badge({
@@ -45,6 +48,17 @@ const event: Record<EventStatus, Label> = {
   cancelled: ["gone", "Cancelled"],
 };
 
+const run: Record<RunStatus, keyof typeof tones> = {
+  running: "few",
+  answered: "open",
+  waiting: "curtain",
+  step_limit: "fault",
+  token_limit: "fault",
+  failed: "fault",
+  left: "gone",
+  lost: "fault",
+};
+
 export function BookingBadges({
   status,
   paymentStatus,
@@ -68,6 +82,18 @@ export function BookingBadges({
 export function EventBadge({ status }: { status: EventStatus }) {
   const [tone, label] = event[status];
   return <Badge tone={tone}>{label}</Badge>;
+}
+
+export function RunBadge({ status }: { status: RunStatus }) {
+  return <Badge tone={run[status]}>{runLabel[status]}</Badge>;
+}
+
+export function ProblemBadge({ count }: { count: number }) {
+  return (
+    <Badge tone="fault">
+      {count === 1 ? "1 problem" : `${count} problems`}
+    </Badge>
+  );
 }
 
 export function SeatsLeft({

@@ -11,8 +11,9 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "bun --env-file=.env.local test --concurrent --timeout 30000",
     "eval": "bun --env-file=.env.local --conditions=react-server --preload ./evals/preload.ts evals/run.ts",
+    "mcp:traces": "bun --conditions=react-server scripts/trace-mcp.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
+    "db:migrate": "bun scripts/migrate.ts",
     "db:seed": "bun --conditions=react-server scripts/seed.ts",
     "db:grant-role": "bun scripts/grant-role.ts"
   },
@@ -35,6 +36,8 @@
   "devDependencies": {
     "@biomejs/biome": "2.4.2",
     "@clerk/backend": "^3.41.0",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@photostructure/tz-lookup": "^11.8.0",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/bun": "^1.5.0",

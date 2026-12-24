@@ -25,7 +25,7 @@ export function EventAssistant({ slug }: { slug: string }) {
     <ChatSheet
       trigger={<ChatTrigger>Plan an event</ChatTrigger>}
       title="Event assistant"
-      description="Writes a new event from what you tell it. You see everything before it’s created."
+      description="Writes a new event from what you tell it. You see everything before it’s created. The store’s owner can read this chat."
     >
       {(close) => (
         <Conversation<EventMessage>

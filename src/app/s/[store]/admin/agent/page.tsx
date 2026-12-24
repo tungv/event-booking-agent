@@ -1,17 +1,27 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { Blocks } from "@/components/skeleton";
-import { ProblemBadge, RunBadge } from "@/components/status";
+import { AgentBadge, ProblemBadge, RunBadge } from "@/components/status";
 import {
   type ConversationSummary,
   getTraceStats,
   listConversations,
   type TraceStats,
 } from "@/data/traces";
+import type { AgentName } from "@/db/schema";
 import { formatDate, formatTime } from "@/lib/format";
 import { requireOwner } from "@/lib/session";
-import { costPerResolved, dollars, duration } from "@/lib/trace-text";
-import { type ConversationView, traceFilter } from "@/lib/validation";
+import {
+  agentLabel,
+  costPerResolved,
+  dollars,
+  duration,
+} from "@/lib/trace-text";
+import {
+  agentNames,
+  type ConversationView,
+  traceFilter,
+} from "@/lib/validation";
 
 type Props = PageProps<"/s/[store]/admin/agent">;
 
@@ -22,9 +32,9 @@ export default function AgentOpsPage(props: Props) {
         AgentOps
       </h1>
       <p className="mt-2 max-w-prose text-soft">
-        What customers asked the assistant, and what it did about it. Names,
-        email addresses, phone numbers and notes are left out. Only owners see
-        this.
+        What customers and staff asked the assistants, and what those did about
+        it. Their names, email addresses, phone numbers and notes are left out.
+        Only owners see this.
       </p>
       <div className="mt-6">
         <Suspense fallback={<Blocks count={4} height="h-28" />}>
@@ -40,16 +50,36 @@ const listDays = 30;
 
 async function AgentOps({ params, searchParams }: Props) {
   const { store: slug } = await params;
-  const { view, q } = traceFilter.parse(await searchParams);
+  const { agent, view, q } = traceFilter.parse(await searchParams);
   const { store, tenant } = await requireOwner(slug);
   const [conversations, stats] = await Promise.all([
-    listConversations(tenant, { view, search: q, days: listDays }),
-    getTraceStats(tenant, statsDays),
+    listConversations(tenant, { agent, view, search: q, days: listDays }),
+    getTraceStats(tenant, statsDays, agent),
   ]);
   const base = `/s/${slug}/admin/agent`;
-  const search = q && `&q=${encodeURIComponent(q)}`;
+  /** This page with another filter, and the others as they are. */
+  const filtered = (change: { agent?: AgentName; view?: ConversationView }) => {
+    const next = { agent, view, ...change };
+    return `${base}?${new URLSearchParams({
+      ...(next.agent && { agent: next.agent }),
+      view: next.view,
+      ...(q && { q }),
+    })}`;
+  };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
+      {/* Above the numbers, because those are filtered too. */}
+      <nav aria-label="Assistant" className="-mb-4 flex flex-wrap gap-2">
+        {[undefined, ...agentNames].map((option) => (
+          <FilterLink
+            key={option ?? "both"}
+            href={filtered({ agent: option })}
+            current={option === agent}
+          >
+            {option ? agentLabel[option] : "Both assistants"}
+          </FilterLink>
+        ))}
+      </nav>
       <Numbers stats={stats} />
       <section aria-labelledby="conversations">
         <h2 id="conversations" className="font-display text-xl font-semibold">
@@ -64,17 +94,17 @@ async function AgentOps({ params, searchParams }: Props) {
                 ["abandoned", "Abandoned"],
               ] as const
             ).map(([option, label]) => (
-              <Link
+              <FilterLink
                 key={option}
-                href={`${base}?view=${option}${search}`}
-                aria-current={option === view ? "page" : undefined}
-                className="btn btn-small aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-white"
+                href={filtered({ view: option })}
+                current={option === view}
               >
                 {label}
-              </Link>
+              </FilterLink>
             ))}
           </nav>
           <form action={base} className="flex gap-2">
+            {agent && <input type="hidden" name="agent" value={agent} />}
             <input type="hidden" name="view" value={view} />
             <input
               key={q}
@@ -93,8 +123,8 @@ async function AgentOps({ params, searchParams }: Props) {
         </div>
         {view === "abandoned" && (
           <p className="mt-4 max-w-prose text-sm text-soft">
-            The customer left before the answer was done, or didn’t answer a
-            card within 30 minutes.
+            They left before the answer was done, or didn’t answer a card within
+            30 minutes.
           </p>
         )}
         {conversations.length === 0 ? (
@@ -122,10 +152,30 @@ async function AgentOps({ params, searchParams }: Props) {
 }
 
 const nothing: Record<ConversationView, string> = {
-  all: `Nobody has asked the assistant anything in the last ${listDays} days.`,
+  all: `Nobody has asked anything in the last ${listDays} days.`,
   problems: `Nothing went wrong in the last ${listDays} days.`,
   abandoned: `Nobody left in the middle in the last ${listDays} days.`,
 };
+
+function FilterLink({
+  href,
+  current,
+  children,
+}: {
+  href: string;
+  current: boolean;
+  children: string;
+}) {
+  return (
+    <Link
+      href={href}
+      aria-current={current ? "page" : undefined}
+      className="btn btn-small aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-white"
+    >
+      {children}
+    </Link>
+  );
+}
 
 function Numbers({ stats }: { stats: TraceStats }) {
   const cost = costPerResolved(stats);
@@ -189,6 +239,7 @@ function Row({
           </span>
         </span>
         <span className="flex flex-wrap gap-1.5">
+          <AgentBadge agent={c.agent} />
           {c.problems > 0 && <ProblemBadge count={c.problems} />}
           <RunBadge status={c.status} />
         </span>
@@ -205,6 +256,8 @@ const toolNames: Record<string, string> = {
   changeBooking: "Change a booking",
   cancelBooking: "Cancel a booking",
   requestRefund: "Ask for a refund",
+  lookUpStore: "Look at the store",
+  createEvent: "Create an event",
 };
 
 function Tools({ tools }: Pick<TraceStats, "tools">) {

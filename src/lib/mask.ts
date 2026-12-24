@@ -22,16 +22,19 @@ const wholeWords = (words: string[], flags: string) =>
       );
 
 /**
- * Takes out of a text what says who a customer is: their own name, and any
- * email address or phone number. It can't recognise what it doesn't know, like
+ * Takes out of a text what says who someone is: their own name, and any email
+ * address or phone number. It can't recognise what it doesn't know, like
  * the name of a friend, so whoever reads the result still has to be trusted.
  */
-export function maskFor(customer: { name: string; storeName: string }) {
-  const full = customer.name.normalize("NFC").trim().replace(/\s+/g, " ");
+export function maskFor(
+  person: { name: string; storeName: string },
+  placeholder = "[customer]",
+) {
+  const full = person.name.normalize("NFC").trim().replace(/\s+/g, " ");
   // A word that's also in the store's name is public there, and hiding it would
   // garble every mention of the store.
   const known = new Set(
-    customer.storeName
+    person.storeName
       .normalize("NFC")
       .toLowerCase()
       .split(/[^\p{L}\p{N}]+/u),
@@ -58,8 +61,8 @@ export function maskFor(customer: { name: string; storeName: string }) {
       .normalize("NFC")
       .replace(email, "[email]")
       .replace(phone, "[phone]");
-    if (long) masked = masked.replace(long, "[customer]");
-    if (short) masked = masked.replace(short, "[customer]");
+    if (long) masked = masked.replace(long, placeholder);
+    if (short) masked = masked.replace(short, placeholder);
     return masked;
   };
 }

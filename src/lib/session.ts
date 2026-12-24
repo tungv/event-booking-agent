@@ -31,9 +31,13 @@ export async function requireUser(returnTo: string): Promise<string> {
 /** For pages. The proxy has already refused outsiders; this doesn't rely on it. */
 export async function requireStaff(slug: string) {
   const context = await getStoreContext(slug);
-  const role = context.membership?.role;
-  if (role !== "owner" && role !== "staff") notFound();
-  return { ...context, isOwner: role === "owner" };
+  const { membership } = context;
+  if (membership?.role !== "owner" && membership?.role !== "staff") notFound();
+  return {
+    ...context,
+    accountId: membership.accountId,
+    isOwner: membership.role === "owner",
+  };
 }
 
 export async function requireOwner(slug: string) {

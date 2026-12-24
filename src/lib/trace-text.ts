@@ -5,12 +5,24 @@ import type {
   Step,
   TraceStats,
 } from "@/data/traces";
+import type { AgentName } from "@/db/schema";
 
 /** What a step holds, as far as it can be trusted to have a shape. */
 type Data = Record<string, unknown>;
 const data = (value: unknown): Data =>
   typeof value === "object" && value !== null ? (value as Data) : {};
 const string = (value: unknown) => (typeof value === "string" ? value : "");
+
+export const agentLabel: Record<AgentName, string> = {
+  support: "Customer assistant",
+  event: "Event assistant",
+};
+
+/** Who an assistant talks to. */
+export const personLabel: Record<AgentName, string> = {
+  support: "Customer",
+  event: "Staff",
+};
 
 export const runLabel: Record<RunStatus, string> = {
   running: "In progress",
@@ -19,7 +31,7 @@ export const runLabel: Record<RunStatus, string> = {
   step_limit: "Ran out of steps",
   token_limit: "Cut short",
   failed: "Failed",
-  left: "Customer left",
+  left: "Left early",
   unconfirmed: "Never confirmed",
   lost: "Never finished",
 };
@@ -31,6 +43,7 @@ export const runHint: Partial<Record<RunStatus, string>> = {
   lost: "The server stopped before the run could end, most likely on its time limit.",
 };
 
+/** What they wrote, also if that was to have a card changed. */
 export const customerText = (step: Step) => string(data(step.output).text);
 export const modelText = (step: Step) => string(data(step.output).text);
 export const modelReasoning = (step: Step) =>
@@ -78,6 +91,12 @@ export function toolSentence(step: Step): string {
       return `${worked ? "Cancelled" : "Tried to cancel"} booking${booking}`;
     case "requestRefund":
       return `${worked ? "Asked" : "Tried to ask"} for a refund of booking${booking}`;
+    case "lookUpStore":
+      return "Looked at the store’s hosts and events";
+    case "createEvent": {
+      const title = string(input.title);
+      return `${worked ? "Created" : "Tried to create"} ${title ? `“${title}”` : "an event"}`;
+    }
     default:
       return `Used ${step.tool || "a tool"}`;
   }
@@ -127,15 +146,19 @@ export const costPerResolved = ({ cost }: Pick<TraceStats, "cost">) =>
 const json = (value: unknown) => JSON.stringify(value) ?? "null";
 const indent = (text: string) => text.replaceAll("\n", "\n    ");
 
-function stepText(step: Step): string {
+function stepText(step: Step, person: string): string {
   const { kind, status, tool, error, durationMs } = step;
   const took = `(${duration(durationMs)})`;
   const problem = error && `\n    ${status}: ${indent(error)}`;
   switch (kind) {
     case "customer":
-      return tool
-        ? `CUSTOMER ${wasApproved(step) ? "confirmed" : "declined"} ${tool}`
-        : `CUSTOMER${wasRetry(step) ? " (tried again)" : ""}: ${indent(customerText(step))}`;
+      if (!tool) {
+        return `${person}${wasRetry(step) ? " (tried again)" : ""}: ${indent(customerText(step))}`;
+      }
+      if (wasApproved(step)) return `${person} confirmed ${tool}`;
+      return customerText(step)
+        ? `${person} asked to change ${tool}: ${indent(customerText(step))}`
+        : `${person} declined ${tool}`;
     case "model": {
       const reasoning = modelReasoning(step);
       const output = data(step.output);
@@ -163,6 +186,8 @@ function stepText(step: Step): string {
 }
 
 export function conversationText(conversation: Conversation): string {
+  const { agent } = conversation;
+  const person = personLabel[agent].toUpperCase();
   const runs = conversation.runs.map((run, index) => {
     const took = run.endedAt
       ? duration(run.endedAt.getTime() - run.startedAt.getTime())
@@ -172,8 +197,8 @@ export function conversationText(conversation: Conversation): string {
       `started ${run.startedAt.toISOString()}, model ${run.model}, release ${run.release || "local"}`,
       ...(run.error ? [`error: ${indent(run.error)}`] : []),
       "",
-      ...run.steps.map((step, at) => `${at + 1}. ${stepText(step)}`),
+      ...run.steps.map((step, at) => `${at + 1}. ${stepText(step, person)}`),
     ].join("\n");
   });
-  return `# Conversation ${conversation.id}\n\n${runs.join("\n\n")}`;
+  return `# Conversation ${conversation.id} with the ${agentLabel[agent].toLowerCase()} (src/agent/${agent}-agent.ts)\n\n${runs.join("\n\n")}`;
 }

@@ -4,9 +4,11 @@ import { type ReactNode, Suspense } from "react";
 import { Blocks } from "@/components/skeleton";
 import { RunBadge } from "@/components/status";
 import { getConversation, type Run, type Step } from "@/data/traces";
+import type { AgentName } from "@/db/schema";
 import { formatDate, formatTime } from "@/lib/format";
 import { requireOwner } from "@/lib/session";
 import {
+  agentLabel,
   cardSummary,
   costOf,
   customerText,
@@ -15,6 +17,7 @@ import {
   firstLine,
   modelReasoning,
   modelText,
+  personLabel,
   runHint,
   tokensOf,
   toolSentence,
@@ -39,7 +42,7 @@ async function Trace({ params }: Pick<Props, "params">) {
   if (!idSchema.safeParse(id).success) notFound();
   const conversation = await getConversation(tenant, id);
   if (!conversation) notFound();
-  const { createdAt, runs } = conversation;
+  const { agent, createdAt, runs } = conversation;
   return (
     <>
       <Link href={`/s/${slug}/admin/agent`} className="link text-sm">
@@ -49,13 +52,13 @@ async function Trace({ params }: Pick<Props, "params">) {
         Conversation
       </h1>
       <p className="mt-2 text-soft">
-        {formatDate(createdAt, store.timezone)},{" "}
+        {agentLabel[agent]} · {formatDate(createdAt, store.timezone)},{" "}
         {formatTime(createdAt, store.timezone)}
       </p>
       <ol className="mt-6 grid gap-5">
         {runs.map((run) => (
           <li key={run.id} className="panel">
-            <RunTrace run={run} timeZone={store.timezone} />
+            <RunTrace run={run} agent={agent} timeZone={store.timezone} />
           </li>
         ))}
       </ol>
@@ -63,7 +66,15 @@ async function Trace({ params }: Pick<Props, "params">) {
   );
 }
 
-function RunTrace({ run, timeZone }: { run: Run; timeZone: string }) {
+function RunTrace({
+  run,
+  agent,
+  timeZone,
+}: {
+  run: Run;
+  agent: AgentName;
+  timeZone: string;
+}) {
   const start = run.startedAt.getTime();
   // Without an end, the last thing that happened is the best there is.
   const end =
@@ -108,6 +119,7 @@ function RunTrace({ run, timeZone }: { run: Run; timeZone: string }) {
           >
             <StepTrace
               step={step}
+              agent={agent}
               offset={(step.startedAt.getTime() - start) / total}
               share={step.durationMs / total}
             />
@@ -128,27 +140,32 @@ function RunTrace({ run, timeZone }: { run: Run; timeZone: string }) {
   );
 }
 
-const who = {
-  customer: "Customer",
-  model: "Assistant",
-  card: "Card",
-  tool: "Tool",
+const who = { model: "Assistant", card: "Card", tool: "Tool" };
+
+/** What the buttons on a card say. */
+const buttons: Record<AgentName, { yes: string; no: string }> = {
+  support: { yes: "Confirm", no: "Don’t do it" },
+  event: { yes: "Create event", no: "Not now" },
 };
 
 function StepTrace({
   step,
+  agent,
   offset,
   share,
 }: {
   step: Step;
+  agent: AgentName;
   offset: number;
   share: number;
 }) {
   return (
     <>
-      <p className="text-sm text-soft">{who[step.kind]}</p>
+      <p className="text-sm text-soft">
+        {step.kind === "customer" ? personLabel[agent] : who[step.kind]}
+      </p>
       <div className="min-w-0">
-        <StepBody step={step} />
+        <StepBody step={step} agent={agent} />
         <Problem step={step} />
         <Behind step={step} />
       </div>
@@ -159,14 +176,13 @@ function StepTrace({
   );
 }
 
-function StepBody({ step }: { step: Step }) {
+function StepBody({ step, agent }: { step: Step; agent: AgentName }) {
   switch (step.kind) {
     case "customer":
-      if (step.tool) {
+      if (step.tool && !customerText(step)) {
+        const { yes, no } = buttons[agent];
         return (
-          <p className="font-medium">
-            {wasApproved(step) ? "Pressed Confirm" : "Pressed Don’t do it"}
-          </p>
+          <p className="font-medium">Pressed {wasApproved(step) ? yes : no}</p>
         );
       }
       return (
@@ -174,6 +190,9 @@ function StepBody({ step }: { step: Step }) {
           <p className="font-medium break-words whitespace-pre-wrap">
             {customerText(step)}
           </p>
+          {step.tool && (
+            <p className="text-sm text-soft">Answered the card with a change</p>
+          )}
           {wasRetry(step) && (
             <p className="text-sm text-soft">Pressed Try again</p>
           )}
@@ -189,7 +208,7 @@ function StepBody({ step }: { step: Step }) {
       );
     case "card":
       return step.status === "ok" ? (
-        <p className="inline-block rounded-lg border-2 border-curtain px-3 py-1.5">
+        <p className="inline-block rounded-lg border-2 border-curtain px-3 py-1.5 break-words whitespace-pre-line">
           {cardSummary(step)}
         </p>
       ) : (

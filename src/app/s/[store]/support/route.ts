@@ -20,12 +20,12 @@ export async function POST(
     ]);
     const customerName = user?.profile.name ?? "";
     const trace = startTrace({
+      agent: "support",
       tenant: context.tenant,
       accountId: context.accountId,
-      customer: { name: customerName, storeName: context.store.name },
+      person: { name: customerName, storeName: context.store.name },
       chatId: id,
-      model:
-        typeof supportModel === "string" ? supportModel : supportModel.modelId,
+      model: supportModel,
       lastMessage: messages.at(-1),
       retry: trigger === "regenerate-message",
       signal: request.signal,

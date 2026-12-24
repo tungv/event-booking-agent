@@ -38,7 +38,7 @@ bun run db:grant-role saigon-supper-club you@example.com owner
 
 Or open a store of your own at `/new`. You'll be its owner.
 
-`bun run test` runs against its own database (`doorlist_test`) in the same Neon project, which it creates the first time. Without a `.env.local` it uses an in-memory Postgres instead. That one runs a single transaction at a time, so it can't catch a race.
+`bun run test` runs against the database `doorlist_test` on a Neon branch of its own, `tests`. `TEST_DATABASE_URL` points there, and `vercel env pull` writes it. Without a `.env.local` the tests use an in-memory Postgres instead. That one runs a single transaction at a time, so it can't catch a race.
 
 ## Design mode
 
@@ -139,9 +139,11 @@ Vercel runs `bun run db:migrate` before every build ([vercel.json](vercel.json))
 
 So a migration runs on a copy of the real data in the preview, and on production once it's merged. Neon branches are never merged back: the same files run again.
 
-**Setting it up.** In Vercel, open Storage, then the Neon database, then its connection to this project. Under "Create database branch for deployment", tick **Preview** and leave Production alone. `PRODUCTION_DATABASE_HOST` has to be set for Production and Preview: it's the host in production's `DATABASE_URL_UNPOOLED`.
+**Setting it up.** In Vercel, open Storage, then the Neon database, then its connection to this project. Under "Create database branch for deployment", tick **Preview** and leave Production alone. It can only be ticked while "Require Active Resource Before Deploy" is on. `PRODUCTION_DATABASE_HOST` has to be set for Production and Preview: it's the host in production's `DATABASE_URL_UNPOOLED`.
 
-**The guard.** If a preview has no branch of its own, Vercel gives it production's URLs. [src/db/migrations.ts](src/db/migrations.ts) compares hosts and stops that build before it changes anything.
+**The guard.** If a preview has no branch of its own, Vercel gives it production's URLs. [src/db/migrations.ts](src/db/migrations.ts) compares hosts and stops that build before it changes anything. It also stops a build that's connected to another database than `neondb`.
+
+**One database on main.** Neon copies all of main's databases into a preview's branch, and may connect the preview to the wrong one. So don't create a second one on main. The tests have a branch called `tests`, with only `doorlist_test` on it. To make it again: create a branch from main that's never deleted, drop `neondb` on it, create `doorlist_test`, and save its connection string in Vercel as `TEST_DATABASE_URL` for Development.
 
 When you add a migration:
 
@@ -195,7 +197,7 @@ bun run eval --model minimax/minimax-m3.1-flash,openai/gpt-5-mini
 bun run eval --check-judge              # is the judge right about known answers?
 ```
 
-Every trial gets its own store in the `doorlist_test` database, with dates relative to today. A scripted customer talks to the real agent, and answers the real confirmation cards. Scenarios are in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety.
+Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer talks to the real agent, and answers the real confirmation cards. Scenarios are in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety.
 
 - **The database decides.** A check compares all of the customer's bookings with what they should be, so an extra or wrong booking fails no matter how good the reply sounds.
 - **Text checks** cover what has to be said, like the price or that a session is sold out.
@@ -212,7 +214,7 @@ The evals call the agent directly. They don't cover the chat route or the chat w
 ## Known limits
 
 - Local development and production share one database and one image store.
-- Neon deletes a preview's branch when its last deployment in Vercel is deleted, not when the pull request is merged. The Free plan has room for 10 branches, so delete old ones by hand.
+- Neon deletes a preview's branch when its last deployment in Vercel is deleted, not when the pull request is merged. The Free plan has room for 10 branches, including `main` and `tests`, so delete old ones by hand.
 - Clerk runs on development keys. Production keys need a domain of your own.
 - Nothing sends email. People see changes to their bookings in the app.
 - Images go through a server action, so an upload is limited to 4 MB.

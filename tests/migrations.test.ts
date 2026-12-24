@@ -5,12 +5,12 @@ const production = "ep-calm-sea-123.ap-southeast-1.aws.neon.tech";
 const branch = "ep-new-leaf-456.ap-southeast-1.aws.neon.tech";
 
 /** What a build gets when it's connected to this host. */
-function build(environment: string, host: string) {
+function build(environment: string, host: string, database = "neondb") {
   return {
     VERCEL_ENV: environment,
     PRODUCTION_DATABASE_HOST: production,
-    DATABASE_URL: `postgresql://owner:secret@${host.replace(".", "-pooler.")}/neondb?sslmode=require`,
-    DATABASE_URL_UNPOOLED: `postgresql://owner:secret@${host}/neondb?sslmode=require`,
+    DATABASE_URL: `postgresql://owner:secret@${host.replace(".", "-pooler.")}/${database}?sslmode=require`,
+    DATABASE_URL_UNPOOLED: `postgresql://owner:secret@${host}/${database}?sslmode=require`,
   };
 }
 
@@ -41,6 +41,19 @@ describe("where a build may migrate", () => {
     expect(() => migrationUrl({ ...own, DATABASE_URL_UNPOOLED })).toThrow(
       "production database",
     );
+  });
+
+  test("a build stops when Neon gives it another database of the branch", () => {
+    for (const env of [
+      build("preview", branch, "doorlist_test"),
+      build("production", production, "doorlist_test"),
+      {
+        ...build("preview", branch),
+        DATABASE_URL: build("preview", branch, "doorlist_test").DATABASE_URL,
+      },
+    ]) {
+      expect(() => migrationUrl(env)).toThrow('"doorlist_test"');
+    }
   });
 
   test("production stops when the host it's compared with is out of date", () => {

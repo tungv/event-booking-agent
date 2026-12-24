@@ -1,5 +1,8 @@
 type Env = Record<string, string | undefined>;
 
+/** The app's database. A Neon branch can have others next to it. */
+const appDatabase = "neondb";
+
 /**
  * The database that migrations run against.
  *
@@ -32,6 +35,15 @@ export function migrationUrl(env: Env): string {
       "DATABASE_URL and DATABASE_URL_UNPOOLED are different databases, so nothing was migrated.",
     );
   }
+  // When main has several databases, Neon may give a preview the wrong one.
+  for (const name of ["DATABASE_URL_UNPOOLED", "DATABASE_URL"]) {
+    const database = parse(env, name).pathname.slice(1);
+    if (database !== appDatabase) {
+      throw new Error(
+        `${name} is for the database "${database}" instead of "${appDatabase}", so nothing was migrated. See Deployments in README.md.`,
+      );
+    }
+  }
   return url;
 }
 
@@ -41,12 +53,16 @@ function required(env: Env, name: string): string {
   return value;
 }
 
-/** Neon's pooled host is the direct one with "-pooler" after its first part. */
-function hostOf(env: Env, name: string): string {
+function parse(env: Env, name: string): URL {
   const url = required(env, name);
-  // Not `new URL`: its error repeats the text, and that has the password in it.
+  // Not only `new URL`: its error repeats the text, and that has the password in it.
   if (!URL.canParse(url)) throw new Error(`${name} is not a valid URL.`);
-  return new URL(url).hostname.replace(/^([^.]+)-pooler\./, "$1.");
+  return new URL(url);
+}
+
+/** Neon's pooled host is the direct one with "-pooler" after its first part. */
+export function hostOf(env: Env, name: string): string {
+  return parse(env, name).hostname.replace(/^([^.]+)-pooler\./, "$1.");
 }
 
 type Migration = { hash: string; folderMillis: number };

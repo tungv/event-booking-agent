@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { areaOf, mayEnter } from "@/lib/areas";
 import { buildIcs } from "@/lib/calendar";
 import { formatMoney, slugify, toMinor } from "@/lib/format";
-import { continueDates, dateAt, repeatDates, toRule } from "@/lib/repeat";
+import {
+  bookableUntil,
+  continueDates,
+  dateAt,
+  datesUntil,
+  repeatDates,
+  toRule,
+} from "@/lib/repeat";
 import { search } from "@/lib/search";
 import {
   fromLocalInput,
@@ -91,6 +98,20 @@ describe("dates that repeat", () => {
     expect(
       continueDates(endOfMonth, 2, toRule("2027-02-27", "date"), 2),
     ).toEqual({ same: false, dates: ["2027-02-27", "2027-03-27"] });
+  });
+
+  test("without an end, they go on until what can be booked", () => {
+    expect(bookableUntil("2027-01-08")).toBe("2027-04-08");
+    expect(bookableUntil("2027-11-30")).toBe("2028-02-29");
+    const rule = toRule("2027-01-08", "week");
+    expect(datesUntil(rule, "2027-01-22")).toEqual([
+      "2027-01-08",
+      "2027-01-15",
+      "2027-01-22",
+    ]);
+    expect(datesUntil(rule, "2027-01-28", 2)).toEqual(["2027-01-22"]);
+    expect(datesUntil(rule, "2027-01-28", 3)).toEqual([]);
+    expect(datesUntil(rule, "2027-01-07")).toEqual([]);
   });
 
   test("the days of the week are part of the rule", () => {

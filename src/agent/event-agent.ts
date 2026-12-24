@@ -22,6 +22,9 @@ import type { PublicStore } from "@/data/stores";
 import { DomainError } from "@/db/errors";
 import { formatMoney, formatSession, seats, toMinor } from "@/lib/format";
 import {
+  bookableUntil,
+  datesUntil,
+  monthsAhead,
   mostDates,
   type Repeat,
   repeatDates,
@@ -29,7 +32,7 @@ import {
   toRule,
   weekdayOf,
 } from "@/lib/repeat";
-import { toLocalInput } from "@/lib/time";
+import { today, toLocalInput } from "@/lib/time";
 import { eventForm, newSessionForm } from "@/lib/validation";
 
 type Context = {
@@ -83,6 +86,12 @@ const repeat = z.object({
     .min(1)
     .optional()
     .describe("How many dates in total, if they said that and not until when"),
+  endless: z
+    .boolean()
+    .optional()
+    .describe(
+      "True only if they said that it has no end. Then leave out until and times",
+    ),
 });
 
 // Limits are only described here. The form's own rules check them, in `read`.
@@ -151,18 +160,24 @@ type Repeats = z.output<typeof repeat>;
 const daysOf = ({ on = [] }: Repeats) =>
   on.map((name) => weekdays.indexOf(name));
 
-/** When a session starts, on every date it's on. */
-function startsOf({
-  startsAt,
-  repeat,
-}: z.output<typeof draft>["sessions"][number]): string[] {
+/** When a session starts, on every date it's on. Without an end, on the first ones. */
+function startsOf(
+  { startsAt, repeat }: z.output<typeof draft>["sessions"][number],
+  timeZone: string,
+): string[] {
   // The form's rules refuse a date that doesn't exist. It would never end here.
   if (!repeat || Number.isNaN(Date.parse(`${startsAt}Z`))) return [startsAt];
-  const { every, until, times } = repeat;
-  if (!until && !times) {
+  const { every, until, times, endless } = repeat;
+  if (!until && !times && !endless) {
     throw new DomainError(
       "INVALID",
-      "It has to stop repeating at some point. Set until or times, and ask them if they haven't said.",
+      "Set until or times, or endless if it never stops. Ask them if they haven't said.",
+    );
+  }
+  if ((until || times) && endless) {
+    throw new DomainError(
+      "INVALID",
+      "It can't both stop and be endless. Set until or times, or endless.",
     );
   }
   const [from, time] = startsAt.split("T");
@@ -171,6 +186,14 @@ function startsOf({
   let first = from;
   while (days.length > 0 && !days.includes(weekdayOf(first))) {
     first = new Date(Date.parse(first) + day).toISOString().slice(0, 10);
+  }
+  if (endless) {
+    // The same dates that the series will start with.
+    const soon = datesUntil(
+      toRule(first, every, days),
+      bookableUntil(today(timeZone)),
+    );
+    return (soon.length > 0 ? soon : [first]).map((date) => `${date}T${time}`);
   }
   // One too many, so that `read` can tell.
   const dates = repeatDates(first, every, mostDates + 1, days)
@@ -216,7 +239,7 @@ export function createEventAgent(
     });
     const groups = input.sessions.map((session) => ({
       ...session,
-      starts: startsOf(session),
+      starts: startsOf(session, store.timezone),
     }));
     if (groups.flatMap(({ starts }) => starts).length > mostDates) {
       throw new DomainError(
@@ -236,18 +259,19 @@ export function createEventAgent(
         // What repeats is saved as a series, so staff can change it as one.
         const [firstDate, startTime] = starts[0].split("T");
         const saved: SessionValues[] | SeriesValues[] =
-          repeat && starts.length > 1
+          repeat && (starts.length > 1 || repeat.endless)
             ? [
                 {
                   ...toRule(firstDate, repeat.every, daysOf(repeat)),
                   startTime,
                   minutes,
                   capacity: seats,
-                  times: starts.length,
+                  times: repeat.endless ? null : starts.length,
                 },
               ]
             : dates;
-        return { every: repeat?.every, dates, saved };
+        const endless = repeat?.endless ?? false;
+        return { every: repeat?.every, endless, dates, saved };
       })
       .sort((a, b) => +a.dates[0].startsAt - +b.dates[0].startsAt);
     const known = await listHosts(tenant);
@@ -282,13 +306,17 @@ export function createEventAgent(
     `${formatMoney(priceMinor, store.currency)}${priceMinor ? " per seat" : ""}`;
 
   /** Counts and names what's really saved, so a wrong rule shows. */
-  function describeDates({ every, dates }: Event["sessions"][number]): string {
+  function describeDates({
+    every,
+    endless,
+    dates,
+  }: Event["sessions"][number]): string {
     const at = (index: number) => {
       const session = dates.at(index) ?? dates[0];
       return formatSession(session, store.timezone);
     };
     const each = seats(dates[0].capacity);
-    if (!every || dates.length <= mostListed) {
+    if (!every || (!endless && dates.length <= mostListed)) {
       return dates.map((_, index) => `${at(index)}, ${each}`).join("\n");
     }
     const days = new Set(
@@ -298,8 +326,16 @@ export function createEventAgent(
     );
     const names = weekdays.filter((_, index) => days.has(index));
     const weekly = every === "week" || every === "fortnight";
+    const often = `${repeats[every]}${weekly ? ` on ${new Intl.ListFormat("en").format(names)}` : ""}`;
+    if (endless) {
+      return [
+        `${often}, without an end: ${each} each`,
+        `First: ${at(0)}`,
+        `Customers can book up to ${monthsAhead} months ahead`,
+      ].join("\n");
+    }
     return [
-      `${repeats[every]}${weekly ? ` on ${new Intl.ListFormat("en").format(names)}` : ""}: ${dates.length} dates, ${each} each`,
+      `${often}: ${dates.length} dates, ${each} each`,
       `First: ${at(0)}`,
       `Last: ${at(-1)}`,
     ].join("\n");
@@ -352,7 +388,7 @@ The next four weeks: ${calendar(sent[0] ?? new Date(), store.timezone)}.
 How to work:
 - Start with lookUpStore. It has the hosts, and what the store's other events are like.
 - Never guess the price, and for each date never guess the start time, the length or the number of seats. If something of that is missing, ask for all of it in one short message. You can suggest what their other events have, but let them decide.
-- For something that repeats, use repeat, and the app works out the dates. An event can have ${mostDates} dates. If it has to stop earlier because of that, say so.
+- For something that repeats, use repeat, and the app works out the dates. An event can have ${mostDates} dates. If it has to stop earlier because of that, say so. Something can also repeat without an end: customers can then book ${monthsAhead} months ahead, and the app adds new dates by itself.
 - A date, a place and hosts are optional. If they don't have one yet, leave it empty. It can be added later.
 - Write the title, summary and description yourself, in the language of the store's other events. Guests rely on them, so every fact has to come from what you were told. Don't add what people will do step by step, what's served, taught or included, what to bring, or who it's for. If you were told little, write one or two sentences.
 - The event's page shows the date, time, price, seats, place and hosts next to the text, and they can change later. So leave them out of the text, and don't mention what's still open.

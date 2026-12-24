@@ -100,6 +100,8 @@ const event = z.strictObject({
         repeat: z.enum(seriesRepeat.enumValues).default("week"),
         /** Besides the day of its first session. Sunday is 0. */
         weekdays: z.array(z.int().min(0).max(6)).default([]),
+        /** Nothing adds more sessions here, so list the ones to see. */
+        endless: z.boolean().default(false),
       }),
     )
     .default({}),
@@ -378,10 +380,15 @@ export function expand(
         const [date, startTime] = toLocalInput(startsAt, timeZone).split("T");
         let row = series.get(name);
         if (!row) {
-          const { repeat = "week", weekdays } = details.series[name] ?? {};
+          const {
+            repeat = "week",
+            weekdays,
+            endless,
+          } = details.series[name] ?? {};
           const id = idFor(eventId, "series", name);
           const rule = toRule(date, repeat, weekdays);
-          row = { id, storeId, eventId, ...rule, startTime, ...slot, times: 0 };
+          const when = { ...rule, startTime, ...slot, endless };
+          row = { id, storeId, eventId, ...when, times: 0 };
           series.set(name, row);
           rows.series.push(row);
         }

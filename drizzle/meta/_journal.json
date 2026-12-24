@@ -71,6 +71,27 @@
       "when": 1798134214078,
       "tag": "0009_agent_name",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798134854916,
+      "tag": "0010_scheduler_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798134855184,
+      "tag": "0011_endless_series",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798134855443,
+      "tag": "0012_scheduler_rules",
+      "breakpoints": true
     }
   ]
 }

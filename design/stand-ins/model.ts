@@ -17,6 +17,7 @@
  *   "ask"                                               asks a question
  *   "weekly", "publish", "free", "no date"              an event like that
  *   "two years"                                         weekly, with 104 dates
+ *   "endless"                                           weekly, without an end
  *   anything else                                       an event with one date
  *   a number, as the answer to a card                   changes the seats to it
  */
@@ -192,7 +193,11 @@ function planEvent({ text, results, refusal, wants }: Reading): Step {
               startsAt: `${new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)}T19:00`,
               minutes: 120,
               seats: Number(seats ?? 12),
-              repeat: times > 1 ? { every: "week", times } : undefined,
+              repeat: wants(/endless/)
+                ? { every: "week", endless: true }
+                : times > 1
+                  ? { every: "week", times }
+                  : undefined,
             },
           ],
       publish: wants(/publish/),

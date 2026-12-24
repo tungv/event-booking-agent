@@ -196,11 +196,13 @@ export function SessionFields({
             >
               <CheckboxIndicator />
             </Checkbox>
-            {series.later === 0
-              ? "Add more sessions to its series"
-              : series.later === 1
-                ? "Also change the later session it repeats on"
-                : `Also change the ${series.later} later sessions it repeats on`}
+            {series.endless
+              ? "Also change all later sessions it repeats on"
+              : series.later === 0
+                ? "Add more sessions to its series"
+                : series.later === 1
+                  ? "Also change the later session it repeats on"
+                  : `Also change the ${series.later} later sessions it repeats on`}
           </label>
           <p className="text-[0.8125rem] text-soft">
             {later

@@ -29,13 +29,15 @@ import {
 import { tags } from "@/lib/cache-tags";
 import { formatDate, seats } from "@/lib/format";
 import {
+  bookableUntil,
   continueDates,
   dateAt,
+  datesUntil,
   mostDates,
   type Rule,
   repeatDates,
 } from "@/lib/repeat";
-import { fromLocalInput } from "@/lib/time";
+import { fromLocalInput, today } from "@/lib/time";
 
 type StoreTenant = Tenant & { storeId: string };
 
@@ -221,11 +223,18 @@ export type SessionValues = { startsAt: Date; endsAt: Date; capacity: number };
 /** What the sessions of a series have in common, besides the day they're on. */
 type Slot = { startTime: string; minutes: number; capacity: number };
 
-/** `times` is how many sessions it makes, and `startTime` is like "19:00". */
-export type SeriesValues = Rule & Slot & { times: number };
+/**
+ * `startTime` is like "19:00", and `times` is how many sessions it makes. With null
+ * it has no end: it gets the ones that can be booked by now, and more every day.
+ */
+export type SeriesValues = Rule & Slot & { times: number | null };
 
 /** Dates and times are where the store is, so clock changes don't move them. */
-function sessionOn(date: string, slot: Slot, timeZone: string): SessionValues {
+export function sessionOn(
+  date: string,
+  slot: Slot,
+  timeZone: string,
+): SessionValues {
   const startsAt = fromLocalInput(`${date}T${slot.startTime}`, timeZone);
   const endsAt = new Date(startsAt.getTime() + slot.minutes * 60_000);
   return { startsAt, endsAt, capacity: slot.capacity };
@@ -258,19 +267,30 @@ async function insertSessions(
   }
   const timeZone = await timeZoneOf(tx, storeId);
   const { firstDate, repeat, times, weekdays } = values;
+  let dates = repeatDates(firstDate, repeat, times ?? 1, weekdays);
+  if (times === null) {
+    const soon = datesUntil(values, bookableUntil(today(timeZone)));
+    // It can start later than that. Then its first date is there already.
+    if (soon.length > 0) dates = soon;
+  }
   const [series] = await tx
     .insert(eventSeries)
-    .values({ ...ids, ...values })
+    .values({
+      ...ids,
+      ...values,
+      times: dates.length,
+      endless: times === null,
+    })
     .returning({ id: eventSeries.id });
   await tx.insert(eventSessions).values(
-    repeatDates(firstDate, repeat, times, weekdays).map((date, n) => ({
+    dates.map((date, n) => ({
       ...ids,
       ...sessionOn(date, values, timeZone),
       seriesId: series.id,
       seriesIndex: n + 1,
     })),
   );
-  return times;
+  return dates.length;
 }
 
 /** With its first sessions and series, if there are any. Saves everything or nothing. */
@@ -451,7 +471,8 @@ export async function updateSession(
 /**
  * Changes a session and the later ones in its series. `firstDate` is the new date
  * of this one, and `times` counts from it. `planned` is how many there were from
- * here on when they decided this, and more than that adds the others.
+ * here on when they decided this, and more than that adds the others. Without an
+ * end, it adds the ones that can be booked by now.
  *
  * Bookings belong to a session, so they move along with it. Sessions that were
  * cancelled or detached stay as they are, and keep their place in the series.
@@ -462,7 +483,7 @@ export async function updateSession(
 export async function updateSeries(
   tenant: StoreTenant,
   sessionId: string,
-  { planned, ...values }: SeriesValues & { planned: number },
+  { planned, times, ...values }: SeriesValues & { planned: number },
 ): Promise<{ saved: number; added: number; movedBookings: number }> {
   return withTenant(tenant, async (tx) => {
     const session = await takeSession(tx, tenant, sessionId);
@@ -481,13 +502,13 @@ export async function updateSeries(
         "This series has changed since you opened it. Reload the page to see how it is now.",
       );
     }
-    if (values.times < planned) {
+    if (times !== null && times < planned) {
       throw new DomainError(
         "SERIES_TOO_SHORT",
         `There are ${planned} sessions from this one on. Cancel the ones you don't want.`,
       );
     }
-    if (values.times > Math.max(planned, mostDates)) {
+    if (times !== null && times > Math.max(planned, mostDates)) {
       throw new DomainError(
         "SERIES_TOO_LONG",
         `A series can go on for at most ${mostDates} sessions at a time.`,
@@ -495,7 +516,17 @@ export async function updateSeries(
     }
 
     const timeZone = await timeZoneOf(tx, tenant.storeId);
-    const { same, dates } = continueDates(series, index, values, values.times);
+    const { same, dates: all } = continueDates(
+      series,
+      index,
+      values,
+      times ?? planned + mostDates,
+    );
+    const until = bookableUntil(today(timeZone));
+    const dates =
+      times === null
+        ? all.filter((date, n) => n < planned || date <= until)
+        : all;
     const wanted = dates.map((date) => sessionOn(date, values, timeZone));
     const following = await tx
       .select()
@@ -538,7 +569,8 @@ export async function updateSeries(
     const plan = {
       ...values,
       firstDate: same ? series.firstDate : values.firstDate,
-      times: offset + values.times,
+      times: offset + dates.length,
+      endless: times === null,
     };
     let seriesId = series.id;
     const ids = { storeId: tenant.storeId, eventId };
@@ -561,7 +593,7 @@ export async function updateSeries(
         );
       await tx
         .update(eventSeries)
-        .set({ times: index - 1 })
+        .set({ times: index - 1, endless: false })
         .where(eq(eventSeries.id, series.id));
     } else {
       await tx
@@ -598,8 +630,9 @@ export async function updateSeries(
 }
 
 /**
- * With `later`, also cancels the sessions after it in the same series. Detached
- * ones stay, because they're no longer part of what repeats.
+ * With `later`, also cancels the sessions after it in the same series, and ends
+ * the series if it had no end. Detached ones stay, because they're no longer part
+ * of what repeats.
  */
 export async function cancelSession(
   tenant: StoreTenant,
@@ -610,11 +643,12 @@ export async function cancelSession(
     const session = await takeSession(tx, tenant, sessionId);
     const { seriesId, seriesIndex, detached } = session;
     const one = eq(eventSessions.id, session.id);
+    const ends = later && seriesId && seriesIndex && !detached;
     const rows = await tx
       .update(eventSessions)
       .set({ status: "cancelled" })
       .where(
-        later && seriesId && seriesIndex && !detached
+        ends
           ? or(
               one,
               and(
@@ -627,6 +661,13 @@ export async function cancelSession(
       )
       .returning({ id: eventSessions.id });
     if (rows.length === 0) throw notFound();
+    if (ends) {
+      // Or the daily job would add them again.
+      await tx
+        .update(eventSeries)
+        .set({ endless: false })
+        .where(eq(eventSeries.id, seriesId));
+    }
     const ids = rows.map(({ id }) => id);
     return {
       sessions: ids.length,

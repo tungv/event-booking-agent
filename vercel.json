@@ -6,5 +6,11 @@
   "functions": {
     "src/app/s/*/support/route.ts": { "supportsCancellation": true },
     "src/app/s/*/admin/assistant/route.ts": { "supportsCancellation": true }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/extend-series",
+      "schedule": "0 18 * * *"
+    }
+  ]
 }

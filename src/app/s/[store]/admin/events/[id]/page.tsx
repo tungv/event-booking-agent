@@ -157,6 +157,131 @@ function Sessions({
   store: PublicStore;
   locked: boolean;
 }) {
+  const now = new Date();
+  const isPast = (session: StaffEvent["sessions"][number]) =>
+    session.endsAt < now;
+  // Out of the way, because something that repeats leaves many of them behind.
+  const past = event.sessions.filter(isPast);
+
+  const row = (session: StaffEvent["sessions"][number]) => {
+    const cancelled = session.status === "cancelled";
+    const minutes =
+      (session.endsAt.getTime() - session.startsAt.getTime()) / 60_000;
+    const { series, detached } = session;
+    const index = session.seriesIndex ?? 0;
+    const after = event.sessions.filter(
+      (other) =>
+        series !== null &&
+        other.seriesId === series.id &&
+        other.status === "scheduled" &&
+        (other.seriesIndex ?? 0) > index,
+    );
+    const later = after.filter((other) => !other.detached).length;
+    const kept = after.length - later;
+    const follows = series && !detached && session.startsAt > now;
+    return (
+      <li key={session.id} className="panel">
+        <details>
+          <summary className="flex flex-wrap items-baseline gap-x-4 px-4 py-3">
+            <span
+              className={`mr-auto font-medium ${cancelled ? "text-soft line-through" : ""}`}
+            >
+              {formatSession(session, store.timezone)}
+            </span>
+            {series && (
+              <span className="order-last w-full text-[0.8125rem] text-soft">
+                {`${repeats[series.repeat]}, ${series.endless ? `session ${index}` : `${index} of ${series.times}`}${detached ? ". Changed on its own" : ""}`}
+              </span>
+            )}
+            <span className="text-sm text-soft tabular-nums">
+              {cancelled
+                ? "Cancelled"
+                : `${session.seatsTaken} of ${session.capacity} booked`}
+            </span>
+          </summary>
+          {!cancelled && !locked && (
+            <div className="grid gap-4 border-t border-line p-4">
+              <ActionForm
+                action={updateSessionAction.bind(null, store.slug, session.id)}
+                className="grid gap-4"
+              >
+                {/* Starts over when someone else moves the session. */}
+                <SessionFields
+                  key={JSON.stringify([
+                    session.startsAt,
+                    minutes,
+                    session.capacity,
+                    detached,
+                    series,
+                    later,
+                  ])}
+                  timeZone={store.timezone}
+                  startsAt={toLocalInput(session.startsAt, store.timezone)}
+                  duration={minutes}
+                  capacity={session.capacity}
+                  series={follows ? { ...series, index, later } : undefined}
+                />
+                {detached && !cancelled && (
+                  <p className="text-[0.8125rem] text-soft">
+                    This session was changed on its own, so changes to its
+                    series skip it.
+                  </p>
+                )}
+                <SubmitButton
+                  className="btn btn-small justify-self-start"
+                  pending="Saving…"
+                >
+                  Save session
+                </SubmitButton>
+              </ActionForm>
+              <div>
+                <ConfirmForm
+                  small
+                  action={cancelSessionAction.bind(
+                    null,
+                    store.slug,
+                    session.id,
+                  )}
+                  trigger="Cancel session"
+                  title="Cancel this session?"
+                  description={`Its ${session.seatsTaken} booked seats are cancelled too. Other sessions stay open.`}
+                  confirm="Cancel the session"
+                  dismiss="Keep the session"
+                >
+                  {(later > 0 || series?.endless) && !detached && (
+                    <div className="grid gap-1.5">
+                      <CheckField name="later">
+                        {series?.endless
+                          ? "Also cancel all later sessions, and stop repeating"
+                          : later === 1
+                            ? "Also cancel the later session it repeats on"
+                            : `Also cancel the ${later} later sessions it repeats on`}
+                      </CheckField>
+                      {kept > 0 && (
+                        <p className="text-[0.8125rem] text-soft">
+                          {kept === 1
+                            ? "The one that was changed on its own stays open."
+                            : `The ${kept} that were changed on their own stay open.`}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  <TextArea
+                    name="reason"
+                    label="Reason"
+                    hint="Shown on every cancelled booking."
+                    maxLength={300}
+                    rows={2}
+                  />
+                </ConfirmForm>
+              </div>
+            </div>
+          )}
+        </details>
+      </li>
+    );
+  };
+
   return (
     <section aria-labelledby="sessions">
       <h2 id="sessions" className="font-display text-xl font-semibold">
@@ -165,132 +290,20 @@ function Sessions({
       <p className="mt-1 text-soft">Times are in {store.timezone}.</p>
       {/* One that repeats can add a year of them. The margin fits their outlines. */}
       <ul className="-mx-1 mt-3 grid max-h-160 gap-3 overflow-y-auto p-1">
-        {event.sessions.map((session) => {
-          const cancelled = session.status === "cancelled";
-          const minutes =
-            (session.endsAt.getTime() - session.startsAt.getTime()) / 60_000;
-          const { series, detached } = session;
-          const index = session.seriesIndex ?? 0;
-          const after = event.sessions.filter(
-            (other) =>
-              series !== null &&
-              other.seriesId === series.id &&
-              other.status === "scheduled" &&
-              (other.seriesIndex ?? 0) > index,
-          );
-          const later = after.filter((other) => !other.detached).length;
-          const kept = after.length - later;
-          const follows = series && !detached && session.startsAt > new Date();
-          return (
-            <li key={session.id} className="panel">
-              <details>
-                <summary className="flex flex-wrap items-baseline gap-x-4 px-4 py-3">
-                  <span
-                    className={`mr-auto font-medium ${cancelled ? "text-soft line-through" : ""}`}
-                  >
-                    {formatSession(session, store.timezone)}
-                  </span>
-                  {series && (
-                    <span className="order-last w-full text-[0.8125rem] text-soft">
-                      {`${repeats[series.repeat]}, ${index} of ${series.times}${detached ? ". Changed on its own" : ""}`}
-                    </span>
-                  )}
-                  <span className="text-sm text-soft tabular-nums">
-                    {cancelled
-                      ? "Cancelled"
-                      : `${session.seatsTaken} of ${session.capacity} booked`}
-                  </span>
-                </summary>
-                {!cancelled && !locked && (
-                  <div className="grid gap-4 border-t border-line p-4">
-                    <ActionForm
-                      action={updateSessionAction.bind(
-                        null,
-                        store.slug,
-                        session.id,
-                      )}
-                      className="grid gap-4"
-                    >
-                      {/* Starts over when someone else moves the session. */}
-                      <SessionFields
-                        key={JSON.stringify([
-                          session.startsAt,
-                          minutes,
-                          session.capacity,
-                          detached,
-                          series,
-                          later,
-                        ])}
-                        timeZone={store.timezone}
-                        startsAt={toLocalInput(
-                          session.startsAt,
-                          store.timezone,
-                        )}
-                        duration={minutes}
-                        capacity={session.capacity}
-                        series={
-                          follows ? { ...series, index, later } : undefined
-                        }
-                      />
-                      {detached && !cancelled && (
-                        <p className="text-[0.8125rem] text-soft">
-                          This session was changed on its own, so changes to its
-                          series skip it.
-                        </p>
-                      )}
-                      <SubmitButton
-                        className="btn btn-small justify-self-start"
-                        pending="Saving…"
-                      >
-                        Save session
-                      </SubmitButton>
-                    </ActionForm>
-                    <div>
-                      <ConfirmForm
-                        small
-                        action={cancelSessionAction.bind(
-                          null,
-                          store.slug,
-                          session.id,
-                        )}
-                        trigger="Cancel session"
-                        title="Cancel this session?"
-                        description={`Its ${session.seatsTaken} booked seats are cancelled too. Other sessions stay open.`}
-                        confirm="Cancel the session"
-                        dismiss="Keep the session"
-                      >
-                        {later > 0 && !detached && (
-                          <div className="grid gap-1.5">
-                            <CheckField name="later">
-                              {later === 1
-                                ? "Also cancel the later session it repeats on"
-                                : `Also cancel the ${later} later sessions it repeats on`}
-                            </CheckField>
-                            {kept > 0 && (
-                              <p className="text-[0.8125rem] text-soft">
-                                {kept === 1
-                                  ? "The one that was changed on its own stays open."
-                                  : `The ${kept} that were changed on their own stay open.`}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        <TextArea
-                          name="reason"
-                          label="Reason"
-                          hint="Shown on every cancelled booking."
-                          maxLength={300}
-                          rows={2}
-                        />
-                      </ConfirmForm>
-                    </div>
-                  </div>
-                )}
-              </details>
-            </li>
-          );
-        })}
+        {event.sessions.filter((session) => !isPast(session)).map(row)}
       </ul>
+      {past.length > 0 && (
+        <details className="mt-3">
+          <summary className="text-sm text-soft">
+            {past.length === 1
+              ? "1 past session"
+              : `${past.length} past sessions`}
+          </summary>
+          <ul className="-mx-1 mt-2 grid max-h-160 gap-3 overflow-y-auto p-1">
+            {past.toReversed().map(row)}
+          </ul>
+        </details>
+      )}
       {!locked && (
         <ActionForm
           action={addSessionAction.bind(null, store.slug, event.id)}

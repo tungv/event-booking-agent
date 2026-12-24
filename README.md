@@ -38,7 +38,68 @@ bun run db:grant-role saigon-supper-club you@example.com owner
 
 Or open a store of your own at `/new`. You'll be its owner.
 
-`bun run test` runs against its own database (`doorlist_test`) in the same Neon project, which it creates the first time.
+`bun run test` runs against its own database (`doorlist_test`) in the same Neon project, which it creates the first time. Without a `.env.local` it uses an in-memory Postgres instead. That one runs a single transaction at a time, so it can't catch a race.
+
+## Design mode
+
+```sh
+bun run design
+```
+
+Runs the app with no accounts, no network and no data to be careful with. It needs `bun install` and nothing else: no Vercel project, no `.env.local`. It's meant for working on how things look, above all for coding agents in a VM or container ([design/Dockerfile](design/Dockerfile)).
+
+**Be anyone.** You start as the owner. Add `?as=customer` to any address to become someone else, and `?as=nobody` to sign out. It sticks until you change it. Any name works, and one that no store knows is a newcomer.
+
+**Put the data in any state.** The app shows what's in `design/current.json`. Edit that file and reload the page. It describes the stores and everything in them. What you leave out is filled in, and `[]` means none:
+
+```json
+{
+  "stores": [
+    {
+      "events": [
+        { "title": "Sold out and free", "price": 0, "sessions": [{ "left": 0 }] },
+        {
+          "title": "Refund declined, two days after",
+          "sessions": [
+            {
+              "starts": "-2d",
+              "bookings": [
+                { "status": "cancelled", "payment": "refund_declined", "seats": 3 }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+[design/state.ts](design/state.ts) describes everything it can say. A mistake in it is explained on every page until it's fixed.
+
+```sh
+bun run design pages               # every page there is to see, and the person to see it as
+bun run design use everything      # start over from a file in design/states, or any other .ts or .json file
+```
+
+`everything` has each booking status with each payment status before, during and after a session. The others are `demo`, `empty` and `new-store`. To keep a state, copy `design/current.json` to `design/states` under a name of your own. Git ignores `design/current.json` itself, so every checkout has its own, and it's still there after a restart.
+
+Saving the file replaces all data, including what you did in the app since. The app never writes to it. The address of a page stays the same when only its data changes.
+
+For anything else there's SQL, which skips the rules about what may change into what:
+
+```sh
+bun run design sql "update bookings set status = 'rejected', payment_status = 'paid'"
+bun run design db slow 5000        # loading states; take the screenshot before the page has loaded
+bun run design db down             # errors; press Escape to close the Next.js overlay
+bun run design db ok
+```
+
+The assistant follows fixed rules instead of using a model. "book", "move", "cancel" and "refund" lead to a confirmation card, and "error" fails. See [design/stand-ins/model.ts](design/stand-ins/model.ts).
+
+**What's real.** Postgres is ([PGlite](https://pglite.dev), in memory, with the migrations from `drizzle/`), so policies, triggers and constraints treat what you do in the app as they always do. Clerk, Vercel Blob, Google Fonts and the model are replaced by the files in [design/stand-ins](design/stand-ins). Only the bundler of `next dev` knows about those, and only when `bun run design` started it. The app has no switch that turns authentication off.
+
+**What you can't see here** is Clerk's own sign-in form and account menu.
 
 ## How it works
 
@@ -63,7 +124,7 @@ Policies decide which rows someone can touch. Triggers decide which changes they
 
 - **Cached and prerendered:** stores and events, with `"use cache"`, tagged per store and refreshed with `updateTag`.
 - **Streamed on each request:** seats left, and anything about the person signed in.
-- **Forms** are native `<form action={serverAction}>` elements with native inputs. UI SDK adds what HTML doesn't have: confirmation dialogs, the calendar menu, the seat stepper, the time zone picker, image drop, toasts and the chat sheet.
+- **Forms** are native `<form action={serverAction}>` elements with native inputs. UI SDK adds what HTML doesn't have: confirmation dialogs, the date and time pickers, the calendar menu, the seat stepper, the time zone picker, image drop, toasts and the chat sheet.
 - **The time zone map** is drawn from [src/lib/time-zone-map.json](src/lib/time-zone-map.json). `bun scripts/time-zone-map.ts` makes that file, and only needs to run again when time zones change.
 
 ### Deployments

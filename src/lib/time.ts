@@ -38,6 +38,11 @@ export function toLocalInput(date: Date, timeZone: string): string {
   return shifted.toISOString().slice(0, 16);
 }
 
+/** The date it is in `timeZone`, like "2027-01-08". */
+export function today(timeZone: string): string {
+  return toLocalInput(new Date(), timeZone).slice(0, 10);
+}
+
 export function isTimeZone(value: string): boolean {
   try {
     new Intl.DateTimeFormat("en", { timeZone: value });

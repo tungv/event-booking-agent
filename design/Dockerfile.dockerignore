@@ -1,0 +1,10 @@
+# Secrets never belong in an image, and design mode has no use for them.
+.env*
+.git
+.next
+.cache
+.vercel
+evals/results
+node_modules
+# A container starts with the demo state.
+design/current.json

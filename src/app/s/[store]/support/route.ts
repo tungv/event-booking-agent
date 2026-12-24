@@ -1,7 +1,8 @@
 import { createAgentUIStreamResponse } from "ai";
 import { after } from "next/server";
 import { z } from "zod";
-import { agentModel, createSupportAgent } from "@/agent/support-agent";
+import { supportModel } from "@/agent/model";
+import { createSupportAgent } from "@/agent/support-agent";
 import { type AgentTrace, startTrace } from "@/agent/trace";
 import { DomainError } from "@/db/errors";
 import { currentProfile, requireAccount } from "@/lib/session";
@@ -47,13 +48,13 @@ export async function POST(
     ]);
     const { messages, id, trigger } = parsed.data;
     const customerName = user?.profile.name ?? "";
-    const model = agentModel();
     const started = startTrace({
       tenant: context.tenant,
       accountId: context.accountId,
       customer: { name: customerName, storeName: context.store.name },
       chatId: id,
-      model,
+      model:
+        typeof supportModel === "string" ? supportModel : supportModel.modelId,
       lastMessage: messages.at(-1),
       retry: trigger === "regenerate-message",
       signal: request.signal,
@@ -62,7 +63,11 @@ export async function POST(
     // Runs when the response ends, and also when it's cut off or never starts.
     after(() => started.close());
     return await createAgentUIStreamResponse({
-      agent: createSupportAgent({ ...context, customerName }, model, started),
+      agent: createSupportAgent(
+        { ...context, customerName },
+        supportModel,
+        started,
+      ),
       uiMessages: messages,
       abortSignal: request.signal,
       onError: (error) => {

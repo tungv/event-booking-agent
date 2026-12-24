@@ -4,13 +4,9 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ConfirmForm } from "@/components/confirm-form";
 import { EventFields } from "@/components/event-fields";
-import {
-  ActionForm,
-  SubmitButton,
-  TextArea,
-  TextField,
-} from "@/components/form";
+import { ActionForm, SubmitButton, TextArea } from "@/components/form";
 import { MediaInput } from "@/components/media-input";
+import { SessionFields } from "@/components/session-fields";
 import { Blocks } from "@/components/skeleton";
 import { EventBadge } from "@/components/status";
 import { getEventForStaff } from "@/data/events";
@@ -18,7 +14,7 @@ import { listHosts } from "@/data/hosts";
 import type { PublicStore } from "@/data/stores";
 import { formatSession, toMajor } from "@/lib/format";
 import { requireStaff } from "@/lib/session";
-import { toLocalInput } from "@/lib/time";
+import { today, toLocalInput } from "@/lib/time";
 import { id as idSchema } from "@/lib/validation";
 import {
   addSessionAction,
@@ -146,45 +142,6 @@ async function EditEvent({ params }: Pick<Props, "params">) {
   );
 }
 
-function SessionFields({
-  startsAt,
-  duration,
-  capacity,
-}: {
-  startsAt?: string;
-  duration: number;
-  capacity: number;
-}) {
-  return (
-    <div className="grid grid-cols-2 gap-4">
-      <TextField
-        name="startsAt"
-        label="Starts"
-        type="datetime-local"
-        defaultValue={startsAt}
-        required
-        className="col-span-2"
-      />
-      <TextField
-        name="duration"
-        label="Minutes"
-        type="number"
-        min={5}
-        defaultValue={duration}
-        required
-      />
-      <TextField
-        name="capacity"
-        label="Seats"
-        type="number"
-        min={1}
-        defaultValue={capacity}
-        required
-      />
-    </div>
-  );
-}
-
 function Sessions({
   event,
   store,
@@ -230,7 +187,10 @@ function Sessions({
                       )}
                       className="grid gap-4"
                     >
+                      {/* Starts over when someone else moves the session. */}
                       <SessionFields
+                        key={`${session.startsAt.toISOString()} ${minutes}`}
+                        timeZone={store.timezone}
                         startsAt={toLocalInput(
                           session.startsAt,
                           store.timezone,
@@ -281,7 +241,12 @@ function Sessions({
           className="panel mt-3 grid gap-4 p-4"
         >
           <h3 className="font-semibold">Add a session</h3>
-          <SessionFields duration={120} capacity={12} />
+          {/* Starts over, empty, after each session. */}
+          <SessionFields
+            key={event.sessions.length}
+            timeZone={store.timezone}
+            min={today(store.timezone)}
+          />
           <SubmitButton
             className="btn btn-small justify-self-start"
             pending="Adding…"

@@ -2,12 +2,13 @@ import "server-only";
 import { type Agent, createAgentUIStreamResponse, type ToolSet } from "ai";
 import { z } from "zod";
 import { tooBusy } from "@/agent/busy";
-import type { AgentTrace } from "@/agent/trace";
+import { type AgentTrace, confirms } from "@/agent/trace";
 import { DomainError } from "@/db/errors";
 
 const maxBytes = 200_000;
+const maxMessages = 80;
 const body = z.object({
-  messages: z.array(z.unknown()).min(1).max(80),
+  messages: z.array(z.unknown()).min(1),
   // These only label the trace, so a strange one is no reason to turn it away.
   id: z
     .string()
@@ -29,28 +30,35 @@ export async function respond<TOOLS extends ToolSet>(
     chat: Chat,
   ) => Promise<{ agent: Agent<never, TOOLS>; trace?: AgentTrace }>,
 ): Promise<Response> {
-  if (!process.env.TOOL_APPROVAL_SECRET) {
-    console.error("TOOL_APPROVAL_SECRET is not set");
-    return Response.json({ error: "Not configured." }, { status: 500 });
-  }
   const text = await request.text();
-  const parsed = body.safeParse(
-    text.length <= maxBytes ? safeJson(text) : undefined,
-  );
+  const parsed = body.safeParse(safeJson(text));
   if (!parsed.success) {
     return Response.json(
-      { error: "This conversation is too long. Start a new one." },
+      { error: "That isn't a conversation." },
       { status: 400 },
     );
   }
+  const { messages } = parsed.data;
   let trace: AgentTrace | undefined;
   try {
     const started = await start(parsed.data);
     trace = started.trace;
+    // Only now, or nobody would find out that these conversations got stuck.
+    if (text.length > maxBytes || messages.length > maxMessages) {
+      throw new DomainError(
+        "TOO_LONG",
+        "This conversation is too long. Start a new one.",
+      );
+    }
+    if (!process.env.TOOL_APPROVAL_SECRET) {
+      throw new Error("TOOL_APPROVAL_SECRET is not set");
+    }
     return await createAgentUIStreamResponse({
       agent: started.agent,
-      uiMessages: parsed.data.messages,
-      abortSignal: request.signal,
+      uiMessages: messages,
+      // Stops when the person has left, except for what they just confirmed.
+      // Pressing Confirm and closing the page has to do what the card said.
+      abortSignal: confirms(messages.at(-1)) ? undefined : request.signal,
       onError: (error) => {
         trace?.error(error);
         console.error(error);
@@ -62,7 +70,8 @@ export async function respond<TOOLS extends ToolSet>(
   } catch (error) {
     trace?.error(error);
     if (error instanceof DomainError) {
-      return Response.json({ error: error.message }, { status: 401 });
+      const status = error.code === "TOO_LONG" ? 400 : 401;
+      return Response.json({ error: error.message }, { status });
     }
     throw error;
   }

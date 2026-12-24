@@ -6,8 +6,13 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { createAgentUIStream, readUIMessageStream, type UIMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Client } from "pg";
+import { respond } from "@/agent/respond";
 import { createSupportAgent } from "@/agent/support-agent";
-import { describe as describeError, startTrace } from "@/agent/trace";
+import {
+  type AgentTrace,
+  describe as describeError,
+  startTrace,
+} from "@/agent/trace";
 import {
   getConversation,
   getTraceStats,
@@ -204,6 +209,45 @@ async function request(
   return last?.role === "assistant"
     ? [...messages.slice(0, -1), latest]
     : [...messages, latest];
+}
+
+/** The same through what the route handler uses, for a customer who's gone. */
+async function requestAndLeave(
+  chatId: string,
+  messages: UIMessage[],
+  script: MockLanguageModelV4,
+  how: "abort" | "disconnect" = "abort",
+) {
+  const customer = { ...world.customer, store: world.store, chatId };
+  const browser = new AbortController();
+  const { signal } = browser;
+  let trace: AgentTrace | undefined;
+  const response = await respond(
+    new Request("http://localhost/support", {
+      method: "POST",
+      body: JSON.stringify({ id: chatId, messages }),
+      signal,
+    }),
+    async (chat) => {
+      trace = startTrace({
+        tenant: customer.tenant,
+        accountId: customer.accountId,
+        customer: {
+          name: customer.customerName,
+          storeName: customer.store.name,
+        },
+        chatId: chat.id,
+        model: "scripted",
+        lastMessage: chat.messages.at(-1),
+        signal,
+      });
+      return { agent: createSupportAgent(customer, script, trace), trace };
+    },
+  );
+  if (how === "abort") browser.abort();
+  await response.body?.cancel();
+  await trace?.close();
+  return response;
 }
 
 /** The conversation as the owner sees it. */
@@ -412,6 +456,58 @@ describe("a trace", () => {
     }
   });
 
+  test("does what was confirmed, also when they leave right after", async () => {
+    // Other tests book in this store too.
+    const booked = async () =>
+      (await world.bookings()).filter(({ event }) => event === "wheel").length;
+    for (const how of ["abort", "disconnect"] as const) {
+      const opening = `Confirm and ${how}`;
+      const chat = `confirm-${how}`;
+      const before = await booked();
+      const asked = await request(
+        chat,
+        [says(opening)],
+        model({
+          tool: "bookSeats",
+          input: { sessionId: world.sessionId("wheel", 0), seats: 1 },
+        }),
+      );
+      await requestAndLeave(
+        chat,
+        answer(asked, true),
+        model({ say: "You're booked." }),
+        how,
+      );
+      expect(await booked()).toBe(before + 1);
+      const { runs } = await read(opening);
+      expect(runs.map((run) => run.status)).toEqual(["waiting", "left"]);
+      expect(outline(runs[1]).slice(0, 2)).toEqual([
+        "customer bookSeats ok",
+        "tool bookSeats ok",
+      ]);
+    }
+  });
+
+  test("stops answering a customer who left", async () => {
+    const script = model({ hang: true });
+    await requestAndLeave("gone", [says("Never mind")], script);
+    const { runs } = await read("Never mind");
+    expect(runs.map((run) => run.status)).toEqual(["left"]);
+  });
+
+  test("keeps a conversation that was too long to answer", async () => {
+    const opening = "Message number one";
+    const long = Array.from({ length: 81 }, () => says(opening));
+    const script = model({ say: "Unused" });
+    const response = await requestAndLeave("long", long, script);
+    expect(response.status).toBe(400);
+    expect(script.doStreamCalls).toHaveLength(0);
+    const { runs } = await read(opening);
+    expect(runs).toMatchObject([
+      { status: "failed", error: expect.stringContaining("is too long") },
+    ]);
+  });
+
   test("shows a run that was killed as lost", async () => {
     const opening = "The server vanished";
     await request("killed", [says(opening)], model({ say: "Hi." }), {
@@ -588,6 +684,84 @@ test("the list and the numbers point at what went wrong", async () => {
       times: 1,
       conversationId: problems[0].id,
     }),
+  ]);
+}, 20_000);
+
+test("finds the conversations that customers walked away from", async () => {
+  const shop = await createWorld();
+  worlds.push(shop.store.id);
+  const card = () =>
+    model({
+      tool: "bookSeats",
+      input: { sessionId: shop.sessionId("wheel", 0), seats: 1 },
+    });
+  const ask = (chat: string, script: MockLanguageModelV4, leaves = false) =>
+    request(chat, [says(chat)], script, {
+      at: shop,
+      onMessage: () => (leaves ? "leave" : undefined),
+    });
+  await ask("Answered", model({ say: "Great." }));
+  await ask("Left", model({ hang: true }), true);
+  // Someone whose connection dropped, and who tried again.
+  await ask("Came back", model({ hang: true }), true);
+  await ask("Came back", model({ say: "Welcome back." }));
+  // Who got what they confirmed didn't walk away from anything.
+  const confirmed = await ask("Left happy", card());
+  await request("Left happy", answer(confirmed, true), model({ hang: true }), {
+    at: shop,
+    onMessage: (message) =>
+      message.parts.some((part) => part.type === "text") ? "leave" : undefined,
+  });
+  const ignored = await ask("Ignored the card", card());
+  await ask("Still deciding", card());
+
+  const { rows } = await owner.query(
+    "select created_by from stores where id = $1",
+    [shop.store.id],
+  );
+  const boss = { storeId: shop.store.id, userId: rows[0].created_by };
+  const abandoned = async () =>
+    (await listConversations(boss, { view: "abandoned" })).map((c) => [
+      c.opening,
+      c.status,
+    ]);
+  expect(await abandoned()).toEqual([["Left", "left"]]);
+  const [happy] = await listConversations(boss, { search: "Left happy" });
+  expect(happy.status).toBe("left");
+
+  await owner.query(
+    `update agent_runs r set started_at = r.started_at - interval '31 minutes',
+       ended_at = r.ended_at - interval '31 minutes'
+     from agent_conversations c
+     where c.id = r.conversation_id and c.store_id = $1 and c.chat_id = $2`,
+    [shop.store.id, "Ignored the card"],
+  );
+  expect(await abandoned()).toEqual([
+    ["Left", "left"],
+    ["Ignored the card", "unconfirmed"],
+  ]);
+  const stats = await getTraceStats(boss, 7);
+  // Leaving isn't a fault of the assistant.
+  expect(stats).toMatchObject({
+    conversations: 6,
+    withProblems: 0,
+    abandoned: 2,
+  });
+  expect(stats.endings).toContainEqual({ status: "unconfirmed", runs: 1 });
+
+  // The page was still open, and they pressed Confirm after all.
+  await request(
+    "Ignored the card",
+    answer(ignored, true),
+    model({ say: "You're booked." }),
+    { at: shop },
+  );
+  expect(await abandoned()).toEqual([["Left", "left"]]);
+  const [{ id }] = await listConversations(boss, { search: "Ignored" });
+  const conversation = await getConversation(boss, id);
+  expect(conversation?.runs.map((run) => run.status)).toEqual([
+    "waiting",
+    "answered",
   ]);
 }, 20_000);
 

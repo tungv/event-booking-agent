@@ -89,7 +89,7 @@ test("leads from the numbers to the error behind them", async () => {
   expect((await call("list_stores")).text).toContain(slug);
 
   const overview = (await call("trace_overview", { store: slug })).text;
-  expect(overview).toContain("1 conversations, 1 with a problem");
+  expect(overview).toContain("1 conversations, 1 with a problem, 0 abandoned.");
   expect(overview).toContain("| 1 | failed | tool searchEvents | Error: the");
   expect(overview).toContain("| abc123 | test/model |");
   expect(overview).toContain("| 2050 | 75% | US$0.00012 |");
@@ -105,6 +105,34 @@ test("leads from the numbers to the error behind them", async () => {
   expect(text).toContain("2000 tokens in (1500 cached), 50 out, US$0.00012");
   // Who the customer is doesn't help to fix anything.
   expect(text).not.toContain("Casey");
+});
+
+test("finds the conversations that a customer left", async () => {
+  const { tenant, accountId } = other.customer;
+  const id = crypto.randomUUID();
+  await startRun(
+    tenant,
+    { accountId, chatId: "left" },
+    { id, model: "test/model", release: "abc123", startedAt: at(-1) },
+    [
+      {
+        kind: "customer",
+        position: 0,
+        startedAt: at(-1),
+        output: { text: "Never mind" },
+      },
+    ],
+  );
+  await endRun(tenant, id, { status: "left", error: "" });
+  const store = other.store.slug;
+  const abandoned = await call("list_conversations", {
+    store,
+    view: "abandoned",
+  });
+  expect(abandoned.text).toContain("| left | 1 | 0 | Never mind |");
+  expect(abandoned.text).not.toContain("A secret");
+  const problems = await call("list_conversations", { store });
+  expect(problems.text).not.toContain("Never mind");
 });
 
 test("keeps customers from talking to the coding agent", async () => {

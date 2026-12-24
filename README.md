@@ -176,7 +176,9 @@ Every request to the customers' assistant is recorded in Postgres: a **conversat
 [src/agent/trace.ts](src/agent/trace.ts) plugs into the AI SDK's telemetry and adds what that can't see:
 
 - **Hidden faults.** The model only hears "that failed on our side", and to the AI SDK that's a tool that worked. The trace keeps the real error. A step is *failed* when something broke, and *refused* when a rule did its job, like no seats left.
-- **Runs that were cut off.** Someone who closes the page leaves a run that says so. If the server is killed, the steps up to then are saved, and the run shows as never finished after 5 minutes.
+- **Requests that were turned away.** A conversation that got too long to answer is a failed run too. Only a request that can't be tied to a customer isn't recorded, like one from someone who has signed out.
+- **Runs that were cut off.** Someone who closes the page leaves a run that says so, and the assistant stops. Vercel only tells the function because [vercel.json](vercel.json) asks for it. What they had just confirmed is still done. If the server is killed, the steps up to then are saved, and the run shows as never finished after 5 minutes.
+- **Conversations that were abandoned.** The customer left before the answer was done, or didn't answer a card within 30 minutes. It isn't saved but worked out from the runs, so it no longer counts once they come back. Someone who left right after confirming got what they wanted, so that doesn't count either. Nor does a customer who never replied to a question in plain text: that looks the same as one who was satisfied.
 - **Only what happened here.** The browser sends the whole history with each request and could have changed it. A trace takes the newest message from it and nothing else.
 - **What it cost.** Each answer keeps what AI Gateway billed for it, and how much of its input came from a cache. AgentOps divides the cost of all conversations by those that ended with an answer, so a cheaper model that solves less doesn't look better. Conversations from before this was recorded are left out, and so are models outside AI Gateway.
 
@@ -192,7 +194,7 @@ The server writes traces as the customer. Policies let people add to their own r
 
 The staff's assistant isn't traced. Owners would be reading what their staff type, and nothing tells staff so.
 
-**For people:** AgentOps in the back office, at `/s/[store]/admin/agent`.
+**For people:** AgentOps in the back office, at `/s/[store]/admin/agent`. It lists all conversations, those with a problem, or the abandoned ones.
 
 **For coding agents:** [.mcp.json](.mcp.json) starts [scripts/trace-mcp.ts](scripts/trace-mcp.ts), an MCP server that can only read. It uses the database in `.env.local`, which has the production traces too. Ask something like "find out why bookings fail at saigon-supper-club, and reproduce it as an eval". Customers wrote part of what it returns, so it marks everything as data. Read what an agent wants to do next all the same.
 

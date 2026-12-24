@@ -126,8 +126,10 @@ export const roleForm = z.object({
   role: z.enum(["owner", "staff", "customer"]),
 });
 export const bookingView = z.enum(bookingViews).catch("review");
+export const conversationViews = ["all", "problems", "abandoned"] as const;
+export type ConversationView = (typeof conversationViews)[number];
 export const traceFilter = z.object({
-  view: z.enum(["all", "problems"]).catch("all"),
+  view: z.enum(conversationViews).catch("all"),
   q: z.string().trim().max(200).catch(""),
 });
 export const id = z.uuid("That link doesn't look right.");

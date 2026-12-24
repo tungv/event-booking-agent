@@ -56,6 +56,7 @@ const run: Record<RunStatus, keyof typeof tones> = {
   token_limit: "fault",
   failed: "fault",
   left: "gone",
+  unconfirmed: "gone",
   lost: "fault",
 };
 

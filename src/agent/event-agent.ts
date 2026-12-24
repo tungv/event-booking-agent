@@ -11,12 +11,24 @@ import { z } from "zod";
 import { createGuard } from "@/agent/guard";
 import { cached, withContext } from "@/agent/history";
 import { eventModel } from "@/agent/model";
-import { createEvent, listEventsForStaff } from "@/data/events";
+import {
+  createEvent,
+  listEventsForStaff,
+  type SeriesValues,
+  type SessionValues,
+} from "@/data/events";
 import { listHosts } from "@/data/hosts";
 import type { PublicStore } from "@/data/stores";
 import { DomainError } from "@/db/errors";
 import { formatMoney, formatSession, seats, toMinor } from "@/lib/format";
-import { type Repeat, repeatDates, repeats, weekdayOf } from "@/lib/repeat";
+import {
+  mostDates,
+  type Repeat,
+  repeatDates,
+  repeats,
+  toRule,
+  weekdayOf,
+} from "@/lib/repeat";
 import { toLocalInput } from "@/lib/time";
 import { eventForm, newSessionForm } from "@/lib/validation";
 
@@ -35,8 +47,6 @@ type Context = {
 const minute = 60_000;
 const day = 24 * 60 * minute;
 
-/** More than two years of weekly sessions. */
-const mostDates = 120;
 /** Up to here the card lists every date. More of them are summed up. */
 const mostListed = 8;
 
@@ -136,6 +146,11 @@ function check<T extends z.ZodType>(
   throw new DomainError("INVALID", `${what ?? path.join(".")}: ${message}`);
 }
 
+type Repeats = z.output<typeof repeat>;
+
+const daysOf = ({ on = [] }: Repeats) =>
+  on.map((name) => weekdays.indexOf(name));
+
 /** When a session starts, on every date it's on. */
 function startsOf({
   startsAt,
@@ -143,7 +158,7 @@ function startsOf({
 }: z.output<typeof draft>["sessions"][number]): string[] {
   // The form's rules refuse a date that doesn't exist. It would never end here.
   if (!repeat || Number.isNaN(Date.parse(`${startsAt}Z`))) return [startsAt];
-  const { every, on = [], until, times } = repeat;
+  const { every, until, times } = repeat;
   if (!until && !times) {
     throw new DomainError(
       "INVALID",
@@ -151,7 +166,7 @@ function startsOf({
     );
   }
   const [from, time] = startsAt.split("T");
-  const days = on.map((name) => weekdays.indexOf(name));
+  const days = daysOf(repeat);
   // "Every Monday from 1 January" doesn't have to start on a Monday.
   let first = from;
   while (days.length > 0 && !days.includes(weekdayOf(first))) {
@@ -224,16 +239,30 @@ export function createEventAgent(
       );
     }
     const sessions = groups
-      .map(({ starts, minutes, seats, repeat }) => ({
-        every: repeat?.every,
-        dates: starts.map((startsAt) =>
+      .map(({ starts, minutes, seats, repeat }) => {
+        const dates = starts.map((startsAt) =>
           check(
             newSessionForm(store.timezone),
             { startsAt, duration: minutes, capacity: seats },
             `The session on ${startsAt}`,
           ),
-        ),
-      }))
+        );
+        // What repeats is saved as a series, so staff can change it as one.
+        const [firstDate, startTime] = starts[0].split("T");
+        const saved: SessionValues[] | SeriesValues[] =
+          repeat && starts.length > 1
+            ? [
+                {
+                  ...toRule(firstDate, repeat.every, daysOf(repeat)),
+                  startTime,
+                  minutes,
+                  capacity: seats,
+                  times: starts.length,
+                },
+              ]
+            : dates;
+        return { every: repeat?.every, dates, saved };
+      })
       .sort((a, b) => +a.dates[0].startsAt - +b.dates[0].startsAt);
     const known = await listHosts(tenant);
     const hosts = [...new Set(input.hostIds ?? [])].map((id) => {
@@ -258,7 +287,9 @@ export function createEventAgent(
       { ...tenant, rehearse },
       event.values,
       event.hosts.map(({ id }) => id),
-      event.sessions.flatMap(({ dates }) => dates),
+      event.sessions.flatMap<SessionValues | SeriesValues>(
+        ({ saved }) => saved,
+      ),
     );
 
   const perSeat = (priceMinor: number) =>

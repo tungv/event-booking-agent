@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { bookingViews, staffIntents } from "@/data/bookings-shared";
 import { slugify } from "./format";
+import { mostBooked, mostDates, type Repeat, repeats } from "./repeat";
 import { fromLocalInput, isTimeZone } from "./time";
 
 export const currencies = [
@@ -89,6 +90,26 @@ export const newSessionForm = (timeZone: string) =>
     message: "Pick a time in the future.",
   });
 
+const repeat = z.enum(
+  Object.keys(repeats) as Repeat[],
+  "Pick how often it repeats.",
+);
+const times = z.coerce.number("Enter a number.").int("Use a whole number.");
+export const repeatForm = z.object({
+  repeat,
+  times: times
+    .min(2, "At least 2 sessions.")
+    .max(mostDates, `At most ${mostDates} sessions at a time.`),
+});
+/** For a series there already is, which decides how many sessions it can have. */
+export const seriesForm = z.object({
+  repeat,
+  times,
+  planned: z.coerce.number().int(),
+});
+/** Sent once for each day. */
+export const weekdays = z.array(z.coerce.number().int().min(0).max(6));
+
 export const hostForm = z.object({
   name: line("Name", 80),
   title: optional(80),
@@ -101,26 +122,34 @@ const seatCount = z.coerce
   .min(1, "Book at least 1 seat.")
   .max(20, "Book at most 20 seats at once.");
 const sessionId = z.uuid("Choose a session.");
+/** Sent once for each date. */
+export const sessionIds = z
+  .array(sessionId)
+  .min(1, "Choose a session.")
+  .max(mostBooked, `Book at most ${mostBooked} dates at once.`);
 
-export const bookingForm = z.object({
-  sessionId,
-  seats: seatCount,
-  note: optional(500),
-});
+export const bookingForm = z.object({ seats: seatCount, note: optional(500) });
 export const changeForm = z.object({ sessionId, seats: seatCount });
+const checkbox = z
+  .literal("on")
+  .optional()
+  .transform((value) => value === "on");
 export const cancelForm = z.object({
   reason: optional(300),
-  requestRefund: z
-    .literal("on")
-    .optional()
-    .transform((value) => value === "on"),
+  requestRefund: checkbox,
+  later: checkbox,
 });
 export const refundForm = z.object({ reason: optional(300) });
 export const reasonForm = z.object({ reason: optional(300) });
+export const cancelSessionForm = z.object({
+  reason: optional(300),
+  later: checkbox,
+});
 
 export const staffBookingForm = z.object({
   intent: z.enum(staffIntents),
   reason: optional(300),
+  later: checkbox,
 });
 export const roleForm = z.object({
   role: z.enum(["owner", "staff", "customer"]),

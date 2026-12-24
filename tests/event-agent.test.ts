@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { ModelMessage } from "ai";
 import { createEventAgent } from "@/agent/event-agent";
+import { getEventForStaff, listEventsForStaff } from "@/data/events";
 import { scriptedModel } from "../evals/scripted";
 import { createWorld, destroyWorlds, type World } from "../evals/world";
 
@@ -152,6 +153,44 @@ describe("an event that repeats", () => {
     expect(
       sessions.every((s) => new Date(`${s.startsAt}Z`).getUTCDay() === 1),
     ).toBe(true);
+  });
+
+  test("can be changed as one afterwards, but single dates can't", async () => {
+    const input = {
+      ...valid(),
+      sessions: [
+        { startsAt: "2083-01-02T10:00", minutes: 60, seats: 8 },
+        {
+          ...mondays,
+          repeat: { every: "week", on: ["Monday", "Thursday"], times: 5 },
+        },
+        { ...mondays, repeat: { every: "day", times: 1 } },
+      ],
+    };
+    const { confirm } = await ask(input);
+    expect(await confirm()).toBe(1);
+    const { tenant } = world.staff;
+    const all = await listEventsForStaff(tenant);
+    const id = all.find(({ title }) => title === input.title)?.id ?? "";
+    const { sessions = [] } = (await getEventForStaff(tenant, id)) ?? {};
+    expect(sessions.map((session) => session.seriesIndex)).toEqual([
+      null,
+      null,
+      1,
+      2,
+      3,
+      4,
+      5,
+    ]);
+    expect(sessions[2].series).toMatchObject({
+      repeat: "week",
+      weekdays: [1, 4],
+      firstDate: "2083-01-04",
+      startTime: "18:00:00",
+      minutes: 300,
+      capacity: 3000,
+      times: 5,
+    });
   });
 
   test("lists the dates when there are only a few", async () => {

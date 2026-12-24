@@ -1,7 +1,12 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { ConfirmForm } from "@/components/confirm-form";
-import { ActionForm, SubmitButton, TextArea } from "@/components/form";
+import {
+  ActionForm,
+  CheckField,
+  SubmitButton,
+  TextArea,
+} from "@/components/form";
 import { Blocks } from "@/components/skeleton";
 import { BookingBadges } from "@/components/status";
 import {
@@ -75,7 +80,20 @@ async function BookingQueue({ params, searchParams }: Props) {
         <ul className="mt-5 grid gap-4">
           {bookings.map((booking) => (
             <li key={booking.id} className="panel p-5">
-              <BookingRow booking={booking} store={store} />
+              <BookingRow
+                booking={booking}
+                store={store}
+                // The ones that resolveBooking changes along with it.
+                later={bookings.some(
+                  (other) =>
+                    booking.groupId !== null &&
+                    other.groupId === booking.groupId &&
+                    other.accountId === booking.accountId &&
+                    other.status === booking.status &&
+                    other.paymentStatus === booking.paymentStatus &&
+                    other.startsAt > booking.startsAt,
+                )}
+              />
             </li>
           ))}
         </ul>
@@ -87,9 +105,12 @@ async function BookingQueue({ params, searchParams }: Props) {
 function BookingRow({
   booking,
   store,
+  later,
 }: {
   booking: Booking;
   store: PublicStore;
+  /** Whether they booked later dates with it that need the same decision. */
+  later: boolean;
 }) {
   const action = resolveBookingAction.bind(null, store.slug, booking.id);
   const open = booking.status === "pending" || booking.status === "confirmed";
@@ -97,6 +118,11 @@ function BookingRow({
   const unpaid = open && booking.paymentStatus === "unpaid";
   const refund = booking.paymentStatus === "refund_requested";
   const customer = booking.customerName || booking.customerEmail || "Customer";
+  const andLater = later && (
+    <CheckField name="later">
+      Same for the later dates they booked with it
+    </CheckField>
+  );
   return (
     <>
       <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
@@ -133,7 +159,10 @@ function BookingRow({
       {(open || refund) && (
         <div className="mt-4 flex flex-wrap items-start gap-2">
           {(pending || unpaid || refund) && (
-            <ActionForm action={action} className="flex flex-wrap gap-2">
+            <ActionForm
+              action={action}
+              className="flex flex-wrap items-center gap-2"
+            >
               {pending && (
                 <SubmitButton
                   name="intent"
@@ -161,6 +190,7 @@ function BookingRow({
                   Approve refund
                 </SubmitButton>
               )}
+              {andLater}
             </ActionForm>
           )}
           {open && (
@@ -177,6 +207,7 @@ function BookingRow({
               }
               confirm={pending ? "Decline booking" : "Yes, cancel it"}
             >
+              {andLater}
               <TextArea
                 name="reason"
                 label="Reason"
@@ -196,7 +227,9 @@ function BookingRow({
               description={`${customer} keeps the booking’s cancellation, but not the ${formatMoney(booking.totalMinor, store.currency)}.`}
               confirm="Decline refund"
               dismiss="Go back"
-            />
+            >
+              {andLater}
+            </ConfirmForm>
           )}
         </div>
       )}

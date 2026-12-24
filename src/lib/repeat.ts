@@ -8,7 +8,21 @@ export const repeats = {
 } as const;
 export type Repeat = keyof typeof repeats;
 
+/** More than two years of weekly sessions. Nobody can add more at once. */
+export const mostDates = 120;
+/** A year of weekly sessions. Nobody can book more at once. */
+export const mostBooked = 52;
+
 const day = 24 * 60 * 60 * 1000;
+
+/** What decides the dates of a series. */
+export type Rule = {
+  /** Like "2027-01-08". */
+  firstDate: string;
+  repeat: Repeat;
+  /** For weekly ones, every day it's on. Sunday is 0. */
+  weekdays: number[];
+};
 
 /** The day of the week of a date like "2027-01-08". Sunday is 0. */
 export const weekdayOf = (date: string) => new Date(date).getUTCDay();
@@ -35,6 +49,51 @@ export function repeatDates(
           repeat === "day" ? [0, 1, 2, 3, 4, 5, 6] : weekdays,
         );
   return dates.map((date) => new Date(date).toISOString().slice(0, 10));
+}
+
+/** The same dates always make the same rule, so that two can be compared. */
+export function toRule(
+  firstDate: string,
+  repeat: Repeat,
+  /** Besides the day of `firstDate`. Only weekly ones use them. */
+  weekdays: number[] = [],
+): Rule {
+  const weekly = repeat === "week" || repeat === "fortnight";
+  const days = new Set([weekdayOf(firstDate), ...weekdays]);
+  return {
+    firstDate,
+    repeat,
+    weekdays: weekly ? [...days].sort((a, b) => a - b) : [],
+  };
+}
+
+/** The date of a session in a series, counting from 1. */
+export const dateAt = ({ firstDate, repeat, weekdays }: Rule, index: number) =>
+  repeatDates(firstDate, repeat, index, weekdays)[index - 1];
+
+/**
+ * The dates of a series from session `index` on, if `wanted` is the rule from
+ * there. Also says whether that's just the rule it already had. Then they still
+ * count from its first date: after 31 January and 28 February comes 31 March.
+ */
+export function continueDates(
+  current: Rule,
+  index: number,
+  wanted: Rule,
+  times: number,
+): { same: boolean; dates: string[] } {
+  const same =
+    wanted.repeat === current.repeat &&
+    wanted.firstDate === dateAt(current, index) &&
+    String(wanted.weekdays) === String(current.weekdays);
+  const { firstDate, repeat, weekdays } = same ? current : wanted;
+  const before = same ? index - 1 : 0;
+  return {
+    same,
+    dates: repeatDates(firstDate, repeat, before + times, weekdays).slice(
+      before,
+    ),
+  };
 }
 
 function weekly(

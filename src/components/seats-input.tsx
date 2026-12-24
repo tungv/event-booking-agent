@@ -8,6 +8,7 @@ import {
   NumberInputGroup,
   NumberInputIncrement,
 } from "@ui-sdk/react/number-input";
+import { useState } from "react";
 import { FieldNote } from "./form";
 
 export function SeatsInput({
@@ -19,13 +20,17 @@ export function SeatsInput({
   max?: number;
   readOnly?: boolean;
 }) {
+  // Controlled, because React resets the form after an action, also one that was
+  // refused. Then they'd try again with fewer seats than they asked for.
+  const [seats, setSeats] = useState<number | null>(defaultValue);
   return (
     <div className="grid gap-1.5">
       <Field>
         <FieldLabel className="text-sm font-medium">Seats</FieldLabel>
         <NumberInput
           name="seats"
-          defaultValue={defaultValue}
+          value={seats}
+          onValueChange={setSeats}
           min={1}
           max={max}
           readOnly={readOnly}

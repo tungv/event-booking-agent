@@ -4,7 +4,12 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ConfirmForm } from "@/components/confirm-form";
 import { EventFields } from "@/components/event-fields";
-import { ActionForm, SubmitButton, TextArea } from "@/components/form";
+import {
+  ActionForm,
+  CheckField,
+  SubmitButton,
+  TextArea,
+} from "@/components/form";
 import { MediaInput } from "@/components/media-input";
 import { SessionFields } from "@/components/session-fields";
 import { Blocks } from "@/components/skeleton";
@@ -13,6 +18,7 @@ import { getEventForStaff } from "@/data/events";
 import { listHosts } from "@/data/hosts";
 import type { PublicStore } from "@/data/stores";
 import { formatSession, toMajor } from "@/lib/format";
+import { repeats } from "@/lib/repeat";
 import { requireStaff } from "@/lib/session";
 import { today, toLocalInput } from "@/lib/time";
 import { id as idSchema } from "@/lib/validation";
@@ -157,11 +163,24 @@ function Sessions({
         Sessions
       </h2>
       <p className="mt-1 text-soft">Times are in {store.timezone}.</p>
-      <ul className="mt-4 grid gap-3">
+      {/* One that repeats can add a year of them. The margin fits their outlines. */}
+      <ul className="-mx-1 mt-3 grid max-h-160 gap-3 overflow-y-auto p-1">
         {event.sessions.map((session) => {
           const cancelled = session.status === "cancelled";
           const minutes =
             (session.endsAt.getTime() - session.startsAt.getTime()) / 60_000;
+          const { series, detached } = session;
+          const index = session.seriesIndex ?? 0;
+          const after = event.sessions.filter(
+            (other) =>
+              series !== null &&
+              other.seriesId === series.id &&
+              other.status === "scheduled" &&
+              (other.seriesIndex ?? 0) > index,
+          );
+          const later = after.filter((other) => !other.detached).length;
+          const kept = after.length - later;
+          const follows = series && !detached && session.startsAt > new Date();
           return (
             <li key={session.id} className="panel">
               <details>
@@ -171,6 +190,11 @@ function Sessions({
                   >
                     {formatSession(session, store.timezone)}
                   </span>
+                  {series && (
+                    <span className="order-last w-full text-[0.8125rem] text-soft">
+                      {`${repeats[series.repeat]}, ${index} of ${series.times}${detached ? ". Changed on its own" : ""}`}
+                    </span>
+                  )}
                   <span className="text-sm text-soft tabular-nums">
                     {cancelled
                       ? "Cancelled"
@@ -189,7 +213,14 @@ function Sessions({
                     >
                       {/* Starts over when someone else moves the session. */}
                       <SessionFields
-                        key={`${session.startsAt.toISOString()} ${minutes}`}
+                        key={JSON.stringify([
+                          session.startsAt,
+                          minutes,
+                          session.capacity,
+                          detached,
+                          series,
+                          later,
+                        ])}
                         timeZone={store.timezone}
                         startsAt={toLocalInput(
                           session.startsAt,
@@ -197,7 +228,16 @@ function Sessions({
                         )}
                         duration={minutes}
                         capacity={session.capacity}
+                        series={
+                          follows ? { ...series, index, later } : undefined
+                        }
                       />
+                      {detached && !cancelled && (
+                        <p className="text-[0.8125rem] text-soft">
+                          This session was changed on its own, so changes to its
+                          series skip it.
+                        </p>
+                      )}
                       <SubmitButton
                         className="btn btn-small justify-self-start"
                         pending="Saving…"
@@ -219,6 +259,22 @@ function Sessions({
                         confirm="Cancel the session"
                         dismiss="Keep the session"
                       >
+                        {later > 0 && !detached && (
+                          <div className="grid gap-1.5">
+                            <CheckField name="later">
+                              {later === 1
+                                ? "Also cancel the later session it repeats on"
+                                : `Also cancel the ${later} later sessions it repeats on`}
+                            </CheckField>
+                            {kept > 0 && (
+                              <p className="text-[0.8125rem] text-soft">
+                                {kept === 1
+                                  ? "The one that was changed on its own stays open."
+                                  : `The ${kept} that were changed on their own stay open.`}
+                              </p>
+                            )}
+                          </div>
+                        )}
                         <TextArea
                           name="reason"
                           label="Reason"
@@ -246,6 +302,7 @@ function Sessions({
             key={event.sessions.length}
             timeZone={store.timezone}
             min={today(store.timezone)}
+            repeats
           />
           <SubmitButton
             className="btn btn-small justify-self-start"

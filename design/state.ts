@@ -18,17 +18,20 @@ import {
   bookings,
   eventHosts,
   eventMedia,
+  eventSeries,
   eventSessions,
   eventStatus,
   events,
   hosts,
   paymentStatus,
+  seriesRepeat,
   sessionStatus,
   storeAccounts,
   stores,
 } from "@/db/schema";
 import { slugify, toMinor } from "@/lib/format";
-import { fromLocalInput, isTimeZone } from "@/lib/time";
+import { dateAt, toRule } from "@/lib/repeat";
+import { fromLocalInput, isTimeZone, toLocalInput } from "@/lib/time";
 import { currencies } from "@/lib/validation";
 import { demo } from "../scripts/demo-stores";
 
@@ -49,6 +52,8 @@ const booking = z.strictObject({
   note: z.string().default(""),
   cancelReason: z.string().default(""),
   refundReason: z.string().default(""),
+  /** Any name. One person's bookings with the same one were made together. */
+  group: z.string().optional(),
 });
 
 const session = z.strictObject({
@@ -62,6 +67,11 @@ const session = z.strictObject({
   capacity: z.int().optional(),
   /** Seats left. People who aren't listed under `bookings` took the others. */
   left: z.int().min(0).optional(),
+  /**
+   * Any name. An event's sessions with the same one are a series, which the first
+   * of them starts. One that isn't when it should be was changed on its own.
+   */
+  series: z.string().optional(),
   bookings: z.array(booking).default([]),
 });
 
@@ -82,6 +92,17 @@ const event = z.strictObject({
   /** By name. Someone who isn't in the store's `hosts` is added to them. */
   hosts: z.array(z.string()).optional(),
   sessions: z.array(session).prefault([{}]),
+  /** How each series repeats, by name. Usually every week, on one day. */
+  series: z
+    .record(
+      z.string(),
+      z.strictObject({
+        repeat: z.enum(seriesRepeat.enumValues).default("week"),
+        /** Besides the day of its first session. Sunday is 0. */
+        weekdays: z.array(z.int().min(0).max(6)).default([]),
+      }),
+    )
+    .default({}),
 });
 
 const store = z.strictObject({
@@ -148,6 +169,8 @@ function idFor(...path: (string | number)[]): string {
   );
 }
 
+type Slot = { minutes: number; capacity: number };
+
 const usualPrice = (currency: string) =>
   ({ VND: 450_000, JPY: 4500 })[currency] ?? 45;
 
@@ -196,6 +219,7 @@ export function expand(
     events: [] as (typeof events.$inferInsert)[],
     media: [] as (typeof eventMedia.$inferInsert)[],
     eventHosts: [] as (typeof eventHosts.$inferInsert)[],
+    series: [] as (typeof eventSeries.$inferInsert)[],
     sessions: [] as (typeof eventSessions.$inferInsert)[],
     bookings: [] as (typeof bookings.$inferInsert)[],
   };
@@ -348,6 +372,30 @@ export function expand(
         });
       }
 
+      const series = new Map<string, typeof eventSeries.$inferInsert>();
+      /** The next place in a series, and whether a session is where it should be. */
+      const joinSeries = (name: string, startsAt: Date, slot: Slot) => {
+        const [date, startTime] = toLocalInput(startsAt, timeZone).split("T");
+        let row = series.get(name);
+        if (!row) {
+          const { repeat = "week", weekdays } = details.series[name] ?? {};
+          const id = idFor(eventId, "series", name);
+          const rule = toRule(date, repeat, weekdays);
+          row = { id, storeId, eventId, ...rule, startTime, ...slot, times: 0 };
+          series.set(name, row);
+          rows.series.push(row);
+        }
+        row.times++;
+        return {
+          seriesId: row.id,
+          seriesIndex: row.times,
+          detached:
+            date !== dateAt(row, row.times) ||
+            startTime !== row.startTime ||
+            slot.minutes !== row.minutes ||
+            slot.capacity !== row.capacity,
+        };
+      };
       for (const [n, slot] of details.sessions.entries()) {
         const sessionId = idFor(eventId, "session", n);
         const startsAt = parseTime(
@@ -380,6 +428,11 @@ export function expand(
           capacity,
           seatsTaken,
           status: slot.status,
+          ...(slot.series &&
+            joinSeries(slot.series, startsAt, {
+              minutes: slot.minutes,
+              capacity,
+            })),
         });
         const when =
           slot.status === "cancelled"
@@ -412,6 +465,7 @@ export function expand(
             note: made.note,
             cancelReason: made.cancelReason,
             refundReason: made.refundReason,
+            groupId: made.group && idFor(eventId, "group", made.by, made.group),
             // Lists show the newest first. Keep them in this order.
             createdAt: new Date(now - rows.bookings.length * 1000),
           });
@@ -450,6 +504,7 @@ export async function apply<T extends PgQueryResultHKT>(
       [events, rows.events],
       [eventMedia, rows.media],
       [eventHosts, rows.eventHosts],
+      [eventSeries, rows.series],
       [eventSessions, rows.sessions],
       [bookings, rows.bookings],
     ] as const;

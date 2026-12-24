@@ -1,5 +1,18 @@
 import "server-only";
-import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  lt,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { cacheLife, cacheTag } from "next/cache";
 import { type Tenant, type Tx, withTenant } from "@/db/client";
 import { DomainError } from "@/db/errors";
@@ -8,10 +21,21 @@ import {
   type EventStatus,
   eventHosts,
   eventMedia,
+  eventSeries,
   eventSessions,
   events,
+  stores,
 } from "@/db/schema";
 import { tags } from "@/lib/cache-tags";
+import { formatDate, seats } from "@/lib/format";
+import {
+  continueDates,
+  dateAt,
+  mostDates,
+  type Rule,
+  repeatDates,
+} from "@/lib/repeat";
+import { fromLocalInput } from "@/lib/time";
 
 type StoreTenant = Tenant & { storeId: string };
 
@@ -107,6 +131,8 @@ export type Availability = {
   endsAt: Date;
   capacity: number;
   remaining: number;
+  /** The same for sessions of one series. */
+  seriesId: string | null;
 };
 
 /** Sessions that can be booked right now, with live seat counts. Not cached. */
@@ -122,6 +148,7 @@ export async function getAvailability(
         endsAt: eventSessions.endsAt,
         capacity: eventSessions.capacity,
         remaining: sql<number>`${eventSessions.capacity} - ${eventSessions.seatsTaken}`,
+        seriesId: eventSessions.seriesId,
       })
       .from(eventSessions)
       .innerJoin(events, eq(events.id, eventSessions.eventId))
@@ -157,7 +184,10 @@ export async function getEventForStaff(tenant: StoreTenant, eventId: string) {
   return withTenant(tenant, (tx) =>
     tx.query.events.findFirst({
       where: and(eq(events.storeId, tenant.storeId), eq(events.id, eventId)),
-      with: withDetails,
+      with: {
+        ...withDetails,
+        sessions: { ...withDetails.sessions, with: { series: true } },
+      },
     }),
   );
 }
@@ -186,12 +216,69 @@ async function assignHosts(
   }
 }
 
-/** With its first sessions, if there are any. Saves everything or nothing. */
+export type SessionValues = { startsAt: Date; endsAt: Date; capacity: number };
+
+/** What the sessions of a series have in common, besides the day they're on. */
+type Slot = { startTime: string; minutes: number; capacity: number };
+
+/** `times` is how many sessions it makes, and `startTime` is like "19:00". */
+export type SeriesValues = Rule & Slot & { times: number };
+
+/** Dates and times are where the store is, so clock changes don't move them. */
+function sessionOn(date: string, slot: Slot, timeZone: string): SessionValues {
+  const startsAt = fromLocalInput(`${date}T${slot.startTime}`, timeZone);
+  const endsAt = new Date(startsAt.getTime() + slot.minutes * 60_000);
+  return { startsAt, endsAt, capacity: slot.capacity };
+}
+
+const isAlike = (a: SessionValues, b: SessionValues) =>
+  +a.startsAt === +b.startsAt &&
+  +a.endsAt === +b.endsAt &&
+  a.capacity === b.capacity;
+
+async function timeZoneOf(tx: Tx, storeId: string) {
+  const [store] = await tx
+    .select({ timeZone: stores.timezone })
+    .from(stores)
+    .where(eq(stores.id, storeId));
+  return store.timeZone;
+}
+
+/** One session, or a series and all of its sessions. Returns how many. */
+async function insertSessions(
+  tx: Tx,
+  storeId: string,
+  eventId: string,
+  values: SessionValues | SeriesValues,
+): Promise<number> {
+  const ids = { storeId, eventId };
+  if (!("repeat" in values)) {
+    await tx.insert(eventSessions).values({ ...ids, ...values });
+    return 1;
+  }
+  const timeZone = await timeZoneOf(tx, storeId);
+  const { firstDate, repeat, times, weekdays } = values;
+  const [series] = await tx
+    .insert(eventSeries)
+    .values({ ...ids, ...values })
+    .returning({ id: eventSeries.id });
+  await tx.insert(eventSessions).values(
+    repeatDates(firstDate, repeat, times, weekdays).map((date, n) => ({
+      ...ids,
+      ...sessionOn(date, values, timeZone),
+      seriesId: series.id,
+      seriesIndex: n + 1,
+    })),
+  );
+  return times;
+}
+
+/** With its first sessions and series, if there are any. Saves everything or nothing. */
 export async function createEvent(
   tenant: StoreTenant,
   values: EventValues,
   hostIds: string[],
-  sessions: SessionValues[] = [],
+  sessions: (SessionValues | SeriesValues)[] = [],
 ): Promise<string> {
   return withTenant(tenant, async (tx) => {
     const [event] = await tx
@@ -199,14 +286,8 @@ export async function createEvent(
       .values({ ...values, storeId: tenant.storeId })
       .returning({ id: events.id });
     await assignHosts(tx, tenant.storeId, event.id, hostIds);
-    if (sessions.length > 0) {
-      await tx.insert(eventSessions).values(
-        sessions.map((session) => ({
-          ...session,
-          storeId: tenant.storeId,
-          eventId: event.id,
-        })),
-      );
+    for (const values of sessions) {
+      await insertSessions(tx, tenant.storeId, event.id, values);
     }
     return event.id;
   });
@@ -254,6 +335,8 @@ export async function deleteEvent(
   });
 }
 
+const isOpen = inArray(bookings.status, ["pending", "confirmed"]);
+
 /** Cancels open bookings for some sessions. Paid ones move to the refund queue. */
 async function cancelBookingsOf(tx: Tx, sessionIds: string[], reason: string) {
   if (sessionIds.length === 0) return 0;
@@ -267,12 +350,7 @@ async function cancelBookingsOf(tx: Tx, sessionIds: string[], reason: string) {
       refundReason: sql`case when ${bookings.paymentStatus} = 'paid'
         then ${reason} else ${bookings.refundReason} end`,
     })
-    .where(
-      and(
-        inArray(bookings.sessionId, sessionIds),
-        inArray(bookings.status, ["pending", "confirmed"]),
-      ),
-    )
+    .where(and(inArray(bookings.sessionId, sessionIds), isOpen))
     .returning({ id: bookings.id });
   return rows.length;
 }
@@ -302,58 +380,258 @@ export async function cancelEvent(
   });
 }
 
-type SessionValues = { startsAt: Date; endsAt: Date; capacity: number };
-
-export async function addSession(
+export async function addSessions(
   tenant: StoreTenant,
   eventId: string,
-  values: SessionValues,
-) {
-  await withTenant(tenant, (tx) =>
-    tx
-      .insert(eventSessions)
-      .values({ ...values, storeId: tenant.storeId, eventId }),
+  values: SessionValues | SeriesValues,
+): Promise<number> {
+  return withTenant(tenant, (tx) =>
+    insertSessions(tx, tenant.storeId, eventId, values),
   );
 }
 
+/**
+ * A session, once nobody else is changing the ones of its event. Until this is
+ * done, nobody can. New bookings wait too: they lock the event before a session,
+ * so whoever changes several sessions has to do the same.
+ */
+async function takeSession(tx: Tx, tenant: StoreTenant, sessionId: string) {
+  const find = () =>
+    tx.query.eventSessions.findFirst({
+      where: and(
+        eq(eventSessions.storeId, tenant.storeId),
+        eq(eventSessions.id, sessionId),
+      ),
+      with: { series: true },
+    });
+  const found = await find();
+  if (!found) throw notFound();
+  await tx
+    .select({ id: events.id })
+    .from(events)
+    .where(eq(events.id, found.eventId))
+    .for("update");
+  // Someone could have changed it while this waited.
+  return (await find()) ?? found;
+}
+
+/** Sessions that are as their series says, and change along with it. */
+const isFollowing = and(
+  eq(eventSessions.status, "scheduled"),
+  eq(eventSessions.detached, false),
+);
+
+/**
+ * Changes one session. If it's in a series, it's detached from then on, unless
+ * this puts it back where the series has it.
+ */
 export async function updateSession(
   tenant: StoreTenant,
   sessionId: string,
   values: SessionValues,
 ) {
-  const rows = await withTenant(tenant, (tx) =>
-    tx
+  await withTenant(tenant, async (tx) => {
+    const session = await takeSession(tx, tenant, sessionId);
+    const { series, seriesIndex } = session;
+    let { detached } = session;
+    if (series && seriesIndex && !isAlike(values, session)) {
+      const timeZone = await timeZoneOf(tx, tenant.storeId);
+      const usual = sessionOn(dateAt(series, seriesIndex), series, timeZone);
+      detached = !isAlike(values, usual);
+    }
+    const rows = await tx
       .update(eventSessions)
-      .set(values)
-      .where(
-        and(
-          eq(eventSessions.storeId, tenant.storeId),
-          eq(eventSessions.id, sessionId),
-        ),
-      )
-      .returning({ id: eventSessions.id }),
-  );
-  if (rows.length === 0) throw notFound();
+      .set({ ...values, detached })
+      .where(eq(eventSessions.id, session.id))
+      .returning({ id: eventSessions.id });
+    if (rows.length === 0) throw notFound();
+  });
 }
 
+/**
+ * Changes a session and the later ones in its series. `firstDate` is the new date
+ * of this one, and `times` counts from it. `planned` is how many there were from
+ * here on when they decided this, and more than that adds the others.
+ *
+ * Bookings belong to a session, so they move along with it. Sessions that were
+ * cancelled or detached stay as they are, and keep their place in the series.
+ *
+ * What came before this session stays as it was. If one series can't describe both
+ * any more, that one ends before this session, and the rest get a series of their own.
+ */
+export async function updateSeries(
+  tenant: StoreTenant,
+  sessionId: string,
+  { planned, ...values }: SeriesValues & { planned: number },
+): Promise<{ saved: number; added: number; movedBookings: number }> {
+  return withTenant(tenant, async (tx) => {
+    const session = await takeSession(tx, tenant, sessionId);
+    const { series, seriesIndex: index, eventId } = session;
+    // Only staff can read the series.
+    if (!series || !index) throw notFound();
+    if (
+      session.detached ||
+      session.status !== "scheduled" ||
+      session.startsAt <= new Date() ||
+      // Otherwise what someone else took out would come back as new sessions.
+      planned !== series.times - index + 1
+    ) {
+      throw new DomainError(
+        "SERIES_CHANGED",
+        "This series has changed since you opened it. Reload the page to see how it is now.",
+      );
+    }
+    if (values.times < planned) {
+      throw new DomainError(
+        "SERIES_TOO_SHORT",
+        `There are ${planned} sessions from this one on. Cancel the ones you don't want.`,
+      );
+    }
+    if (values.times > Math.max(planned, mostDates)) {
+      throw new DomainError(
+        "SERIES_TOO_LONG",
+        `A series can go on for at most ${mostDates} sessions at a time.`,
+      );
+    }
+
+    const timeZone = await timeZoneOf(tx, tenant.storeId);
+    const { same, dates } = continueDates(series, index, values, values.times);
+    const wanted = dates.map((date) => sessionOn(date, values, timeZone));
+    const following = await tx
+      .select()
+      .from(eventSessions)
+      .where(
+        and(
+          eq(eventSessions.seriesId, series.id),
+          gte(eventSessions.seriesIndex, index),
+          isFollowing,
+        ),
+      )
+      .orderBy(asc(eventSessions.seriesIndex));
+    const full = following.find((s) => s.seatsTaken > values.capacity);
+    if (full) {
+      throw new DomainError(
+        "event_sessions_not_oversold",
+        `${formatDate(full.startsAt, timeZone)}: ${seats(full.seatsTaken)} booked, so it can't have only ${values.capacity}.`,
+      );
+    }
+
+    // The upcoming ones before this, which would no longer be as the series says.
+    const [before] = await tx
+      .select({ count: count() })
+      .from(eventSessions)
+      .where(
+        and(
+          eq(eventSessions.seriesId, series.id),
+          lt(eventSessions.seriesIndex, index),
+          gt(eventSessions.startsAt, sql`now()`),
+          isFollowing,
+        ),
+      );
+    const usual = sessionOn(dates[0], series, timeZone);
+    const splits =
+      index > 1 && (!same || (before.count > 0 && !isAlike(usual, wanted[0])));
+
+    // With the same rule, a session keeps its place, and dates still count from
+    // the first one. With another, this session is the first.
+    const offset = same ? index - 1 : 0;
+    const plan = {
+      ...values,
+      firstDate: same ? series.firstDate : values.firstDate,
+      times: offset + values.times,
+    };
+    let seriesId = series.id;
+    const ids = { storeId: tenant.storeId, eventId };
+    if (splits) {
+      [{ id: seriesId }] = await tx
+        .insert(eventSeries)
+        .values({ ...ids, ...plan })
+        .returning({ id: eventSeries.id });
+      await tx
+        .update(eventSessions)
+        .set({
+          seriesId,
+          seriesIndex: sql`${eventSessions.seriesIndex} - ${index - 1 - offset}`,
+        })
+        .where(
+          and(
+            eq(eventSessions.seriesId, series.id),
+            gte(eventSessions.seriesIndex, index),
+          ),
+        );
+      await tx
+        .update(eventSeries)
+        .set({ times: index - 1 })
+        .where(eq(eventSeries.id, series.id));
+    } else {
+      await tx
+        .update(eventSeries)
+        .set(plan)
+        .where(eq(eventSeries.id, series.id));
+    }
+
+    const moved: string[] = [];
+    for (const { id, seriesIndex, ...old } of following) {
+      const to = wanted[(seriesIndex ?? 0) - index];
+      if (isAlike(old, to)) continue;
+      await tx.update(eventSessions).set(to).where(eq(eventSessions.id, id));
+      if (+old.startsAt !== +to.startsAt) moved.push(id);
+    }
+    const added = wanted.slice(planned).map((session, n) => ({
+      ...ids,
+      ...session,
+      seriesId,
+      seriesIndex: offset + planned + n + 1,
+    }));
+    if (added.length > 0) await tx.insert(eventSessions).values(added);
+
+    const [open] = await tx
+      .select({ count: count() })
+      .from(bookings)
+      .where(and(inArray(bookings.sessionId, moved), isOpen));
+    return {
+      saved: following.length,
+      added: added.length,
+      movedBookings: open.count,
+    };
+  });
+}
+
+/**
+ * With `later`, also cancels the sessions after it in the same series. Detached
+ * ones stay, because they're no longer part of what repeats.
+ */
 export async function cancelSession(
   tenant: StoreTenant,
   sessionId: string,
-  reason: string,
-): Promise<number> {
+  { reason, later }: { reason: string; later: boolean },
+): Promise<{ sessions: number; bookings: number }> {
   return withTenant(tenant, async (tx) => {
+    const session = await takeSession(tx, tenant, sessionId);
+    const { seriesId, seriesIndex, detached } = session;
+    const one = eq(eventSessions.id, session.id);
     const rows = await tx
       .update(eventSessions)
       .set({ status: "cancelled" })
       .where(
-        and(
-          eq(eventSessions.storeId, tenant.storeId),
-          eq(eventSessions.id, sessionId),
-        ),
+        later && seriesId && seriesIndex && !detached
+          ? or(
+              one,
+              and(
+                eq(eventSessions.seriesId, seriesId),
+                gt(eventSessions.seriesIndex, seriesIndex),
+                isFollowing,
+              ),
+            )
+          : one,
       )
       .returning({ id: eventSessions.id });
     if (rows.length === 0) throw notFound();
-    return cancelBookingsOf(tx, [sessionId], reason);
+    const ids = rows.map(({ id }) => id);
+    return {
+      sessions: ids.length,
+      bookings: await cancelBookingsOf(tx, ids, reason),
+    };
   });
 }
 

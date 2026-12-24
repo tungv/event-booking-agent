@@ -192,11 +192,11 @@ async function evaluate(): Promise<boolean> {
 
   const storeIds: string[] = [];
   const run = async (scenario: Scenario, index: number) => {
-    const { model, createAgent } = variants[index];
+    const version = variants[index];
     const label = comparing ? `${letter(index)} ` : "";
     const trial = await runTrial(scenario, {
-      createAgent,
-      model: (_, onWait) => patient(model, onWait),
+      version,
+      model: (_, onWait) => patient(version.model, onWait),
       judge: (rubric, turns) => askJudge(judge, rubric, transcript(turns)),
       onWorld: (id) => storeIds.push(id),
       onWait: ({ id }, seconds) =>

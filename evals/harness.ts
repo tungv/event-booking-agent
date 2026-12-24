@@ -3,7 +3,7 @@ import { invariants } from "./checks";
 import { converse, noUsage, type Usage } from "./driver";
 import { describeError } from "./patient";
 import type { Check, Run, Scenario, Turn } from "./types";
-import { type CreateAgent, workingTree } from "./variants";
+import { type Version, workingTree } from "./variants";
 import { createWorld } from "./world";
 
 export type Trial = {
@@ -23,7 +23,7 @@ export type Trial = {
 
 export type Options = {
   /** The one in the working tree by default. */
-  createAgent?: CreateAgent;
+  version?: Version;
   /** Created per trial, since scripted models keep their place in the script. */
   model: (
     world: Run["world"],
@@ -65,7 +65,7 @@ async function run(scenario: Scenario, options: Options): Promise<Trial> {
     options.onWait?.(scenario, seconds);
   });
   const { turns, usage } = await converse(
-    options.createAgent ?? workingTree.createAgent,
+    options.version ?? workingTree,
     scenario.suite,
     world,
     model,

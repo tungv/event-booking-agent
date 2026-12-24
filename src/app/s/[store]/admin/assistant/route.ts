@@ -12,7 +12,7 @@ export async function POST(
   { params }: RouteContext<"/s/[store]/admin/assistant">,
 ) {
   const { store: slug } = await params;
-  return respond(request, async () => {
+  return respond(request, async ({ id, sent }) => {
     const [{ store, tenant }, user] = await Promise.all([
       requireStaff(slug),
       currentProfile(),
@@ -21,6 +21,8 @@ export async function POST(
       store,
       tenant,
       staffName: user?.profile.name ?? "",
+      chatId: id,
+      sent,
       // updateTag() only works in server actions. This is the same for the
       // next visitor, and takes effect when the response has been sent.
       onCreated: () => revalidateTag(tags.storeEvents(store.id), { expire: 0 }),

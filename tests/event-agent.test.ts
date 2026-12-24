@@ -26,12 +26,20 @@ const valid = () => ({
   publish: false,
 });
 
+const context = () => ({
+  ...world.staff,
+  store: world.store,
+  staffName: "",
+  chatId: "chat",
+  sent: [new Date()],
+});
+
 /** Has the model call createEvent, and returns the card or the refusal. */
 async function ask(input: object, tenant = world.staff.tenant) {
   let saved = 0;
   const agent = () =>
     createEventAgent(
-      { store: world.store, tenant, staffName: "", onCreated: () => saved++ },
+      { ...context(), tenant, onCreated: () => saved++ },
       scriptedModel([{ tool: "createEvent", input }, { say: "OK." }]),
     );
   const messages: ModelMessage[] = [{ role: "user", content: "Go" }];
@@ -197,15 +205,37 @@ test("a date that doesn't exist is refused, also if it repeats", async () => {
   }
 });
 
+test("staff share the instructions, and the prompt asks for caching", async () => {
+  const promptFor = async (staffName: string, time: string) => {
+    const model = scriptedModel([{ say: "Hello." }]);
+    const sent = [new Date(time)];
+    await createEventAgent({ ...context(), staffName, sent }, model).generate({
+      messages: [{ role: "user", content: "Hi" }],
+    });
+    return model.doGenerateCalls[0];
+  };
+  const robin = await promptFor("Robin", "2027-01-08T02:00Z");
+  const sam = await promptFor("Sam", "2027-01-08T03:30Z");
+  expect(robin.prompt[0]).toEqual(sam.prompt[0]);
+  expect(JSON.stringify(robin.prompt[0])).toContain(
+    "The next four weeks: Fri 2027-01-08, Sat 2027-01-09",
+  );
+  expect(robin.providerOptions?.gateway?.caching).toBe("auto");
+  expect(sam.prompt[1]).toMatchObject({
+    role: "user",
+    content: [
+      { text: "<context>\nFrom: Sam\nSent: 2027-01-08 10:30\n</context>" },
+      { text: "Hi" },
+    ],
+  });
+});
+
 describe("after a card is declined", () => {
   /** Answers the first card, and returns how many come after it. */
   async function decline(reason?: string, then?: string) {
     const create = { tool: "createEvent", input: valid() };
     const model = scriptedModel([create, create, { say: "OK." }]);
-    const agent = createEventAgent(
-      { store: world.store, tenant: world.staff.tenant, staffName: "" },
-      model,
-    );
+    const agent = createEventAgent(context(), model);
     const messages: ModelMessage[] = [{ role: "user", content: "Go" }];
     const cards = async () => {
       const { content, responseMessages } = await agent.generate({ messages });
@@ -224,7 +254,7 @@ describe("after a card is declined", () => {
     if (then) {
       // They declined, the assistant said OK, and then they changed their mind.
       const silent = createEventAgent(
-        { store: world.store, tenant: world.staff.tenant, staffName: "" },
+        context(),
         scriptedModel([{ say: "OK." }]),
       );
       messages.push(...(await silent.generate({ messages })).responseMessages, {

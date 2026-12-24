@@ -17,6 +17,7 @@ describe("searching events", () => {
       ...world.customer,
       store: world.store,
       chatId: "chat",
+      sent: [],
     });
     const result = await agent.tools.searchEvents.execute?.(
       { query },
@@ -45,11 +46,14 @@ describe("searching events", () => {
   });
 });
 
-test("customers share everything up to their newest message", async () => {
+test("customers share everything up to their first message", async () => {
   const promptFor = async (customerName: string) => {
     const model = scriptedModel([{ say: "Hello." }]);
     const { store, customer } = world;
-    const context = { ...customer, store, customerName, chatId: "chat" };
+    const sent = ["2027-01-08T02:00Z", "2027-01-08T03:30Z"].map(
+      (time) => new Date(time),
+    );
+    const context = { ...customer, store, customerName, chatId: "chat", sent };
     await createSupportAgent(context, model).generate({
       messages: [
         { role: "user", content: "Hi" },
@@ -58,29 +62,37 @@ test("customers share everything up to their newest message", async () => {
       ],
     });
     const [{ prompt, providerOptions }] = model.doGenerateCalls;
-    expect(providerOptions?.gateway?.sessionId).toBe("chat");
+    expect(providerOptions?.gateway).toMatchObject({
+      sessionId: "chat",
+      caching: "auto",
+    });
     return prompt;
   };
   const [casey, linh] = await Promise.all(["Casey", "Linh"].map(promptFor));
   // After one difference, nothing comes from the provider's cache anymore.
-  expect(casey.slice(0, -1)).toEqual(linh.slice(0, -1));
-  expect(JSON.stringify(casey.slice(0, -1))).not.toMatch(/Casey|Now:/);
-  expect(casey.at(-1)).toMatchObject({
+  expect(casey[0]).toEqual(linh[0]);
+  expect(JSON.stringify(casey[0])).not.toMatch(/Casey|Sent:/);
+  const said = (time: string, text: string) => ({
     role: "user",
     content: [
       {
-        text: expect.stringMatching(
-          /^<context>\nThe customer's name: Casey\nNow: .+\n<\/context>$/,
-        ),
+        text: `<context>\nThe customer's name: Casey\nSent: Fri, 8 Jan 2027, ${time}\n</context>`,
       },
-      { text: "What's on?" },
+      { text },
     ],
   });
+  expect(casey[1]).toMatchObject(said("9:00 am", "Hi"));
+  expect(casey[3]).toMatchObject(said("10:30 am", "What's on?"));
 });
 
 test("only a cost that AI Gateway reports counts as one", () => {
   expect(billed({ gateway: { cost: "0.00001983" } })).toBe(0.00001983);
   expect(billed({ gateway: { cost: "0" } })).toBe(0);
+  // With a provider key of our own, the provider sends the bill.
+  expect(billed({ gateway: { cost: "0", marketCost: "0.002" } })).toBe(0.002);
+  expect(billed({ gateway: { cost: "0.003", marketCost: "0.002" } })).toBe(
+    0.003,
+  );
   expect(billed({ gateway: { cost: "" } })).toBeUndefined();
   expect(billed({ gateway: { generationId: "gen_1" } })).toBeUndefined();
   expect(billed({ anthropic: {} })).toBeUndefined();

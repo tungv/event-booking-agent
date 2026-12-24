@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { LanguageModel } from "ai";
 import { $ } from "bun";
+import { asChange } from "@/agent/change";
 import { createEventAgent } from "@/agent/event-agent";
 import { defaultModel } from "@/agent/model";
 import { createSupportAgent } from "@/agent/support-agent";
@@ -14,10 +15,12 @@ type Assistants = {
   createSupportAgent: typeof createSupportAgent;
   /** Commits from before the event assistant don't have it. */
   createEventAgent?: typeof createEventAgent;
+  /** Before this, the assistant got what they typed as it was. */
+  asChange?: typeof asChange;
 };
 
 /** One version of the assistants. */
-type Version = {
+export type Version = {
   /** Which scenarios it can run. */
   has: (suite: Suite) => boolean;
   /** Builds the assistant that a suite is about, for one request. */
@@ -25,13 +28,14 @@ type Version = {
     suite: Suite,
     world: Pick<World, "store" | "staff" | "customer">,
     chatId: string,
+    sent: Date[],
     model: LanguageModel,
   ) =>
     | ReturnType<typeof createSupportAgent>
     | ReturnType<typeof createEventAgent>;
+  /** What its chat sends when they type a change instead of confirming. */
+  asChange: (text: string) => string;
 };
-
-export type CreateAgent = Version["createAgent"];
 
 /** What an eval runs: the assistants' code, and the model they run on. */
 export type Variant = Version & { name: string; model: string };
@@ -39,19 +43,21 @@ export type Variant = Version & { name: string; model: string };
 const version = (assistants: Assistants): Version => ({
   has: (suite) =>
     suite !== "events" || assistants.createEventAgent !== undefined,
-  createAgent(suite, { store, staff, customer }, chatId, model) {
+  createAgent(suite, { store, staff, customer }, chatId, sent, model) {
     if (suite !== "events") {
-      const context = { ...customer, store, chatId };
+      const context = { ...customer, store, chatId, sent };
       return assistants.createSupportAgent(context, model);
     }
     if (!assistants.createEventAgent) throw new Error("No event assistant.");
-    return assistants.createEventAgent({ ...staff, store }, model);
+    const context = { ...staff, store, chatId, sent };
+    return assistants.createEventAgent(context, model);
   },
+  asChange: assistants.asChange ?? ((text) => text),
 });
 
 /** The assistants in the working tree. */
 export const workingTree = {
-  ...version({ createSupportAgent, createEventAgent }),
+  ...version({ createSupportAgent, createEventAgent, asChange }),
   defaultModel,
 };
 
@@ -79,11 +85,12 @@ export async function agentAt(ref: string) {
     };
     const support = await read("support-agent");
     const events = await read("event-agent");
+    const change = await read("change");
     // Before that file existed, the agent's own file said which model it is.
     const model = (await read("model")) ?? support;
     if (!support) throw new Error(`There's no assistant at ${commit}.`);
 
-    const old = version({ ...support, ...events });
+    const old = version({ ...support, ...events, ...change });
     for (const suite of ["booking", "events"] as const) {
       if (old.has(suite) && !(await takesModel(old, suite))) {
         throw new Error(
@@ -135,7 +142,8 @@ async function takesModel(old: Version, suite: Suite): Promise<boolean> {
   const customer = { tenant, accountId: "", customerName: "" };
   const staff = { tenant, staffName: "" };
   try {
-    const agent = old.createAgent(suite, { store, customer, staff }, "", model);
+    const world = { store, customer, staff };
+    const agent = old.createAgent(suite, world, "", [new Date()], model);
     await agent.generate({ messages: [{ role: "user", content: "Hi" }] });
   } catch {
     return false;

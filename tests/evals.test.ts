@@ -212,13 +212,14 @@ describe("compare", () => {
 // Containers get the code without its history.
 describe.skipIf(!existsSync(".git"))("agentAt", () => {
   test("runs both assistants of a commit", async () => {
-    const { createAgent } = await agentAt("HEAD");
-    expect(createAgent).not.toBe(workingTree.createAgent);
-    for (const suite of ["booking", "events"]) {
-      const scenario = scenarios.find((one) => one.suite === suite);
-      if (!scenario) throw new Error(`There are no ${suite} scenarios.`);
+    const version = await agentAt("HEAD");
+    expect(version.createAgent).not.toBe(workingTree.createAgent);
+    // The last one answers a card with a change.
+    for (const id of ["book-exact", "event-weekly", "event-changed-on-card"]) {
+      const scenario = scenarios.find((one) => one.id === id);
+      if (!scenario) throw new Error(`There's no scenario ${id}.`);
       const trial = await runTrial(scenario, {
-        createAgent,
+        version,
         model: (world) => scriptedModel(scenario.reference(world)),
         judge: async () => ({ pass: true, reason: "" }),
         onWorld: (id) => worlds.push(id),

@@ -1,7 +1,7 @@
 import type { LanguageModel, ModelMessage, ToolApprovalResponse } from "ai";
 import { billed } from "@/agent/cost";
 import type { Card, Line, Suite, Turn } from "./types";
-import type { CreateAgent } from "./variants";
+import type { Version } from "./variants";
 import type { World } from "./world";
 
 export type Usage = {
@@ -27,7 +27,7 @@ const maxCards = 4;
 
 /** Plays the customer's side of a conversation with the real agent. */
 export async function converse(
-  createAgent: CreateAgent,
+  version: Version,
   suite: Suite,
   world: World,
   model: LanguageModel,
@@ -37,15 +37,17 @@ export async function converse(
   const turns: Turn[] = [];
   const usage = { ...noUsage };
   const chatId = crypto.randomUUID();
+  const sent: Date[] = [];
 
   async function exchange(say: string, { card = "confirm", change }: Line) {
     const turn: Turn = { customer: say, tools: [], cards: [], reply: "" };
     turns.push(turn);
     messages.push({ role: "user", content: say });
+    sent.push(new Date());
 
     while (true) {
       // A new agent for every request, as in the route handler.
-      const agent = createAgent(suite, world, chatId, model);
+      const agent = version.createAgent(suite, world, chatId, sent, model);
       const result = await agent.generate({ messages });
       for (const step of result.steps) {
         const dollars = billed(step.providerMetadata);
@@ -73,7 +75,7 @@ export async function converse(
           type: "tool-approval-response",
           approvalId: part.approvalId,
           approved: answer.answer === "confirm",
-          reason: answer.change,
+          reason: answer.change && version.asChange(answer.change),
         });
       }
       if (answers.length === 0 || turn.cards.length > maxCards) return;

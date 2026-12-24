@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { changeIn } from "@/agent/change";
 import type { EventMessage } from "@/agent/event-agent";
 import {
   type Answer,
@@ -85,7 +86,7 @@ function Part({
         if (part.approval.isAutomatic) return null;
         // What should change, if they typed that instead of pressing a button.
         return part.approval.reason ? (
-          <Said>{part.approval.reason}</Said>
+          <Said>{changeIn(part.approval.reason)}</Said>
         ) : (
           <p className="text-soft">Nothing was created.</p>
         );

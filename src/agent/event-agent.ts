@@ -3,12 +3,11 @@ import {
   type InferAgentUIMessage,
   isStepCount,
   type LanguageModel,
-  type ModelMessage,
   ToolLoopAgent,
   tool,
 } from "ai";
 import { z } from "zod";
-import { createGuard } from "@/agent/guard";
+import { createGuard, declined } from "@/agent/guard";
 import { cached, withContext } from "@/agent/history";
 import { eventModel } from "@/agent/model";
 import {
@@ -180,20 +179,6 @@ function startsOf({
     throw new DomainError("INVALID", `There's no such day until ${until}.`);
   }
   return dates.map((date) => `${date}T${time}`);
-}
-
-/** Whether they pressed "Not now", and haven't said anything since. */
-function declined(messages: ModelMessage[]): boolean {
-  const asked = messages.findLastIndex(({ role }) => role === "user");
-  return messages
-    .slice(asked + 1)
-    .flatMap((message) => (message.role === "tool" ? message.content : []))
-    .some(
-      (part) =>
-        part.type === "tool-result" &&
-        part.output.type === "execution-denied" &&
-        !part.output.reason,
-    );
 }
 
 /** Models are bad at weekdays, so this has the dates of four weeks. */
@@ -448,8 +433,7 @@ Write short, plain sentences without Markdown.`,
     toolApproval: {
       createEvent: (input, { messages, toolCallId }) =>
         askFirst({ tool: "createEvent", toolCallId, input }, async () => {
-          // Some models put up the same card again, however often they're told.
-          if (declined(messages)) {
+          if (declined(messages).length > 0) {
             throw new DomainError(
               "DECLINED",
               "They don't want this event now. Don't try again. Ask what they'd like instead.",

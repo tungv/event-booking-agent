@@ -12,7 +12,7 @@ export async function POST(
   { params }: RouteContext<"/s/[store]/support">,
 ) {
   const { store: slug } = await params;
-  return respond(request, async ({ messages, id, trigger }) => {
+  return respond(request, async ({ messages, id, trigger, sent }) => {
     // The proxy has checked for a session, but this decides whose it is.
     const [context, user] = await Promise.all([
       requireAccount(slug),
@@ -34,7 +34,7 @@ export async function POST(
     after(() => trace.close());
     return {
       agent: createSupportAgent(
-        { ...context, customerName, chatId: id },
+        { ...context, customerName, chatId: id, sent },
         supportModel,
         trace,
       ),

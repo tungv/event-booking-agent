@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import { tooBusy } from "@/agent/busy";
+import { asChange } from "@/agent/change";
 
 /** The button in the corner of the page that opens a chat. */
 export function ChatTrigger({ children }: { children: ReactNode }) {
@@ -150,7 +151,8 @@ export function Conversation<Message extends UIMessage>({
   function send(text: string) {
     if (!text.trim() || blocked) return;
     if (cards.length > 0) {
-      for (const { approval } of cards) answer(approval.id, false, text.trim());
+      const reason = asChange(text.trim());
+      for (const { approval } of cards) answer(approval.id, false, reason);
     } else {
       sendMessage({ text });
     }

@@ -166,7 +166,13 @@ async function request(
     onMessage?: (message: UIMessage) => "leave" | undefined;
   } = {},
 ): Promise<UIMessage[]> {
-  const customer = { ...at.customer, store: at.store, chatId, ...context };
+  const customer = {
+    ...at.customer,
+    store: at.store,
+    chatId,
+    sent: [new Date()],
+    ...context,
+  };
   const trace = startTrace({
     tenant: customer.tenant,
     accountId: customer.accountId,

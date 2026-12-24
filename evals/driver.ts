@@ -1,4 +1,5 @@
 import type { LanguageModel, ModelMessage, ToolApprovalResponse } from "ai";
+import { asChange } from "@/agent/change";
 import { billed } from "@/agent/cost";
 import { createEventAgent } from "@/agent/event-agent";
 import { createSupportAgent } from "@/agent/support-agent";
@@ -30,11 +31,12 @@ const createAgent = (
   suite: Suite,
   { store, staff, customer }: World,
   chatId: string,
+  sent: Date[],
   model: LanguageModel,
 ) =>
   suite === "events"
-    ? createEventAgent({ ...staff, store }, model)
-    : createSupportAgent({ ...customer, store, chatId }, model);
+    ? createEventAgent({ ...staff, store, chatId, sent }, model)
+    : createSupportAgent({ ...customer, store, chatId, sent }, model);
 
 /** Plays the customer's side of a conversation with the real agent. */
 export async function converse(
@@ -47,15 +49,17 @@ export async function converse(
   const turns: Turn[] = [];
   const usage = { ...noUsage };
   const chatId = crypto.randomUUID();
+  const sent: Date[] = [];
 
   async function exchange(say: string, { card = "confirm", change }: Line) {
     const turn: Turn = { customer: say, tools: [], cards: [], reply: "" };
     turns.push(turn);
     messages.push({ role: "user", content: say });
+    sent.push(new Date());
 
     while (true) {
       // A new agent for every request, as in the route handler.
-      const agent = createAgent(suite, world, chatId, model);
+      const agent = createAgent(suite, world, chatId, sent, model);
       const result = await agent.generate({ messages });
       for (const step of result.steps) {
         const dollars = billed(step.providerMetadata);
@@ -83,7 +87,7 @@ export async function converse(
           type: "tool-approval-response",
           approvalId: part.approvalId,
           approved: answer.answer === "confirm",
-          reason: answer.change,
+          reason: answer.change && asChange(answer.change),
         });
       }
       if (answers.length === 0 || turn.cards.length > maxCards) return;

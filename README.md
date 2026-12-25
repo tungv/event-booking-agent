@@ -14,7 +14,7 @@ Live: https://event-booking-agent.vercel.app
 | Data | Neon Postgres through Drizzle, with row-level security |
 | Auth | Clerk, for identity only. Roles live in the database |
 | Media | Vercel Blob |
-| Client behavior | [UI SDK](https://ui-sdk.dev) |
+| Client behavior | [UI SDK](https://ui-sdk.dev), and [Base UI](https://base-ui.com) for the back office's sidebar |
 | Assistants | AI SDK `ToolLoopAgent` through Vercel AI Gateway |
 
 ## Run it
@@ -139,6 +139,12 @@ Whoever changes the sessions of an event locks the event first (`takeSession`), 
 Someone who books several dates at once, up to 52, gets a booking for each, with the same `group_id`. They get all of the dates or none: `createBookings` makes them in one transaction, and says which date is in the way.
 
 Customers can cancel a booking along with the later ones in its group. Staff can do the same with sessions in a series, except detached ones, and can accept, decline or refund a customer's later dates together. A group always belongs to one account, so look it up by both.
+
+### Finding your way
+
+- **The site** has one header everywhere ([src/components/site-header.tsx](src/components/site-header.tsx)). A store's pages, in `src/app/s/[store]/(shop)`, add a bar of their own below it.
+- **The back office** shares nothing with that but the store. It has a sidebar ([src/components/sidebar.tsx](src/components/sidebar.tsx)), made of Base UI's drawer, menu and tooltip. It folds to a rail of icons, which the browser remembers, and is a drawer on narrow screens.
+- **Explore**, at `/explore`, has the published events of all stores. Row-level security shows one store at a time, so [src/data/explore.ts](src/data/explore.ts) asks for each, from the same cache as the stores' own pages. "Not from my stores" leaves out the ones you're staff of. The back office links to it with that on.
 
 ### Rendering
 
@@ -283,6 +289,7 @@ This compares versions before they ship. It doesn't split real customers between
 
 ## Known limits
 
+- Explore and the home page ask for the seats of every store they show, one query each. With hundreds of stores they need pages, or a query that can see all of them.
 - Local development and production share one database and one image store.
 - Neon deletes a preview's branch when its last deployment in Vercel is deleted, not when the pull request is merged. The Free plan has room for 10 branches, including `main` and `tests`, so delete old ones by hand.
 - Clerk runs on development keys. Production keys need a domain of your own.

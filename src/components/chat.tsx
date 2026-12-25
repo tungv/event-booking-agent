@@ -44,7 +44,7 @@ export function ChatSheet({
   description,
   children,
 }: {
-  /** A ChatTrigger. The conversation stays when it's not there. */
+  /** A ChatTrigger. */
   trigger: ReactNode;
   title: string;
   description: string;

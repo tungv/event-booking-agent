@@ -83,11 +83,11 @@ bun run design pages               # every page there is to see, and the person 
 bun run design use everything      # start over from a file in design/states, or any other .ts or .json file
 ```
 
-`everything` has each booking status with each payment status before, during and after a session. `shopify` has a connected store with a Shopify payment in every state, and one that Shopify no longer lets in. The others are `demo`, `empty` and `new-store`. To keep a state, copy `design/current.json` to `design/states` under a name of your own. Git ignores `design/current.json` itself, so every checkout has its own, and it's still there after a restart.
+`everything` has each booking status with each payment status before, during and after a session. `shopify` has a connected store with a Shopify payment in every state, one that Shopify no longer lets in, and one whose app isn't approved yet. The others are `demo`, `empty` and `new-store`. To keep a state, copy `design/current.json` to `design/states` under a name of your own. Git ignores `design/current.json` itself, so every checkout has its own, and it's still there after a restart.
 
 Saving the file replaces all data, including what you did in the app since. The app never writes to it. The address of a page stays the same when only its data changes.
 
-**Shopify.** `bun run design use shopify` shows it. In the state file, a store says `"shopify": "connected"` or `"disconnected"`, and an event that's sold there has `"shopify": { "title": "Supper ticket", "price": 95 }`, or `"gone": true` if the shop no longer has the product. A booking of such an event can name its `checkout` (`open`, `lapsed`, `expired`, `paid`, `refunded`, or `none` for one from before the event was linked), and how much was `refunded`. A fake shop in memory stands in for Shopify, and a page that says so stands in for its checkout. Nothing can be paid there: to see a booking once it's paid, set its `checkout` to `paid`.
+**Shopify.** `bun run design use shopify` shows it. In the state file, a store says `"shopify": "connected"`, `"disconnected"`, or `"saved"` when its app was entered but not approved in Shopify yet, and an event that's sold there has `"shopify": { "title": "Supper ticket", "price": 95 }`, or `"gone": true` if the shop no longer has the product. A booking of such an event can name its `checkout` (`open`, `lapsed`, `expired`, `paid`, `refunded`, or `none` for one from before the event was linked), and how much was `refunded`. A fake shop in memory stands in for Shopify, and a page that says so stands in for its checkout and for approving an app. Nothing can be paid or approved there: to see a booking once it's paid, set its `checkout` to `paid`.
 
 For anything else there's SQL, which skips the rules about what may change into what:
 
@@ -147,7 +147,15 @@ Customers can cancel a booking along with the later ones in its group. Staff can
 
 **Who owns what.** Doorlist keeps the schedule and the seats. Shopify owns the price, the discounts and the money. A booking is made first, which holds its seats. Doorlist then makes a Shopify draft order for it and sends the customer to Shopify's checkout. A paid draft order is a normal Shopify order.
 
-**Connecting a shop.** Only a store's owner can, under Shopify in the back office. They enter the shop's address and approve the app in Shopify (OAuth). The shop has to sell in the same currency as the store, and a shop can only be connected to one store. Disconnecting unlinks the store's events and withdraws its open checkouts. It's refused, for 30 minutes at most, while one of those can't be withdrawn. Refunds of what was already paid then have to be made in Shopify. Connecting another shop does the same.
+**Connecting a shop.** Only a store's owner can, under Shopify in the back office. Every store has a Shopify app of its own, which the owner creates for their shop. They enter the shop's address and the app's client ID and client secret, and approve the app in Shopify (OAuth). Until they have, the store isn't connected. The shop has to sell in the same currency as the store, and a shop can only be connected to one store. Disconnecting unlinks the store's events, withdraws its open checkouts, and deletes the app's credentials here. It's refused, for 30 minutes at most, while one of those checkouts can't be withdrawn. Refunds of what was already paid then have to be made in Shopify.
+
+**Changing the shop or the app.** What the owner enters is kept in `shopify_apps`, and only used to connect. A connected shop works with the credentials in `shopify_tokens`, next to the tokens that were issued to them. So a mistyped secret or an app that's never approved breaks nothing. Once Shopify has approved the new one, it replaces the old one in one go:
+
+- **Another shop** withdraws the open checkouts and unlinks the events.
+- **Another app for the same shop** withdraws the open checkouts, and the events stay linked. A customer who still has time gets a new checkout when they go to pay.
+- **A new secret for the same app** changes nothing else.
+
+The OAuth `state` is signed with the secret of the store's own app, so nobody else can make one for that store, and one from before the app was replaced no longer counts.
 
 **Linking an event.** Staff link an event to one product variant on the event's page. Shopify then sets its price, and Doorlist's own price is ignored. Before checkout, customers see the variant's price in the shop, before any discount. An event that isn't linked is priced by Doorlist and has no checkout, also in a connected store: published, it's free, or the store arranges payment itself.
 
@@ -155,7 +163,7 @@ Customers can cancel a booking along with the later ones in its group. Staff can
 
 **What became of it.** `syncPayment` in [src/data/payments.ts](src/data/payments.ts) asks Shopify what the draft order became and writes that down. Nobody can mark such a booking as paid in Doorlist. The app calls it when someone books, changes or pays. So that it also hears about the rest, three more things do:
 
-- **The webhook** ([/api/shopify/webhooks](src/app/api/shopify/webhooks/route.ts)), about paid, cancelled and refunded orders. It's checked against the app's secret. What it says is only a hint about which payment to look at, so a delivery that comes twice, late or out of order does no harm.
+- **The webhook** ([/api/shopify/webhooks](src/app/api/shopify/webhooks/route.ts)), about paid, cancelled and refunded orders. It's checked against the secret of the app that the shop is connected with. If that doesn't fit, or no store has the shop, the answer is 401: there's nothing to check it with, and Shopify stops sending them after a while. What it says is only a hint about which payment to look at, so a delivery that comes twice, late or out of order does no harm.
 - **Reads.** A customer's booking pages and their assistant look first, if the payment is open and nothing has in the last few seconds.
 - **The daily job** ([/api/settle-payments](src/app/api/settle-payments/route.ts)). It also looks for refunds made in Shopify, on payments of the last 30 days, in case a webhook got lost, and for money that arrived on a checkout that expired in the last 7 days.
 
@@ -171,24 +179,29 @@ Shopify is never asked inside a transaction. So things can change in between, an
 
 **Refunds** go booking by booking. When staff approve one, Doorlist refunds that booking's line through Shopify and only then marks it as refunded. If Shopify fails, it stays requested, and trying again doesn't pay twice. A refund made in Shopify shows up here too: a booking that got all of its money back is cancelled, which frees its seats. An order that was cancelled in Shopify without returning all of the money shows as "Not fully refunded". Changing the seats before paying replaces the draft order. After paying they're locked, like any paid booking.
 
-**Who may do what.** The webhook and the job work for nobody in particular. They have a database role of their own, `app_payments` (`withPayments` in [src/db/client.ts](src/db/client.ts)). It can see only the columns it needs, write down what Shopify said about a payment and its bookings, cancel bookings that weren't paid in time, and renew a shop's tokens. The tokens are in `shopify_tokens`. Owners can write them, nobody who is signed in can read them back, and the server reads them as `app_payments`.
+**Who may do what.** The webhook and the job work for nobody in particular. They have a database role of their own, `app_payments` (`withPayments` in [src/db/client.ts](src/db/client.ts)). It can see only the columns it needs, write down what Shopify said about a payment and its bookings, cancel bookings that weren't paid in time, and renew a shop's tokens. The tokens and the apps' secrets are in `shopify_tokens` and `shopify_apps`. Owners can write them, nobody who is signed in can read them back, and the server reads them as `app_payments`, one store at a time.
 
 **Its limits.** One product variant for each event, and one price per seat. Without access to all orders, Shopify shows an app only the last 60 days of them, so an older one can't be refunded from here: refund it in the Shopify admin, and Doorlist keeps showing it as requested. The daily job takes at most 100 payments, and stops starting new ones after 50 seconds. The next run takes the rest.
 
 #### Setting it up
 
-1. In Shopify's Dev Dashboard, create an app with **custom distribution**. It isn't embedded in the Shopify admin.
+The owner of each store does this for their own shop. The store's Shopify page has the same steps, with the real redirect URL.
+
+1. In Shopify's Dev Dashboard, create an app for the shop, with **custom distribution**. It isn't embedded in the Shopify admin.
 2. Add the redirect URL `https://<domain>/api/shopify/callback`.
 3. Give it the scopes `write_draft_orders`, `read_orders`, `write_orders` and `read_products`.
-4. In Vercel, set `SHOPIFY_CLIENT_ID` and `SHOPIFY_CLIENT_SECRET` for **Production** only. Previews have a copy of production's tokens, and shouldn't be able to renew them.
-5. `CRON_SECRET` has to be set, as for the other daily job. It now guards `/api/settle-payments` too.
-6. An owner connects the shop on the store's Shopify page. Use the domain in step 2: Doorlist subscribes to the shop's webhooks at the address it was connected from.
+4. On the store's Shopify page, enter the shop's address and the app's client ID and client secret, and approve the app. Use the domain in step 2: Doorlist subscribes to the shop's webhooks at the address it was connected from.
+
+The deployment itself needs no Shopify settings. `CRON_SECRET` has to be set, as for the other daily job. It guards `/api/settle-payments` too.
+
+To replace the client secret, make a new one in Shopify, enter it here and connect again, and only then revoke the old one. After replacing the app, uninstall the old one from the shop, or it keeps sending webhooks that are refused.
 
 Check these in Shopify, because nothing here has been tried against it:
 
 - Whether the app needs access to protected customer data to get order webhooks and read orders.
-- Which shops one app with custom distribution can be installed on. If it's one shop, or the shops of one organization, stores of different merchants each need another way.
 - Whether the app's settings need anything else for this kind of OAuth.
+- Which secret signs webhooks while an app has two. If it's the old one, they're refused between connecting again and revoking it, and payments are found out about in the other ways.
+- Whether an app can read and refund the orders that the shop's previous app made.
 
 #### Moving to Vercel Pro
 
@@ -349,8 +362,8 @@ This compares versions before they ship. It doesn't split real customers between
 ## Known limits
 
 - Local development and production share one database and one image store. That includes the connections to Shopify.
-- Previews get a copy of production's database, Shopify tokens included. A preview that has the app's secret can act on real shops, and renewing a token there may end production's connection.
-- Shopify tokens are stored unencrypted.
+- Previews get a copy of production's database, Shopify tokens and the apps' client secrets included. So a preview can act on real shops, and there's no setting that keeps it from doing so. Renewing a token there may end production's connection.
+- Shopify tokens and client secrets are stored unencrypted.
 - Nothing has been tried against a real Shopify shop yet. Tests, evals and design mode use a fake one.
 - Races between the webhook, page views and the daily job are only tested against `TEST_DATABASE_URL`. The in-memory Postgres can't catch one.
 - Cancelling a session or an event withdraws its open checkouts right after, for up to 20 seconds. What's left is withdrawn when that payment is next looked at, and whatever is paid in between waits for staff to refund it.

@@ -130,6 +130,10 @@ export async function startServer(file: string) {
         new Response(
           "This stands in for Shopify's checkout, so nothing can be paid here. To see a booking once it's paid, set its checkout to \"paid\" in design/current.json.",
         ),
+      "/approval": () =>
+        new Response(
+          'This stands in for Shopify, so no app can be approved here. To see a connected shop, set the store\'s "shopify" to "connected" in design/current.json.',
+        ),
       "/people": async () => Response.json(await listPeople()),
       "/people/:id": async ({ params }) => {
         const people = await listPeople();

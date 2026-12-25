@@ -3,7 +3,8 @@
  * Who may do it is for the routes and the database to decide.
  */
 import { z } from "zod";
-import { isShopDomain, shopifyCredentials, shopifyScopes } from "./config";
+import { approvalAddress } from "@/shopify/factory";
+import { type AppCredentials, callbackPath, shopifyScopes } from "./config";
 import { sameText, sign, verifyQuery } from "./hmac";
 import { requestTokens } from "./tokens";
 
@@ -45,6 +46,19 @@ export function signState(
   return `${payload}.${stateSignature(secret, payload)}`;
 }
 
+/**
+ * What a state says, before anything is checked. It's signed with the secret of the
+ * store's own app, so this is only for finding out which secret to check it with.
+ */
+export function claimedState(value: string) {
+  try {
+    const payload = Buffer.from(value.split(".")[0], "base64url").toString();
+    return stateSchema.parse(JSON.parse(payload));
+  } catch {
+    return null;
+  }
+}
+
 /** Null unless we signed it, and recently. */
 export function readState(
   value: string,
@@ -54,60 +68,62 @@ export function readState(
   const [payload, signature, ...rest] = value.split(".");
   if (!payload || !signature || rest.length > 0) return null;
   if (!sameText(stateSignature(secret, payload), signature)) return null;
-  const {
-    expiresAt,
-    nonce: _,
-    ...state
-  } = stateSchema.parse(
-    JSON.parse(Buffer.from(payload, "base64url").toString()),
-  );
+  const claimed = claimedState(value);
+  if (!claimed) return null;
+  const { expiresAt, nonce: _, ...state } = claimed;
   return expiresAt > now ? state : null;
 }
 
-/** Has to be listed among the app's redirect URLs in Shopify. */
-export const callbackPath = "/api/shopify/callback";
-
-/** Where to send an owner to approve the app. Null where Shopify isn't set up. */
+/** Where to send an owner to approve their app. */
 export function authorizeUrl(
   state: InstallState,
+  app: AppCredentials,
   origin: string,
-): string | null {
-  const credentials = shopifyCredentials();
-  if (!credentials || !isShopDomain(state.shopDomain)) return null;
-  const url = new URL(`https://${state.shopDomain}/admin/oauth/authorize`);
+): string {
+  const url = new URL(approvalAddress(state.shopDomain));
   url.search = new URLSearchParams({
-    client_id: credentials.clientId,
+    client_id: app.clientId,
     scope: shopifyScopes.join(","),
     redirect_uri: `${origin}${callbackPath}`,
-    state: signState(state, credentials.clientSecret),
+    state: signState(state, app.clientSecret),
   }).toString();
   return url.toString();
 }
 
 /**
- * What Shopify sent back, once all of it has been checked: its signature, our
- * state, that they're about the same shop, and that the person who started it is
- * the one who's back.
+ * What Shopify sent back, once all of it has been checked: our state, that it's about
+ * the shop that the store has an app for, that the person who started it is the one
+ * who's back, and Shopify's signature. `app` is what's saved for the store that the
+ * state names.
+ *
+ * Both signatures are made with that app's secret. Who doesn't know it can't make a
+ * state for this store, and one from before another app was saved no longer counts.
+ * The state comes first: when it's right and Shopify's own signature isn't, the owner
+ * most likely mistyped the secret (`wrongSecret`).
  */
 export function readCallback(
   params: URLSearchParams,
   userId: string,
-): { state: InstallState; code: string } | { problem: string } {
-  const credentials = shopifyCredentials();
-  if (!credentials) return { problem: "Shopify isn't set up here." };
-  if (!verifyQuery(params, credentials.clientSecret)) {
-    return { problem: "That didn't come from Shopify." };
-  }
-  const state = readState(params.get("state") ?? "", credentials.clientSecret);
+  app: AppCredentials & { shopDomain: string },
+):
+  | { state: InstallState; code: string }
+  | { problem: string; wrongSecret?: boolean } {
+  const state = readState(params.get("state") ?? "", app.clientSecret);
   if (!state) {
-    return { problem: "That took too long. Start connecting again." };
+    return {
+      problem:
+        "That took too long, or the app was replaced. Start connecting again.",
+    };
   }
   const shop = params.get("shop") ?? "";
-  if (!isShopDomain(shop) || shop !== state.shopDomain) {
+  if (shop !== state.shopDomain || shop !== app.shopDomain) {
     return { problem: "That's about another shop. Start connecting again." };
   }
   if (state.userId !== userId) {
     return { problem: "Someone else started this. Start connecting again." };
+  }
+  if (!verifyQuery(params, app.clientSecret)) {
+    return { problem: "That didn't come from Shopify.", wrongSecret: true };
   }
   const code = params.get("code");
   if (!code) return { problem: "Shopify sent no code." };
@@ -115,6 +131,10 @@ export function readCallback(
 }
 
 /** `expiring` gets a token that lasts an hour, with a refresh token. */
-export function exchangeCode(shopDomain: string, code: string) {
-  return requestTokens(shopDomain, { code, expiring: "1" });
+export function exchangeCode(
+  shopDomain: string,
+  app: AppCredentials,
+  code: string,
+) {
+  return requestTokens(shopDomain, app, { code, expiring: "1" });
 }

@@ -156,6 +156,10 @@ describe("descriptions", () => {
 
   test.each([
     [{ stores: [{ events: [{ shopify: {} }] }] }, 'has no "shopify"'],
+    [
+      { stores: [{ shopify: "saved", events: [{ shopify: {} }] }] },
+      "connected or disconnected",
+    ],
     [{ stores: [{ events: [{ sesions: [] }] }] }, "sesions"],
     [
       { stores: [{ events: [{ sessions: [{ starts: "soon" }] }] }] },

@@ -48,6 +48,9 @@ const constraints: Record<string, string> = {
     "It has bookings, so it can't be deleted. Cancel it instead.",
   shopify_connections_domain:
     "That isn't a shop's address. It ends in .myshopify.com.",
+  shopify_apps_domain:
+    "That isn't a shop's address. It ends in .myshopify.com.",
+  shopify_apps_secret: "That's too short to be an app's client secret.",
   bookings_seats_range: "A booking can have between 1 and 20 seats.",
 };
 
@@ -81,7 +84,7 @@ export function toDomainError(error: unknown): unknown {
 
 /**
  * A failed query names the values it was given, and errors end up in logs. Those
- * can be a shop's tokens, a link to pay, or what a customer wrote.
+ * can be a shop's tokens or its app's secret, a link to pay, or what a customer wrote.
  */
 export function withoutValues(error: unknown): unknown {
   return error instanceof DrizzleQueryError

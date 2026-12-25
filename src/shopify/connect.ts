@@ -7,6 +7,7 @@ import { DomainError } from "@/db/errors";
 import { shopifyTokens } from "@/db/schema";
 import { ShopifyAdmin } from "./admin";
 import { shopifyFor } from "./client";
+import type { AppCredentials } from "./config";
 import { ShopifyError } from "./errors";
 import { exchangeCode } from "./oauth";
 import { markDisconnected } from "./tokens";
@@ -18,23 +19,30 @@ export type ConnectOutcome =
 
 /**
  * For an owner of the store, which the database checks when it's saved. `code` is
- * from a callback that `readCallback` has checked.
+ * from a callback that `readCallback` has checked with this `app`.
  */
 export async function connectShop(
   tenant: Tenant & { storeId: string },
   store: { currency: string },
   {
     shopDomain,
+    app,
     code,
     origin,
-  }: Record<"shopDomain" | "code" | "origin", string>,
+  }: {
+    shopDomain: string;
+    app: AppCredentials;
+    code: string;
+    origin: string;
+  },
 ): Promise<ConnectOutcome> {
   try {
-    // Two stores on one shop would keep ending each other's tokens.
+    // Two stores with the same app would keep ending each other's tokens, and one
+    // of them would let go of checkouts and events that are the other's.
     if (await shopInUse(tenant.storeId, shopDomain)) {
       return { problem: "taken" };
     }
-    const { scope, ...tokens } = await exchangeCode(shopDomain, code);
+    const { scope, ...tokens } = await exchangeCode(shopDomain, app, code);
     if (ShopifyAdmin.missingScopes(scope).length > 0) {
       return { problem: "scopes" };
     }
@@ -43,7 +51,7 @@ export async function connectShop(
     if (shopCurrency !== store.currency) {
       return { problem: "currency", shopCurrency };
     }
-    await saveConnection(tenant, { shopDomain, scopes: scope, tokens });
+    await saveConnection(tenant, { shopDomain, app, scopes: scope, tokens });
     try {
       await shop.subscribeWebhooks(`${origin}/api/shopify/webhooks`);
     } catch (error) {

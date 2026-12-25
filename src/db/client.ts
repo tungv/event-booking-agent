@@ -62,7 +62,7 @@ export function withScheduler<T>(run: (tx: Tx) => Promise<T>) {
  * payments and connections, to find out which store they're in. It then sees no
  * tokens or bookings, and changes nothing.
  *
- * It's also the only way to read a shop's tokens. It doesn't check who is asking,
+ * It's also the only way to read a shop's tokens and its app's secret. It doesn't check who is asking,
  * so in a request, first find out with `withTenant` that they may do it.
  */
 export function withPayments<T>(

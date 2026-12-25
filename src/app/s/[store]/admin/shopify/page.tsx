@@ -1,10 +1,12 @@
 import { Suspense } from "react";
 import { ConfirmForm } from "@/components/confirm-form";
+import { ActionForm, SubmitButton, TextField } from "@/components/form";
 import { Blocks } from "@/components/skeleton";
-import { getConnection } from "@/data/shopify";
+import { getSetup } from "@/data/shopify";
+import { requestOrigin } from "@/lib/origin";
 import { requireOwner } from "@/lib/session";
-import { shopifyCredentials } from "@/shopify/config";
-import { disconnectShopifyAction } from "./actions";
+import { callbackPath, shopifyScopes } from "@/shopify/config";
+import { connectShopifyAction, disconnectShopifyAction } from "./actions";
 
 type Props = PageProps<"/s/[store]/admin/shopify">;
 
@@ -31,8 +33,6 @@ export default function ShopifyPage(props: Props) {
 // Only what's listed here is shown, whatever the address says.
 function problemText(problem: unknown, currency: unknown, ours: string) {
   switch (problem) {
-    case "shop":
-      return "That isn't a shop's address. It ends in .myshopify.com.";
     case "currency":
       return `That shop sells in ${
         typeof currency === "string" && /^[A-Z]{3}$/.test(currency)
@@ -41,10 +41,12 @@ function problemText(problem: unknown, currency: unknown, ours: string) {
       }, and this store in ${ours}. They have to be the same, so it isn't connected.`;
     case "taken":
       return "Another store is already connected to that shop.";
+    case "secret":
+      return "Shopify's answer doesn't fit the client secret you entered. Copy it again from the app, and connect.";
     case "scopes":
-      return "The app wasn't given all the access it needs, so it isn't connected.";
+      return "The app wasn't given all the access it needs, so it isn't connected. Check its scopes.";
     case "failed":
-      return "Shopify didn't let us connect. Try again.";
+      return "Shopify didn't let us connect. Check the client ID and secret, and try again.";
     case "busy":
       return "Bookings are being paid for in the shop you had, so it’s still connected. Try again in a few minutes.";
     case "webhooks":
@@ -58,9 +60,18 @@ async function Shopify({ params, searchParams }: Props) {
   const { store: slug } = await params;
   const query = await searchParams;
   const { store, tenant } = await requireOwner(slug);
-  const connection = await getConnection(tenant);
+  const { connection, app, changing } = await getSetup(tenant);
   const active = connection?.status === "active";
   const problem = problemText(query.problem, query.currency, store.currency);
+  const form = (
+    <ConnectForm
+      slug={slug}
+      currency={store.currency}
+      shopDomain={app?.shopDomain ?? connection?.shopDomain}
+      clientId={app?.clientId}
+      callback={`${await requestOrigin()}${callbackPath}`}
+    />
+  );
   return (
     <>
       {problem && (
@@ -68,7 +79,7 @@ async function Shopify({ params, searchParams }: Props) {
           {problem}
         </p>
       )}
-      {connection && (
+      {connection ? (
         <section className="panel grid gap-4 p-5">
           <h2 className="font-display text-lg font-semibold">
             {active ? "Connected" : "Connection lost"}
@@ -78,52 +89,153 @@ async function Shopify({ params, searchParams }: Props) {
               ? `Payments go to ${connection.shopDomain}.`
               : `Shopify no longer lets us into ${connection.shopDomain}. Connect it again.`}
           </p>
+          {active && changing && (
+            <p className="text-soft">
+              You entered another app for {app?.shopDomain}, but it hasn’t been
+              approved in Shopify. Until then, nothing changes.
+            </p>
+          )}
           <div>
             <ConfirmForm
               action={disconnectShopifyAction.bind(null, slug)}
               trigger="Disconnect"
               title={`Disconnect ${connection.shopDomain}?`}
-              description="Linked events are unlinked, and go back to their Doorlist price. Bookings that are waiting to be paid lose their checkout, and refunds of Shopify payments have to be made in Shopify."
+              description="Linked events are unlinked, and go back to their Doorlist price. Bookings that are waiting to be paid lose their checkout, and refunds of Shopify payments have to be made in Shopify. The app’s client secret is deleted here too."
               confirm="Disconnect"
             />
           </div>
         </section>
-      )}
-      {(!active || query.problem === "webhooks") &&
-        (shopifyCredentials() ? (
-          <form action="/api/shopify/install" className="panel grid gap-4 p-5">
+      ) : (
+        app && (
+          <section className="panel grid gap-4 p-5">
             <h2 className="font-display text-lg font-semibold">
-              Connect a shop
+              Not connected yet
             </h2>
-            <input type="hidden" name="store" value={slug} />
-            <label className="grid gap-1.5 text-sm font-medium">
-              Shop address
-              <input
-                name="shop"
-                className="field"
-                placeholder="your-shop.myshopify.com"
-                defaultValue={connection?.shopDomain}
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-              />
-            </label>
-            <p className="text-sm text-soft">
-              The shop has to sell in {store.currency}, like this store.
+            <p className="text-soft">
+              The app for {app.shopDomain} is saved, but it hasn’t been approved
+              in Shopify. Connect to finish.
             </p>
-            <button
-              type="submit"
-              className="btn btn-primary justify-self-start"
-            >
-              Connect
-            </button>
-          </form>
-        ) : (
-          <p className="panel p-5 text-soft">
-            Shopify isn’t set up on this deployment. It needs SHOPIFY_CLIENT_ID
-            and SHOPIFY_CLIENT_SECRET.
-          </p>
-        ))}
+            <div>
+              <ConfirmForm
+                action={disconnectShopifyAction.bind(null, slug)}
+                trigger="Remove app"
+                title="Remove this app?"
+                description="Its client ID and client secret are deleted here. In Shopify, nothing changes."
+                confirm="Remove app"
+              />
+            </div>
+          </section>
+        )
+      )}
+      {active ? (
+        <details className="panel" open={!!problem || changing}>
+          <summary className="px-5 py-4 font-medium">
+            Connect again, or use another shop or app
+          </summary>
+          <div className="grid gap-4 border-t border-line p-5">
+            <p className="text-sm text-soft">
+              The shop stays connected as it is until you approve the app in
+              Shopify. If it’s another shop or app, bookings that are waiting to
+              be paid then lose their checkout. Another shop also unlinks your
+              events.
+            </p>
+            {form}
+          </div>
+        </details>
+      ) : (
+        <section className="panel grid gap-4 p-5">
+          <h2 className="font-display text-lg font-semibold">Connect a shop</h2>
+          {form}
+        </section>
+      )}
+    </>
+  );
+}
+
+/** What's saved of the app, except its secret: that never leaves the server. */
+function ConnectForm({
+  slug,
+  currency,
+  shopDomain,
+  clientId,
+  callback,
+}: {
+  slug: string;
+  currency: string;
+  shopDomain?: string;
+  clientId?: string;
+  callback: string;
+}) {
+  return (
+    <>
+      <p className="text-soft">
+        Your shop needs an app of its own, which lets Doorlist in. You make it
+        once.
+      </p>
+      <ol className="grid list-decimal gap-2 pl-5 text-sm">
+        <li>
+          In Shopify’s Dev Dashboard, create an app for your shop, with custom
+          distribution. It isn’t embedded in the Shopify admin.
+        </li>
+        <li>
+          Add this redirect URL:
+          <code className="block font-mono break-all">{callback}</code>
+        </li>
+        <li>
+          Give it these scopes:
+          <code className="block font-mono break-words">
+            {shopifyScopes.join(", ")}
+          </code>
+        </li>
+        <li>
+          Copy its client ID and client secret to here, and approve the app when
+          Shopify asks.
+        </li>
+      </ol>
+      <ActionForm
+        action={connectShopifyAction.bind(null, slug)}
+        className="grid gap-4"
+      >
+        <TextField
+          name="shop"
+          label="Shop address"
+          hint={`The shop has to sell in ${currency}, like this store.`}
+          placeholder="your-shop.myshopify.com"
+          defaultValue={shopDomain}
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          required
+        />
+        <TextField
+          name="clientId"
+          label="Client ID"
+          defaultValue={clientId}
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          required
+        />
+        <TextField
+          name="clientSecret"
+          type="password"
+          label="Client secret"
+          hint={
+            clientId
+              ? "One is saved. Leave this empty to keep it."
+              : "Nobody can read it here once it’s saved, not even you."
+          }
+          // Or a browser would offer to save it, or fill in someone's password.
+          autoComplete="new-password"
+          required={!clientId}
+        />
+        <SubmitButton
+          className="btn btn-primary justify-self-start"
+          pending="Connecting…"
+        >
+          Connect
+        </SubmitButton>
+      </ActionForm>
     </>
   );
 }

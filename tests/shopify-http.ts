@@ -2,10 +2,14 @@
  * Stands in for Shopify's servers, one made-up shop at a time. Requests to any
  * other myshopify.com address fail, so no test reaches the real one.
  */
+import type { AppCredentials } from "@/shopify/config";
 import { type ShopifyTokens, wait } from "@/shopify/tokens";
 
-process.env.SHOPIFY_CLIENT_ID = "test-client";
-process.env.SHOPIFY_CLIENT_SECRET = "test-secret";
+/** An app of a store's own, as its owner made it in Shopify. */
+export const appNamed = (name: string): AppCredentials => ({
+  clientId: `client-${name}`,
+  clientSecret: `the-secret-of-${name}`,
+});
 
 export type Sent = {
   path: string;

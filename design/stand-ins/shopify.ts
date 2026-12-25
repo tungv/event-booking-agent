@@ -26,3 +26,6 @@ export const shopifyFactory: ShopifyFactory = async ({ storeId }) => {
   }
   return found.shop;
 };
+
+/** The page that says that nothing can be approved here. */
+export const approvalAddress = () => `${process.env.DESIGN_SERVER}/approval`;

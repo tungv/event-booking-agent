@@ -134,6 +134,27 @@
       "when": 1798174768575,
       "tag": "0018_refunds_after_cancelling",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798176531491,
+      "tag": "0019_shopify_app_per_store",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798176586143,
+      "tag": "0020_shopify_apps",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798176586406,
+      "tag": "0021_shopify_app_rules",
+      "breakpoints": true
     }
   ]
 }

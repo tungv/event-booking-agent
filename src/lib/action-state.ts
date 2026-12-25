@@ -24,11 +24,15 @@ export function parseForm<T extends z.ZodType>(
   throw new InvalidForm(fieldErrors);
 }
 
-/** Runs a server action's body and turns expected failures into form state. */
+/**
+ * Runs a server action's body and turns expected failures into form state. That goes
+ * back to the browser with what was submitted, except for the fields in `secret`.
+ */
 export async function runAction(
   previous: ActionState,
   formData: FormData,
   body: () => Promise<string>,
+  { secret = [] }: { secret?: string[] } = {},
 ): Promise<ActionState> {
   const id = previous.id + 1;
   try {
@@ -38,7 +42,11 @@ export async function runAction(
     unstable_rethrow(error); // redirect() and notFound()
     const values: ActionState["values"] = {};
     for (const [key, value] of formData) {
-      if (typeof value === "string" && !key.startsWith("$")) {
+      if (
+        typeof value === "string" &&
+        !key.startsWith("$") &&
+        !secret.includes(key)
+      ) {
         values[key] = [...(values[key] ?? []), value];
       }
     }

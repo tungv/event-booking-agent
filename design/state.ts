@@ -30,6 +30,7 @@ import {
   payments,
   seriesRepeat,
   sessionStatus,
+  shopifyApps,
   shopifyConnections,
   storeAccounts,
   stores,
@@ -109,7 +110,7 @@ const event = z.strictObject({
   price: z.number().optional(),
   /**
    * Sold in Shopify, as a product variant of this title and price. `gone` if the
-   * shop no longer has it. Only in a store that has `shopify`.
+   * shop no longer has it. Only in a store whose `shopify` is more than "saved".
    */
   shopify: z
     .strictObject({
@@ -148,8 +149,11 @@ const store = z.strictObject({
   tagline: z.string().optional(),
   timezone: z.string().refine(isTimeZone, "Not a time zone.").optional(),
   currency: z.enum(currencies).optional(),
-  /** Its Shopify shop. "disconnected" once Shopify no longer lets the app in. */
-  shopify: z.enum(["connected", "disconnected"]).optional(),
+  /**
+   * Its Shopify shop. "saved" while its app was entered, but not approved in Shopify.
+   * "disconnected" once Shopify no longer lets the app in.
+   */
+  shopify: z.enum(["saved", "connected", "disconnected"]).optional(),
   /** Who has an account. The key is what goes in `?as=`. */
   people: z
     .record(
@@ -368,6 +372,7 @@ export function expand(
     series: [] as (typeof eventSeries.$inferInsert)[],
     sessions: [] as (typeof eventSessions.$inferInsert)[],
     bookings: [] as (typeof bookings.$inferInsert)[],
+    apps: [] as (typeof shopifyApps.$inferInsert)[],
     connections: [] as (typeof shopifyConnections.$inferInsert)[],
     payments: [] as (typeof payments.$inferInsert)[],
   };
@@ -435,11 +440,22 @@ export function expand(
       shop.variants.push(variant);
       return variant;
     };
+    const shopDomain = `${slug.slice(0, 50)}.myshopify.com`;
     if (spec.shopify) {
+      rows.apps.push({
+        storeId,
+        shopDomain,
+        clientId: "client-id-in-design-mode",
+        clientSecret: "client-secret-in-design-mode",
+      });
+    }
+    // Only a shop that was connected once has events linked to it.
+    const hadShop = !!spec.shopify && spec.shopify !== "saved";
+    if (hadShop) {
       shops[storeId] = shop;
       rows.connections.push({
         storeId,
-        shopDomain: `${slug.slice(0, 50)}.myshopify.com`,
+        shopDomain,
         status: spec.shopify === "connected" ? "active" : "disconnected",
       });
     }
@@ -476,7 +492,7 @@ export function expand(
           path: `${base}/admin/shopify`,
           as: owner,
           shows: spec.shopify
-            ? `back office, Shopify, ${spec.shopify}`
+            ? `back office, Shopify, ${spec.shopify === "saved" ? "app saved but not approved" : spec.shopify}`
             : "back office, Shopify, not connected",
         },
       );
@@ -504,9 +520,9 @@ export function expand(
         details.price === undefined && currency === sample.store.currency
           ? like.priceMinor
           : toMinor(details.price ?? usualPrice(currency), currency);
-      if (details.shopify && !spec.shopify) {
+      if (details.shopify && !hadShop) {
         throw new Error(
-          `"${title}" is sold in Shopify, but its store has no "shopify".`,
+          `"${title}" is sold in Shopify, but its store has no "shopify" that's connected or disconnected.`,
         );
       }
       const sold =
@@ -744,7 +760,7 @@ export function expand(
       if (made.draft) shop.drafts.push(made.draft);
     }
     // Something else to link an event to.
-    if (spec.shopify) {
+    if (hadShop) {
       addVariant("gift", "Gift card", toMinor(usualPrice(currency), currency));
       addVariant(
         "early",
@@ -775,6 +791,7 @@ export async function apply<T extends PgQueryResultHKT>(
     const tables = [
       [stores, rows.stores],
       [storeAccounts, rows.accounts],
+      [shopifyApps, rows.apps],
       [shopifyConnections, rows.connections],
       [hosts, rows.hosts],
       [events, rows.events],

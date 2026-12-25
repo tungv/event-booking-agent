@@ -1,13 +1,15 @@
 /**
  * A shop's access token lasts about an hour and comes with a refresh token, which
- * gets the next pair. Both are only read and replaced as app_payments.
+ * gets the next pair. Only the app they were issued to can do that, so its credentials
+ * are kept with them. All of it is only read, and replaced, as app_payments.
  */
 import { and, eq, exists, lt } from "drizzle-orm";
 import { z } from "zod";
 import { withPayments } from "@/db/client";
 import { shopifyConnections, shopifyTokens } from "@/db/schema";
-import { isShopDomain, shopifyCredentials } from "./config";
+import { type AppCredentials, isShopDomain } from "./config";
 import { ShopifyError } from "./errors";
+import { verifyWebhook } from "./hmac";
 
 export type ShopifyTokens = {
   accessToken: string;
@@ -34,18 +36,15 @@ export const wait = (ms: number) =>
  */
 export async function requestTokens(
   shopDomain: string,
+  app: AppCredentials,
   grant: Record<string, string>,
 ): Promise<ShopifyTokens & { scope: string }> {
-  const credentials = shopifyCredentials();
-  if (!credentials) {
-    throw new ShopifyError("Shopify isn't set up here.", "unavailable");
-  }
   if (!isShopDomain(shopDomain)) {
     throw new ShopifyError("That isn't a shop's address.", "refused");
   }
   const body = new URLSearchParams({
-    client_id: credentials.clientId,
-    client_secret: credentials.clientSecret,
+    client_id: app.clientId,
+    client_secret: app.clientSecret,
     ...grant,
   });
   for (let attempt = 1; ; attempt++) {
@@ -98,6 +97,8 @@ function read(storeId: string, shopDomain: string) {
   return withPayments(storeId, async (tx) => {
     const [tokens] = await tx
       .select({
+        clientId: shopifyTokens.clientId,
+        clientSecret: shopifyTokens.clientSecret,
         accessToken: shopifyTokens.accessToken,
         accessTokenExpiresAt: shopifyTokens.accessTokenExpiresAt,
         refreshToken: shopifyTokens.refreshToken,
@@ -168,7 +169,7 @@ async function refresh(
 
   let next: ShopifyTokens;
   try {
-    const { scope: _, ...tokens } = await requestTokens(shopDomain, {
+    const { scope: _, ...tokens } = await requestTokens(shopDomain, before, {
       grant_type: "refresh_token",
       refresh_token: before.refreshToken,
     });
@@ -205,6 +206,8 @@ async function refresh(
       .where(
         and(
           eq(shopifyTokens.storeId, storeId),
+          // The owner may have connected another app in the meantime.
+          eq(shopifyTokens.clientId, before.clientId),
           lt(shopifyTokens.accessTokenExpiresAt, next.accessTokenExpiresAt),
         ),
       )
@@ -238,4 +241,38 @@ export async function markDisconnected(storeId: string, refreshToken: string) {
         ),
       ),
   );
+}
+
+/**
+ * The stores that a webhook is for: those connected to the shop it names, with the
+ * app that signed it. The name is only a claim, so a store whose app didn't sign it is
+ * left out. More than one if a store that was disconnected had this shop before, and
+ * none if there's no telling who sent it.
+ */
+export async function storesSigningAs(
+  shopDomain: string,
+  rawBody: Uint8Array,
+  hmacHeader: string | null,
+): Promise<string[]> {
+  if (!hmacHeader || !isShopDomain(shopDomain)) return [];
+  const connections = await withPayments(null, (tx) =>
+    tx
+      .select({ storeId: shopifyConnections.storeId })
+      .from(shopifyConnections)
+      .where(eq(shopifyConnections.shopDomain, shopDomain)),
+  );
+  const signed: string[] = [];
+  for (const { storeId } of connections) {
+    // Secrets are only shown one store at a time.
+    const [app] = await withPayments(storeId, (tx) =>
+      tx
+        .select({ clientSecret: shopifyTokens.clientSecret })
+        .from(shopifyTokens)
+        .where(eq(shopifyTokens.storeId, storeId)),
+    );
+    if (app && verifyWebhook(rawBody, hmacHeader, app.clientSecret)) {
+      signed.push(storeId);
+    }
+  }
+  return signed;
 }

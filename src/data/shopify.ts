@@ -6,11 +6,13 @@ import { DomainError } from "@/db/errors";
 import {
   events,
   payments,
+  shopifyApps,
   shopifyConnections,
   shopifyTokens,
 } from "@/db/schema";
 import { tags } from "@/lib/cache-tags";
 import { type ShopifyVariant, shopifyFor } from "@/shopify/client";
+import type { AppCredentials } from "@/shopify/config";
 import { ShopifyError } from "@/shopify/errors";
 import type { ShopifyTokens } from "@/shopify/tokens";
 import { isPayable, someoneIsPaying, withdrawAllCheckouts } from "./payments";
@@ -37,6 +39,101 @@ export async function getConnection(
       .where(eq(shopifyConnections.storeId, tenant.storeId)),
   );
   return connection ?? null;
+}
+
+/** The app that an owner entered last. Its secret only leaves with `readApp`. */
+export type App = { shopDomain: string; clientId: string };
+
+/** For the owner's page. To anyone else there's no app. */
+export async function getSetup(tenant: StoreTenant): Promise<{
+  connection: Connection | null;
+  app: App | null;
+  /** Whether the shop is still connected in another way than the app says. */
+  changing: boolean;
+}> {
+  const connection = await getConnection(tenant);
+  return withTenant(tenant, async (tx) => {
+    const [app] = await tx
+      .select({
+        shopDomain: shopifyApps.shopDomain,
+        clientId: shopifyApps.clientId,
+      })
+      .from(shopifyApps)
+      .where(eq(shopifyApps.storeId, tenant.storeId));
+    const [tokens] = await tx
+      .select({ clientId: shopifyTokens.clientId })
+      .from(shopifyTokens)
+      .where(eq(shopifyTokens.storeId, tenant.storeId));
+    return {
+      connection,
+      app: app ?? null,
+      changing:
+        !!app &&
+        ((!!connection && connection.shopDomain !== app.shopDomain) ||
+          (!!tokens && tokens.clientId !== app.clientId)),
+    };
+  });
+}
+
+/**
+ * The app with its secret. It works for whoever calls it, so first find out that
+ * they're the store's owner, and never send the secret to a browser.
+ */
+export async function readApp(
+  storeId: string,
+): Promise<(App & AppCredentials) | null> {
+  const [app] = await withPayments(storeId, (tx) =>
+    tx
+      .select({
+        shopDomain: shopifyApps.shopDomain,
+        clientId: shopifyApps.clientId,
+        clientSecret: shopifyApps.clientSecret,
+      })
+      .from(shopifyApps)
+      .where(eq(shopifyApps.storeId, storeId)),
+  );
+  return app ?? null;
+}
+
+/**
+ * Keeps the app to connect with, for owners. Without a secret, it keeps the one that
+ * was saved for this client ID. A shop that's connected goes on as it was: only
+ * `saveConnection` replaces its app, once Shopify has approved this one.
+ */
+export async function saveApp(
+  tenant: StoreTenant,
+  { clientSecret, ...app }: App & { clientSecret: string | null },
+): Promise<void> {
+  const { storeId } = tenant;
+  await requireOwnerOf(tenant);
+  const saved = await withTenant(tenant, (tx) =>
+    clientSecret
+      ? tx
+          .insert(shopifyApps)
+          .values({ storeId, ...app, clientSecret })
+          // Values, not `excluded`: nobody who's signed in can read the secret back.
+          .onConflictDoUpdate({
+            target: shopifyApps.storeId,
+            set: { ...app, clientSecret },
+          })
+          .returning({ storeId: shopifyApps.storeId })
+      : tx
+          .update(shopifyApps)
+          .set({ shopDomain: app.shopDomain })
+          .where(
+            and(
+              eq(shopifyApps.storeId, storeId),
+              eq(shopifyApps.clientId, app.clientId),
+            ),
+          )
+          .returning({ storeId: shopifyApps.storeId }),
+  );
+  if (saved.length === 0) {
+    throw new DomainError(
+      "SECRET_NEEDED",
+      "Enter the client secret that goes with this client ID.",
+    );
+  }
 }
 
 /** Whether another store is connected to this shop. */
@@ -76,25 +173,42 @@ async function takeConnection(tx: Tx, storeId: string) {
     .select({
       shopDomain: shopifyConnections.shopDomain,
       status: shopifyConnections.status,
+      /** Of the app it's connected with. Null if there are no tokens. */
+      clientId: shopifyTokens.clientId,
     })
     .from(shopifyConnections)
+    .leftJoin(
+      shopifyTokens,
+      eq(shopifyTokens.storeId, shopifyConnections.storeId),
+    )
     .where(eq(shopifyConnections.storeId, storeId))
-    .for("update");
+    .for("update", { of: shopifyConnections });
   return connection ?? null;
 }
+type Taken = NonNullable<Awaited<ReturnType<typeof takeConnection>>>;
+
+const hasOtherApp = ({ clientId }: Taken, app: AppCredentials) =>
+  clientId !== null && clientId !== app.clientId;
 
 /**
- * Before a store is without its shop, or has another. Call `withdrawAllCheckouts`
- * first: this refuses if a checkout was opened after that. Variants belong to a
- * shop, so they mean nothing without it.
+ * Before a store is without its shop or its app, or has another. Call
+ * `withdrawAllCheckouts` first: this refuses if a checkout was opened after that.
  */
-async function letShopGo(tx: Tx, storeId: string, { status }: Connection) {
+async function requireNoCheckouts(
+  tx: Tx,
+  storeId: string,
+  { status }: Connection,
+) {
   const open = await tx
     .select({ id: payments.id })
     .from(payments)
     .where(isPayable(storeId))
     .limit(1);
   if (status === "active" && open.length > 0) throw someoneIsPaying();
+}
+
+/** Variants belong to a shop, so they mean nothing without it. */
+async function unlinkEvents(tx: Tx, storeId: string) {
   await tx
     .update(events)
     .set({ shopifyProductId: null, shopifyVariantId: null })
@@ -104,27 +218,38 @@ async function letShopGo(tx: Tx, storeId: string, { status }: Connection) {
 }
 
 /**
- * Only an owner can: the database says so. If the store had another shop, its open
- * checkouts are withdrawn, and events that were linked to its variants unlinked.
+ * Only an owner can: the database says so. If the store had another shop or another
+ * app, its open checkouts are withdrawn first, while the old one still can. Events
+ * that were linked to another shop's variants are unlinked. The tokens replace those
+ * of the old app, together with its credentials.
  */
 export async function saveConnection(
   tenant: StoreTenant,
   {
     shopDomain,
+    app,
     scopes,
     tokens,
-  }: { shopDomain: string; scopes: string; tokens: ShopifyTokens },
+  }: {
+    shopDomain: string;
+    app: AppCredentials;
+    scopes: string;
+    tokens: ShopifyTokens;
+  },
 ): Promise<void> {
   const { storeId } = tenant;
-  const old = await getConnection(tenant);
-  if (old && old.shopDomain !== shopDomain) {
+  const replaces = (before: Taken) =>
+    before.shopDomain !== shopDomain || hasOtherApp(before, app);
+  const old = await withTenant(tenant, (tx) => takeConnection(tx, storeId));
+  if (old && replaces(old)) {
     await requireOwnerOf(tenant);
     await withdrawAllCheckouts(storeId);
   }
   await withTenant(tenant, async (tx) => {
     const before = await takeConnection(tx, storeId);
-    if (before && before.shopDomain !== shopDomain) {
-      await letShopGo(tx, storeId, before);
+    if (before && replaces(before)) {
+      await requireNoCheckouts(tx, storeId, before);
+      if (before.shopDomain !== shopDomain) await unlinkEvents(tx, storeId);
     }
     const connection = { shopDomain, scopes, status: "active" as const };
     await tx
@@ -135,15 +260,20 @@ export async function saveConnection(
         set: connection,
       });
     // Values, not `excluded`: nobody who's signed in can read tokens back.
+    const secrets = {
+      clientId: app.clientId,
+      clientSecret: app.clientSecret,
+      ...tokens,
+    };
     await tx
       .insert(shopifyTokens)
-      .values({ storeId, ...tokens })
-      .onConflictDoUpdate({ target: shopifyTokens.storeId, set: tokens });
+      .values({ storeId, ...secrets })
+      .onConflictDoUpdate({ target: shopifyTokens.storeId, set: secrets });
   });
 }
 
 /**
- * Withdraws open checkouts, forgets the shop and its tokens, and unlinks its
+ * Withdraws open checkouts, forgets the shop, its tokens and its app, and unlinks its
  * events. Owners only. Refused while a checkout can't be withdrawn, unless Shopify
  * no longer lets us in anyway.
  */
@@ -151,9 +281,11 @@ export async function disconnectShop(tenant: StoreTenant): Promise<void> {
   await requireOwnerOf(tenant);
   await withdrawAllCheckouts(tenant.storeId);
   await withTenant(tenant, async (tx) => {
+    await tx.delete(shopifyApps).where(eq(shopifyApps.storeId, tenant.storeId));
     const connection = await takeConnection(tx, tenant.storeId);
     if (!connection) return;
-    await letShopGo(tx, tenant.storeId, connection);
+    await requireNoCheckouts(tx, tenant.storeId, connection);
+    await unlinkEvents(tx, tenant.storeId);
     await tx
       .delete(shopifyConnections)
       .where(eq(shopifyConnections.storeId, tenant.storeId));

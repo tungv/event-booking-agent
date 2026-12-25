@@ -1,6 +1,6 @@
 /**
- * A store that sells through Shopify, with a payment in every state, and one that
- * Shopify no longer lets in.
+ * A store that sells through Shopify, with a payment in every state, one that Shopify
+ * no longer lets in, and one whose app hasn't been approved yet.
  */
 import type { State } from "../state";
 
@@ -93,6 +93,12 @@ const state: State = {
           ],
         },
       ],
+    },
+    {
+      name: "About to connect",
+      currency: "AUD",
+      shopify: "saved",
+      events: [{ title: "Not for sale in Shopify yet", price: 30 }],
     },
   ],
 };

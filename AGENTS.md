@@ -29,6 +29,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - A booking for a linked event needs its payment, inserted in the same transaction.
 - To tell whether a booking is paid in Shopify, check `booking.paymentId`, not whether its event is linked.
 - Tests and design mode use the fake shop in `src/shopify/fake.ts`, never Shopify.
+- Each store has its own Shopify app. Its client secret is as secret as the tokens: read it only with `withPayments`, and never put it in a prop, an address, an error or a log. An action that takes it names it in the `secret` option of `runAction`.
 - When a store's shop or its prices change, also expire `tags.storePrices(store.id)`.
 - Before using UI SDK, read `node_modules/@ui-sdk/react/docs/llms.txt` and the page of each component you use.
 - To work on how something looks, run `bun run design`. It needs no network, secrets or sign-in, and its data is disposable. The app shows what's in `design/current.json`: edit it to reach any state, and reload. `bun run design pages` lists the pages to open. See "Design mode" in README.md.

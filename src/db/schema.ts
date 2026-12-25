@@ -270,6 +270,46 @@ export const shopifyConnections = pgTable(
   ],
 );
 
+/**
+ * The app that an owner made for their shop, as they entered it last. It's here from
+ * before the shop is connected, because connecting it takes the secret. Nothing else
+ * goes by it: a connected shop works with the app in `shopify_tokens`.
+ *
+ * Owners write the secret and can't read it back. Only `withPayments` can.
+ */
+export const shopifyApps = pgTable(
+  "shopify_apps",
+  {
+    storeId: uuid("store_id")
+      .primaryKey()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    shopDomain: text("shop_domain").notNull(),
+    clientId: text("client_id").notNull(),
+    clientSecret: text("client_secret").notNull(),
+  },
+  (t) => [
+    // The secret is sent to this address.
+    check(
+      "shopify_apps_domain",
+      sql`${t.shopDomain} ~ '^[a-z0-9][a-z0-9-]*[.]myshopify[.]com$'`,
+    ),
+    // It signs things, so it can't be something to guess.
+    check("shopify_apps_secret", sql`char_length(${t.clientSecret}) >= 16`),
+    // Which columns is up to the privileges in 0021_shopify_app_rules.sql.
+    pgPolicy("shopify_apps_owner_all", {
+      for: "all",
+      to: appUser,
+      using: sql`${inStore} and ${isOwner}`,
+      withCheck: sql`${inStore} and ${isOwner}`,
+    }),
+    pgPolicy("shopify_apps_payments_read", {
+      for: "select",
+      to: appPayments,
+      using: inStore,
+    }),
+  ],
+);
+
 /** Owners write these and can't read them back. Only `withPayments` can. */
 export const shopifyTokens = pgTable(
   "shopify_tokens",
@@ -277,6 +317,10 @@ export const shopifyTokens = pgTable(
     storeId: uuid("store_id")
       .primaryKey()
       .references(() => shopifyConnections.storeId, { onDelete: "cascade" }),
+    // The app they were issued to. No other can renew them, and it signs the
+    // shop's webhooks.
+    clientId: text("client_id").notNull(),
+    clientSecret: text("client_secret").notNull(),
     accessToken: text("access_token").notNull(),
     accessTokenExpiresAt: timestamp("access_token_expires_at", {
       withTimezone: true,
@@ -287,7 +331,7 @@ export const shopifyTokens = pgTable(
     }).notNull(),
   },
   () => [
-    // Which columns is up to the privileges in 0015_payment_rules.sql.
+    // Which columns is up to the privileges in 0015 and 0021.
     pgPolicy("shopify_tokens_owner_all", {
       for: "all",
       to: appUser,

@@ -2,13 +2,14 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { Client } from "pg";
-import { getConnection, saveConnection } from "@/data/shopify";
+import { getConnection, saveApp, saveConnection } from "@/data/shopify";
 import { createStore } from "@/data/stores";
 import { withPayments } from "@/db/client";
 import { shopifyTokens } from "@/db/schema";
 import { ShopifyAdmin } from "@/shopify/admin";
 import { accessToken } from "@/shopify/tokens";
 import {
+  appNamed,
   pretendShop,
   type Sent,
   tokenReply,
@@ -575,8 +576,10 @@ describe("a store's tokens", () => {
     storeIds.push(storeId);
     const shop = pretendShop(answer);
     const tenant = { storeId, userId };
+    const app = appNamed(storeId);
     await saveConnection(tenant, {
       shopDomain: shop.shopDomain,
+      app,
       scopes: "",
       tokens: tokensExpiring("first", lastsMs),
     });
@@ -591,7 +594,7 @@ describe("a store's tokens", () => {
       );
       return row;
     };
-    return { ...shop, storeId, tenant, token, stored };
+    return { ...shop, app, storeId, tenant, token, stored };
   }
 
   test("is used as long as it lasts", async () => {
@@ -601,7 +604,7 @@ describe("a store's tokens", () => {
   });
 
   test("is renewed shortly before it expires", async () => {
-    const { token, sent, stored } = await connected(() =>
+    const { token, sent, stored, app } = await connected(() =>
       tokenReply("second", 1800),
     );
     const before = Date.now();
@@ -610,8 +613,8 @@ describe("a store's tokens", () => {
       {
         path: "/admin/oauth/access_token",
         form: {
-          client_id: "test-client",
-          client_secret: "test-secret",
+          client_id: app.clientId,
+          client_secret: app.clientSecret,
           grant_type: "refresh_token",
           refresh_token: "refresh-first",
         },
@@ -649,6 +652,37 @@ describe("a store's tokens", () => {
     expect(await shop.token()).toBe("access-theirs");
     expect(await getConnection(shop.tenant)).toMatchObject({
       status: "active",
+    });
+  });
+
+  test("goes by the app it was issued to, not the one entered last", async () => {
+    const { token, sent, tenant, app, shopDomain, stored } = await connected(
+      () => tokenReply("second"),
+    );
+    await saveApp(tenant, { shopDomain, ...appNamed("newer") });
+    expect(await token()).toBe("access-second");
+    expect(sent[0].form).toMatchObject({
+      client_id: app.clientId,
+      client_secret: app.clientSecret,
+    });
+    expect(await stored()).toMatchObject(app);
+  });
+
+  test("of an app that was just replaced isn't kept", async () => {
+    const newer = appNamed("newer");
+    const shop = await connected(async () => {
+      await saveConnection(shop.tenant, {
+        shopDomain: shop.shopDomain,
+        app: newer,
+        scopes: "",
+        tokens: tokensExpiring("newer", 1_800_000),
+      });
+      return tokenReply("late", 3600);
+    });
+    expect(await shop.token()).toBe("access-newer");
+    expect(await shop.stored()).toMatchObject({
+      ...newer,
+      accessToken: "access-newer",
     });
   });
 

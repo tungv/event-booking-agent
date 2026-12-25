@@ -1,9 +1,8 @@
-/** The app's credentials, or null where Shopify isn't set up. */
-export function shopifyCredentials() {
-  const clientId = process.env.SHOPIFY_CLIENT_ID;
-  const clientSecret = process.env.SHOPIFY_CLIENT_SECRET;
-  return clientId && clientSecret ? { clientId, clientSecret } : null;
-}
+/** The credentials of the app that a store's owner made for their shop. */
+export type AppCredentials = { clientId: string; clientSecret: string };
+
+/** Has to be listed among the app's redirect URLs in Shopify. */
+export const callbackPath = "/api/shopify/callback";
 
 /** Writing includes reading, so there's no need to ask for both. */
 export const shopifyScopes = [

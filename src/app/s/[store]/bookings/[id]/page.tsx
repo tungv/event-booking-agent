@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
@@ -24,6 +23,7 @@ import { toCalendarEntry } from "@/lib/booking-calendar";
 import { googleCalendarUrl, outlookCalendarUrl } from "@/lib/calendar";
 import { formatMoney, formatSession, formatTime, seats } from "@/lib/format";
 import { getLiveSessions } from "@/lib/live";
+import { requestOrigin } from "@/lib/origin";
 import { getStoreContext, requireUser } from "@/lib/session";
 import { id as idSchema } from "@/lib/validation";
 import {
@@ -73,10 +73,7 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
   const booking = await getMyBooking(tenant, { id });
   if (!booking) notFound();
 
-  const requestHeaders = await headers();
-  const host = requestHeaders.get("host") ?? "localhost:3000";
-  const protocol = requestHeaders.get("x-forwarded-proto") ?? "http";
-  const entry = toCalendarEntry(booking, store, `${protocol}://${host}`);
+  const entry = toCalendarEntry(booking, store, await requestOrigin());
 
   const [sessions, group] = await Promise.all([
     getLiveSessions(store.id),

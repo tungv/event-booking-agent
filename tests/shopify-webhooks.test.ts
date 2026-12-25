@@ -7,6 +7,7 @@ import { POST } from "@/app/api/shopify/webhooks/route";
 import { joinStore } from "@/data/accounts";
 import { createBookings, getMyBooking } from "@/data/bookings";
 import { createEvent, getAvailability } from "@/data/events";
+import { saveApp } from "@/data/shopify";
 import { createStore } from "@/data/stores";
 import { withTenant } from "@/db/client";
 import { events, shopifyConnections, shopifyTokens } from "@/db/schema";
@@ -16,14 +17,13 @@ import { fakeShopify, installFakeShopify } from "@/shopify/fake";
 import { sign } from "@/shopify/hmac";
 
 const run = crypto.randomUUID().slice(0, 8);
-const secret = "webhook-test-secret";
-const before = process.env.SHOPIFY_CLIENT_SECRET;
+/** Every store's app has a secret of its own. */
+const secretOf = (name: string) => `webhook-secret-of-${name}`;
 
 let owner: Client;
 const storeIds: string[] = [];
 
 beforeAll(async () => {
-  process.env.SHOPIFY_CLIENT_SECRET = secret;
   installFakeShopify();
   owner = new Client({
     connectionString: process.env.DATABASE_URL_UNPOOLED?.replace(
@@ -34,8 +34,6 @@ beforeAll(async () => {
   await owner.connect();
 });
 afterAll(async () => {
-  if (before === undefined) delete process.env.SHOPIFY_CLIENT_SECRET;
-  else process.env.SHOPIFY_CLIENT_SECRET = before;
   await owner.query("delete from bookings where store_id = any($1)", [
     storeIds,
   ]);
@@ -47,15 +45,17 @@ async function deliver(
   topic: string,
   shopDomain: string,
   payload: unknown,
-  { signature }: { signature?: string | null } = {},
+  { signature, secret }: { signature?: string | null; secret?: string } = {},
 ) {
   const body = JSON.stringify(payload);
+  // As Shopify does it, with the secret of the app in that shop.
+  const own = secretOf(shopDomain.split(".")[0].replace(`test-${run}-`, ""));
   const headers = new Headers({
     "x-shopify-topic": topic,
     "x-shopify-shop-domain": shopDomain,
   });
   const hmac =
-    signature === undefined ? sign(secret, body, "base64") : signature;
+    signature === undefined ? sign(secret ?? own, body, "base64") : signature;
   if (hmac !== null) headers.set("x-shopify-hmac-sha256", hmac);
   const response = await POST(
     new Request("http://localhost/api/shopify/webhooks", {
@@ -68,7 +68,7 @@ async function deliver(
 }
 
 /** A connected store with one booking of 2 seats that's waiting to be paid. */
-async function open(name: string) {
+async function open(name: string, shopName = name) {
   const userId = `test_${run}_hook_${name}_owner`;
   const storeId = await createStore(userId, {
     slug: `test-${run}-hook-${name}`,
@@ -79,13 +79,15 @@ async function open(name: string) {
   });
   storeIds.push(storeId);
   const staff = { storeId, userId };
-  const domain = `test-${run}-${name}.myshopify.com`;
+  const domain = `test-${run}-${shopName}.myshopify.com`;
   const shop = fakeShopify(storeId);
   const { variantId, productId } = shop.setVariant({ priceMinor: 5000 });
   await withTenant(staff, async (tx) => {
     await tx.insert(shopifyConnections).values({ storeId, shopDomain: domain });
     await tx.insert(shopifyTokens).values({
       storeId,
+      clientId: name,
+      clientSecret: secretOf(name),
       accessToken: "access",
       accessTokenExpiresAt: new Date(),
       refreshToken: "refresh",
@@ -172,7 +174,7 @@ async function open(name: string) {
 const unpaid = ["pending", "unpaid"];
 const paid = ["pending", "paid"];
 
-// One at a time, because the secret is shared.
+// One at a time, because some watch what's logged.
 describe.serial("a webhook", () => {
   test("has to be signed by Shopify", async () => {
     const { domain, pay, state, connection } = await open("signed");
@@ -182,7 +184,8 @@ describe.serial("a webhook", () => {
       "",
       "wrong",
       sign("another-secret", JSON.stringify(order), "base64"),
-      sign(secret, "{}", "base64"),
+      sign(secretOf("signed"), "{}", "base64"),
+      sign("", JSON.stringify(order), "base64"),
     ]) {
       expect(await deliver("orders/paid", domain, order, { signature })).toBe(
         401,
@@ -195,29 +198,75 @@ describe.serial("a webhook", () => {
     expect(await connection()).toBe("active");
   });
 
-  test("can't be checked without the secret", async () => {
-    const { domain, pay, state } = await open("unset");
-    const order = pay();
-    const log = spyOn(console, "error").mockImplementation(() => {});
-    delete process.env.SHOPIFY_CLIENT_SECRET;
-    try {
-      expect(await deliver("orders/paid", domain, order)).toBe(500);
-      expect(log).toHaveBeenCalledTimes(1);
-    } finally {
-      process.env.SHOPIFY_CLIENT_SECRET = secret;
-      log.mockRestore();
-    }
-    expect(await state()).toEqual(unpaid);
-  });
-
-  test("from a shop that no store has does nothing", async () => {
+  test("from a shop that no store has isn't believed", async () => {
     const { pay, state, connection } = await open("unknown");
     const order = pay();
-    const stranger = `test-${run}-nobody.myshopify.com`;
-    expect(await deliver("orders/paid", stranger, order)).toBe(200);
-    expect(await deliver("app/uninstalled", stranger, {})).toBe(200);
+    const secret = secretOf("unknown");
+    for (const stranger of [
+      `test-${run}-nobody.myshopify.com`,
+      "evil.com",
+      "",
+    ]) {
+      expect(await deliver("orders/paid", stranger, order)).toBe(401);
+      expect(await deliver("orders/paid", stranger, order, { secret })).toBe(
+        401,
+      );
+      expect(await deliver("app/uninstalled", stranger, {}, { secret })).toBe(
+        401,
+      );
+    }
     expect(await state()).toEqual(unpaid);
     expect(await connection()).toBe("active");
+  });
+
+  test("signed by one store's app can't name another's shop", async () => {
+    await open("signer");
+    const { domain, pay, state, shop, connection } = await open("named");
+    const order = pay();
+    shop.fail("shopCurrency", new ShopifyError("Gone.", "disconnected"));
+    const secret = secretOf("signer");
+    expect(await deliver("orders/paid", domain, order, { secret })).toBe(401);
+    expect(await deliver("app/uninstalled", domain, {}, { secret })).toBe(401);
+    expect(await state()).toEqual(unpaid);
+    expect(await connection()).toBe("active");
+  });
+
+  test("only reaches the stores whose app signed it", async () => {
+    // One had the shop before, with an app of its own.
+    const old = await open("previous", "shared");
+    await owner.query(
+      "update shopify_connections set status = 'disconnected' where store_id = $1",
+      [old.storeId],
+    );
+    const now = await open("current", "shared");
+    const revalidate = spyOn(cache, "revalidateTag");
+    const reached = async (name: string) => {
+      revalidate.mockClear();
+      const secret = secretOf(name);
+      const topic = "products/update";
+      expect(await deliver(topic, now.domain, { id: 1 }, { secret })).toBe(200);
+      return revalidate.mock.calls.map(([tag]) => tag);
+    };
+    expect(await reached("current")).toEqual([tags.storePrices(now.storeId)]);
+    expect(await reached("previous")).toEqual([tags.storePrices(old.storeId)]);
+    revalidate.mockRestore();
+  });
+
+  test("of an app that was saved but not approved isn't believed", async () => {
+    const { domain, storeId, pay, state } = await open("replacing");
+    const tenant = { storeId, userId: `test_${run}_hook_replacing_owner` };
+    const secret = secretOf("replacement");
+    await saveApp(tenant, {
+      shopDomain: domain,
+      clientId: "replacement",
+      clientSecret: secret,
+    });
+    const order = pay();
+    expect(await deliver("orders/paid", domain, order, { secret })).toBe(401);
+    expect(await state()).toEqual(unpaid);
+    // The one it's connected with still is.
+    expect(await deliver("orders/paid", domain, order)).toBe(200);
+    expect(await state()).toEqual(paid);
   });
 
   test("marks a booking paid, however often it comes", async () => {

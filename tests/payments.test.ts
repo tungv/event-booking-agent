@@ -29,7 +29,13 @@ import {
 import { disconnectShop, getConnection, saveConnection } from "@/data/shopify";
 import { createStore } from "@/data/stores";
 import { withPayments, withTenant } from "@/db/client";
-import { bookings, events, payments, shopifyConnections } from "@/db/schema";
+import {
+  bookings,
+  events,
+  payments,
+  shopifyConnections,
+  shopifyTokens,
+} from "@/db/schema";
 import { ShopifyError } from "@/shopify/errors";
 import { fakeShopify, installFakeShopify } from "@/shopify/fake";
 
@@ -976,8 +982,9 @@ describe("letting go of the shop", () => {
   test("happens for another one too, but not for the same again", async () => {
     const { shop, staff, checkout, eventId } = await open("swaps");
     const { draftId } = await checkout();
+    const app = { clientId: "one", clientSecret: "the-secret-of-one" };
     const save = (shopDomain: string) =>
-      saveConnection(staff, { shopDomain, scopes: "", tokens });
+      saveConnection(staff, { shopDomain, app, scopes: "", tokens });
     await save(`test-${run}.myshopify.com`);
     expect(shop.draftOrders.has(draftId)).toBe(true);
     await save(`test-${run}-next.myshopify.com`);
@@ -986,6 +993,42 @@ describe("letting go of the shop", () => {
       tx.select().from(events).where(eq(events.id, eventId)),
     );
     expect(event.shopifyVariantId).toBeNull();
+  });
+
+  test("for another app too, but the events stay linked", async () => {
+    const { shop, staff, ann, checkout, eventId } = await open("reapps");
+    const { id, draftId } = await checkout();
+    const shopDomain = `test-${run}.myshopify.com`;
+    const save = (name: string, clientSecret = `the-secret-of-${name}`) => {
+      const app = { clientId: name, clientSecret };
+      return saveConnection(staff, { shopDomain, app, scopes: "", tokens });
+    };
+    await save("one");
+    // The same app with a new secret can go on with what's there.
+    await save("one", "a-newer-secret-of-one");
+    expect(shop.draftOrders.has(draftId)).toBe(true);
+
+    shop.atCheckout.add(draftId);
+    expect(await code(save("two"))).toBe("CHECKOUT_OPEN");
+    const app = async () => {
+      const [row] = await withPayments(staff.storeId, (tx) =>
+        tx.select().from(shopifyTokens),
+      );
+      return [row.clientId, row.clientSecret];
+    };
+    expect(await app()).toEqual(["one", "a-newer-secret-of-one"]);
+    shop.atCheckout.clear();
+
+    await save("two");
+    expect(await app()).toEqual(["two", "the-secret-of-two"]);
+    expect(shop.draftOrders.has(draftId)).toBe(false);
+    const [event] = await withTenant(staff, (tx) =>
+      tx.select().from(events).where(eq(events.id, eventId)),
+    );
+    expect(event.shopifyVariantId).not.toBeNull();
+    // The customer gets a new checkout when they go to pay.
+    expect(await payForBooking(ann, id)).toStartWith("https://");
+    expect(shop.draftOrders.size).toBe(1);
   });
 });
 

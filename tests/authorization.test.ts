@@ -55,6 +55,7 @@ import {
   eventSessions,
   events,
   payments,
+  shopifyApps,
   shopifyConnections,
   shopifyTokens,
   storeAccounts,
@@ -1642,6 +1643,8 @@ describe("paying in Shopify", () => {
     });
     const tokens = (storeId: string) => ({
       storeId,
+      clientId: "client",
+      clientSecret: "secret-of-the-tokens-app",
       accessToken: "secret-access",
       accessTokenExpiresAt: inHours(1),
       refreshToken: "secret-refresh",
@@ -1731,6 +1734,7 @@ describe("paying in Shopify", () => {
           sql`select * from shopify_tokens`,
           sql`select access_token from shopify_tokens`,
           sql`select refresh_token from shopify_tokens`,
+          sql`select client_secret from shopify_tokens`,
           sql`select 1 from shopify_tokens where access_token like 's%'`,
           sql`update shopify_tokens set access_token = 'x' returning refresh_token`,
         ]) {
@@ -1747,6 +1751,117 @@ describe("paying in Shopify", () => {
       expect(await read(b.storeId)).toEqual([]);
       expect(await read(null)).toEqual([]);
     }, 20_000);
+
+    const app = (storeId: string) => ({
+      storeId,
+      shopDomain: `test-${run}.myshopify.com`,
+      clientId: "client",
+      clientSecret: "secret-of-the-app",
+    });
+    type Someone = { storeId: string; userId: string | null };
+    const saveApp = (tenant: Someone, storeId = tenant.storeId) =>
+      withTenant(tenant, (tx) => {
+        const { storeId: _, ...values } = app(storeId);
+        return tx
+          .insert(shopifyApps)
+          .values({ storeId, ...values })
+          .onConflictDoUpdate({ target: shopifyApps.storeId, set: values });
+      });
+    const idOfApp = { id: shopifyApps.clientId };
+
+    test("only an owner saves, changes or removes its app", async () => {
+      const shop = await openStoreFor("brings");
+      const [helper, customer] = await Promise.all([
+        shop.customer("helper"),
+        shop.customer("shopper"),
+      ]);
+      await setAccountRole(shop.staff, helper.accountId, "staff");
+      const foreign = { storeId: shop.storeId, userId: b.ownerId };
+      const others = [helper, customer, foreign, shop.as(null)];
+      for (const who of others) {
+        expect(await code(saveApp(who))).toBe("FORBIDDEN");
+      }
+      // Nor for another store than the one they're in.
+      expect(await code(saveApp(b.staff, shop.storeId))).toBe("FORBIDDEN");
+      await saveApp(shop.staff);
+      await saveApp(shop.staff);
+      const mine = eq(shopifyApps.storeId, shop.storeId);
+      const touch = (who: Someone) =>
+        withTenant(who, async (tx) => [
+          ...(await tx.select(idOfApp).from(shopifyApps).where(mine)),
+          ...(await tx
+            .update(shopifyApps)
+            .set({ clientSecret: "a-secret-that-i-know" })
+            .where(mine)
+            .returning(idOfApp)),
+          ...(await tx.delete(shopifyApps).where(mine).returning(idOfApp)),
+        ]);
+      for (const who of [...others, b.staff]) {
+        expect(await touch(who)).toEqual([]);
+      }
+      const read = () =>
+        withPayments(shop.storeId, (tx) => tx.select().from(shopifyApps));
+      expect(await read()).toEqual([app(shop.storeId)]);
+      expect(await touch(shop.staff)).toHaveLength(3);
+      expect(await read()).toEqual([]);
+    }, 20_000);
+
+    test("nobody who is signed in reads its app's secret, not even the owner", async () => {
+      const shop = await openStoreFor("discreet");
+      await saveApp(shop.staff);
+      const customer = await shop.customer("peeker");
+      for (const who of [shop.staff, customer, shop.as(null)]) {
+        for (const query of [
+          sql`select * from shopify_apps`,
+          sql`select client_secret from shopify_apps`,
+          sql`select 1 from shopify_apps where client_secret like 's%'`,
+          sql`update shopify_apps set client_id = client_secret`,
+          sql`update shopify_apps set client_id = 'x' returning client_secret`,
+        ]) {
+          expect(await code(withTenant(who, (tx) => tx.execute(query)))).toBe(
+            "FORBIDDEN",
+          );
+        }
+      }
+      // The rest is for the owner's page.
+      const visible = { ...idOfApp, shopDomain: shopifyApps.shopDomain };
+      const [seen] = await withTenant(shop.staff, (tx) =>
+        tx.select(visible).from(shopifyApps),
+      );
+      expect(seen.id).toBe("client");
+      // The payments role reads it for one store at a time, and leaves it alone.
+      const read = (storeId: string | null) =>
+        withPayments(storeId, (tx) => tx.select().from(shopifyApps));
+      expect(await read(shop.storeId)).toEqual([app(shop.storeId)]);
+      expect(await read(b.storeId)).toEqual([]);
+      expect(await read(null)).toEqual([]);
+      for (const query of [
+        sql`update shopify_apps set client_id = 'x'`,
+        sql`update shopify_tokens set client_id = 'x'`,
+        sql`update shopify_tokens set client_secret = 'x'`,
+        sql`delete from shopify_apps`,
+        sql`insert into shopify_apps values (${b.storeId}, 'a.myshopify.com', 'x', 'long-enough-secret')`,
+      ]) {
+        const attempt = withPayments(shop.storeId, (tx) => tx.execute(query));
+        expect(await code(attempt)).toBe("FORBIDDEN");
+      }
+      const scheduler = withScheduler((tx) => tx.select().from(shopifyApps));
+      expect(await code(scheduler)).toBe("FORBIDDEN");
+    }, 20_000);
+
+    test("an app is for a shop at Shopify, with a secret that isn't guessed", async () => {
+      const shop = await openStoreFor("careless");
+      const save = (values: Partial<typeof shopifyApps.$inferInsert>) =>
+        withTenant(shop.staff, (tx) =>
+          tx.insert(shopifyApps).values({ ...app(shop.storeId), ...values }),
+        );
+      expect(await code(save({ shopDomain: "evil.com" }))).toBe(
+        "shopify_apps_domain",
+      );
+      expect(await code(save({ clientSecret: "" }))).toBe(
+        "shopify_apps_secret",
+      );
+    });
 
     test("the payments role can renew the tokens, and end it", async () => {
       const shop = await openStoreFor("renews");

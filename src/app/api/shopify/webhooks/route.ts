@@ -3,11 +3,11 @@ import { revalidateTag } from "next/cache";
 import { z } from "zod";
 import { syncPayment } from "@/data/payments";
 import { withPayments } from "@/db/client";
-import { payments, shopifyConnections } from "@/db/schema";
+import { payments } from "@/db/schema";
 import { tags } from "@/lib/cache-tags";
 import { endIfRemoved } from "@/shopify/connect";
 import { ShopifyError } from "@/shopify/errors";
-import { verifyWebhook } from "@/shopify/hmac";
+import { storesSigningAs } from "@/shopify/tokens";
 
 export const maxDuration = 60;
 
@@ -48,17 +48,7 @@ function paymentAbout(topic: string, payload: unknown) {
  * the payload only says what to look at, `syncPayment` asks Shopify how it is now,
  * and the rest here does the same thing however often it's done.
  */
-async function handle(topic: string, shopDomain: string, body: string) {
-  const connections = await withPayments(null, (tx) =>
-    tx
-      .select({ storeId: shopifyConnections.storeId })
-      .from(shopifyConnections)
-      .where(eq(shopifyConnections.shopDomain, shopDomain)),
-  );
-  // More than one if a store that was disconnected had this shop before.
-  const storeIds = connections.map(({ storeId }) => storeId);
-  if (storeIds.length === 0) return;
-
+async function handle(topic: string, storeIds: string[], body: string) {
   switch (topic) {
     case "orders/paid":
     case "orders/cancelled":
@@ -93,19 +83,21 @@ async function handle(topic: string, shopDomain: string, body: string) {
 export async function POST(request: Request) {
   // As it arrived: the signature is over these bytes.
   const body = new Uint8Array(await request.arrayBuffer());
-  if (!process.env.SHOPIFY_CLIENT_SECRET) {
-    console.error(
-      "SHOPIFY_CLIENT_SECRET is not set, so webhooks can't be checked.",
-    );
-    return Response.json({ error: "Not set up." }, { status: 500 });
-  }
-  if (!verifyWebhook(body, request.headers.get("x-shopify-hmac-sha256"))) {
-    return Response.json({ error: "No access." }, { status: 401 });
-  }
   const topic = request.headers.get("x-shopify-topic") ?? "";
   const shopDomain = request.headers.get("x-shopify-shop-domain") ?? "";
   try {
-    await handle(topic, shopDomain, new TextDecoder().decode(body));
+    const storeIds = await storesSigningAs(
+      shopDomain,
+      body,
+      request.headers.get("x-shopify-hmac-sha256"),
+    );
+    // The same for a shop that no store has: without an app there's no secret to
+    // check it with, and nobody gets to find out which shops are connected. Shopify
+    // gives up on a subscription that keeps getting this, as it should.
+    if (storeIds.length === 0) {
+      return Response.json({ error: "No access." }, { status: 401 });
+    }
+    await handle(topic, storeIds, new TextDecoder().decode(body));
   } catch (error) {
     console.error(`Webhook ${topic} from ${shopDomain} failed.`, error);
     // Hearing it again wouldn't help, and Shopify ends a subscription that keeps

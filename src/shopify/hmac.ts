@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-/** HMAC-SHA256 with the app's client secret. */
+/** HMAC-SHA256 with an app's client secret. */
 export function sign(
   secret: string,
   data: string | Uint8Array,
@@ -18,14 +18,14 @@ export function sameText(a: string, b: string): boolean {
 
 /**
  * Whether Shopify sent this webhook. Give it the body as it arrived, before
- * parsing it, and the `X-Shopify-Hmac-Sha256` header. False when the secret
- * isn't set, so check that first to answer 500 rather than 401.
+ * parsing it, the `X-Shopify-Hmac-Sha256` header, and the client secret of the app
+ * that subscribed to it.
  */
 export function verifyWebhook(
   rawBody: string | Uint8Array,
   hmacHeader: string | null,
+  secret: string,
 ): boolean {
-  const secret = process.env.SHOPIFY_CLIENT_SECRET;
   if (!secret || !hmacHeader) return false;
   return sameText(sign(secret, rawBody, "base64"), hmacHeader);
 }

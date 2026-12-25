@@ -7,12 +7,15 @@ import { joinStore, setAccountRole } from "@/data/accounts";
 import {
   disconnectShop,
   getConnection,
+  getSetup,
   linkEventVariant,
   listVariantsForStaff,
+  readApp,
+  saveApp,
 } from "@/data/shopify";
 import { createStore } from "@/data/stores";
-import { withTenant } from "@/db/client";
-import { events } from "@/db/schema";
+import { withPayments, withTenant } from "@/db/client";
+import { events, shopifyTokens } from "@/db/schema";
 import { shopifyFor } from "@/shopify/client";
 import { toShopDomain } from "@/shopify/config";
 import { connectShop } from "@/shopify/connect";
@@ -20,11 +23,12 @@ import { fakeShopify, installFakeShopify } from "@/shopify/fake";
 import { verifyWebhook } from "@/shopify/hmac";
 import {
   authorizeUrl,
+  claimedState,
   readCallback,
   readState,
   signState,
 } from "@/shopify/oauth";
-import { pretendShop, type Sent, tokenReply } from "./shopify-http";
+import { appNamed, pretendShop, type Sent, tokenReply } from "./shopify-http";
 
 const about = {
   storeId: "store",
@@ -76,8 +80,10 @@ describe("the state", () => {
   });
 });
 
+const app = { ...appNamed("lantern"), shopDomain: about.shopDomain };
+
 /** As Shopify signs it. */
-function callback(values: Record<string, string>, secret = "test-secret") {
+function callback(values: Record<string, string>, secret = app.clientSecret) {
   const params = new URLSearchParams(
     Object.entries(values).sort(([a], [b]) => (a < b ? -1 : 1)),
   );
@@ -92,24 +98,28 @@ describe("the callback", () => {
   const values = () => ({
     code: "abc",
     shop: about.shopDomain,
-    state: signState(about, "test-secret"),
+    state: signState(about, app.clientSecret),
     timestamp: "1700000000",
   });
 
   test("sends owners to the shop with what it needs", () => {
-    const url = new URL(authorizeUrl(about, "https://doorlist.test") ?? "");
+    const url = new URL(authorizeUrl(about, app, "https://doorlist.test"));
     expect(url.origin + url.pathname).toBe(
       "https://lantern.myshopify.com/admin/oauth/authorize",
     );
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
-      client_id: "test-client",
+      client_id: "client-lantern",
       scope: "write_draft_orders,read_orders,write_orders,read_products",
       redirect_uri: "https://doorlist.test/api/shopify/callback",
     });
+    expect(decodeURIComponent(url.href)).not.toContain(app.clientSecret);
+    const claimed = claimedState(url.searchParams.get("state") ?? "");
+    expect(claimed).toMatchObject(about);
+    expect(JSON.stringify(claimed)).not.toContain(app.clientSecret);
   });
 
   test("is accepted when everything agrees", () => {
-    expect(readCallback(callback(values()), "user_1")).toEqual({
+    expect(readCallback(callback(values()), "user_1", app)).toEqual({
       code: "abc",
       state: about,
     });
@@ -119,40 +129,75 @@ describe("the callback", () => {
     const changed = callback(values());
     changed.set("code", "other");
     for (const [params, userId] of [
-      [changed, "user_1"],
-      [callback(values(), "wrong"), "user_1"],
-      [new URLSearchParams(values()), "user_1"],
       [callback({ ...values(), shop: "other.myshopify.com" }), "user_1"],
       [callback({ ...values(), shop: "evil.com" }), "user_1"],
       [callback({ ...values(), state: "made.up" }), "user_1"],
       [callback(values()), "someone_else"],
     ] as const) {
-      expect(readCallback(params, userId)).toHaveProperty("problem");
+      const refused = readCallback(params, userId, app);
+      expect(refused).toHaveProperty("problem");
+      expect(refused).not.toHaveProperty("wrongSecret");
+    }
+    // Ours is fine but Shopify's isn't, as when the secret was mistyped.
+    for (const params of [
+      changed,
+      callback(values(), appNamed("other").clientSecret),
+      new URLSearchParams(values()),
+    ]) {
+      expect(readCallback(params, "user_1", app)).toMatchObject({
+        problem: "That didn't come from Shopify.",
+        wrongSecret: true,
+      });
+    }
+  });
+
+  test("is refused with a state that another store's app signed", () => {
+    // Someone with an app of their own names a store that isn't theirs.
+    const { clientSecret } = appNamed("mallory");
+    const forged = { ...values(), state: signState(about, clientSecret) };
+    for (const secret of [clientSecret, app.clientSecret]) {
+      expect(readCallback(callback(forged, secret), "user_1", app)).toEqual({
+        problem: expect.stringContaining("Start connecting again"),
+      });
+    }
+  });
+
+  test("is refused once another app or shop was saved", () => {
+    const params = callback(values());
+    for (const now of [
+      { ...app, ...appNamed("replacement") },
+      { ...app, shopDomain: "other.myshopify.com" },
+    ]) {
+      expect(readCallback(params, "user_1", now)).toHaveProperty("problem");
+    }
+  });
+
+  test("says which store it's about before anything is checked", () => {
+    expect(claimedState(signState(about, "any"))).toMatchObject(about);
+    for (const nonsense of ["", "made.up", "e30.x", "bnVsbA.x"]) {
+      expect(claimedState(nonsense)).toBeNull();
     }
   });
 });
 
 describe("a webhook", () => {
   const body = '{"id":1}';
-  const hmac = createHmac("sha256", "test-secret")
-    .update(body)
-    .digest("base64");
+  const secret = "the-secret-of-it";
+  const hmac = createHmac("sha256", secret).update(body).digest("base64");
 
   test("is Shopify's if the signature fits the body as sent", () => {
-    expect(verifyWebhook(body, hmac)).toBe(true);
-    expect(verifyWebhook(new TextEncoder().encode(body), hmac)).toBe(true);
-    expect(verifyWebhook(`${body} `, hmac)).toBe(false);
-    expect(verifyWebhook(body, "nonsense")).toBe(false);
-    expect(verifyWebhook(body, null)).toBe(false);
+    expect(verifyWebhook(body, hmac, secret)).toBe(true);
+    expect(verifyWebhook(new TextEncoder().encode(body), hmac, secret)).toBe(
+      true,
+    );
+    expect(verifyWebhook(`${body} `, hmac, secret)).toBe(false);
+    expect(verifyWebhook(body, "nonsense", secret)).toBe(false);
+    expect(verifyWebhook(body, null, secret)).toBe(false);
   });
 
-  // Nothing else runs between these lines, which change what all tests share.
-  test.serial("is refused without a secret", () => {
-    delete process.env.SHOPIFY_CLIENT_SECRET;
+  test("is refused without a secret", () => {
     const unsigned = createHmac("sha256", "").update(body).digest("base64");
-    const accepted = verifyWebhook(body, unsigned);
-    process.env.SHOPIFY_CLIENT_SECRET = "test-secret";
-    expect(accepted).toBe(false);
+    expect(verifyWebhook(body, unsigned, "")).toBe(false);
   });
 });
 
@@ -199,12 +244,100 @@ describe("connecting a store", () => {
   const connect = (
     tenant: { storeId: string; userId: string },
     shopDomain: string,
+    app = appNamed(tenant.storeId),
   ) =>
     connectShop(
       tenant,
       { currency: "AUD" },
-      { shopDomain, code: "the-code", origin: "https://doorlist.test" },
+      { shopDomain, app, code: "the-code", origin: "https://doorlist.test" },
     );
+
+  test("starts with an app of the store's own", async () => {
+    const tenant = await newStore();
+    const shopDomain = "lantern.myshopify.com";
+    const { clientId, clientSecret } = appNamed("first");
+    const save = (values: Partial<Parameters<typeof saveApp>[1]>) =>
+      saveApp(tenant, { shopDomain, clientId, clientSecret: null, ...values });
+    expect(save({})).rejects.toThrow("client secret");
+    expect(await getSetup(tenant)).toEqual({
+      connection: null,
+      app: null,
+      changing: false,
+    });
+
+    await save({ clientSecret });
+    // It isn't connected yet, for the pages, the assistants and the server.
+    expect(await getSetup(tenant)).toEqual({
+      connection: null,
+      app: { shopDomain, clientId },
+      changing: false,
+    });
+    expect(await getConnection(tenant)).toBeNull();
+    expect(await shopifyFor(tenant.storeId)).toBeNull();
+
+    // The secret can stay, but only with the client ID it belongs to.
+    await save({ shopDomain: "other.myshopify.com" });
+    expect(await readApp(tenant.storeId)).toEqual({
+      shopDomain: "other.myshopify.com",
+      clientId,
+      clientSecret,
+    });
+    expect(save({ clientId: "another" })).rejects.toThrow("client secret");
+    expect((await readApp(tenant.storeId))?.clientId).toBe(clientId);
+
+    // Nobody else has it, and it can be taken away again.
+    const other = await newStore();
+    expect(await readApp(other.storeId)).toBeNull();
+    expect(
+      saveApp(other, { shopDomain, clientId, clientSecret: null }),
+    ).rejects.toThrow("client secret");
+    await disconnectShop(tenant);
+    expect(await readApp(tenant.storeId)).toBeNull();
+  });
+
+  test("another app takes over once it's approved, not before", async () => {
+    const tenant = await newStore();
+    const { shopDomain } = shop();
+    const first = appNamed("first");
+    await saveApp(tenant, { shopDomain, ...first });
+    await connect(tenant, shopDomain, first);
+    const inUse = async () => {
+      const [row] = await withPayments(tenant.storeId, (tx) =>
+        tx.select().from(shopifyTokens),
+      );
+      return { clientId: row.clientId, clientSecret: row.clientSecret };
+    };
+    expect(await inUse()).toEqual(first);
+    expect((await getSetup(tenant)).changing).toBe(false);
+
+    const second = appNamed("second");
+    await saveApp(tenant, { shopDomain, ...second });
+    expect(await inUse()).toEqual(first);
+    expect(await getSetup(tenant)).toMatchObject({
+      connection: { shopDomain, status: "active" },
+      changing: true,
+    });
+    await connect(tenant, shopDomain, second);
+    expect(await inUse()).toEqual(second);
+    expect((await getSetup(tenant)).changing).toBe(false);
+  });
+
+  test("a secret that can't be saved isn't in the error", async () => {
+    const tenant = await newStore();
+    const app = { shopDomain: "lantern.myshopify.com", clientId: "c" };
+    const failed = async (clientSecret: string) =>
+      Bun.inspect(
+        await saveApp(tenant, { ...app, clientSecret }).catch((e) => e),
+        { depth: 10 },
+      );
+    const short = await failed("shpss_short");
+    expect(short).toContain("too short");
+    expect(short).not.toContain("shpss_short");
+    // Postgres can't store this, and that isn't an error we know.
+    const odd = await failed("shpss_the-secret\0-with-more");
+    expect(odd).toContain("Failed query");
+    expect(odd).not.toContain("shpss_");
+  });
 
   test("saves the shop and subscribes to it", async () => {
     const tenant = await newStore();
@@ -213,7 +346,12 @@ describe("connecting a store", () => {
       problem: null,
       webhooks: true,
     });
-    expect(sent[0].form).toMatchObject({ code: "the-code", expiring: "1" });
+    expect(sent[0].form).toEqual({
+      client_id: `client-${tenant.storeId}`,
+      client_secret: `the-secret-of-${tenant.storeId}`,
+      code: "the-code",
+      expiring: "1",
+    });
     expect(await getConnection(tenant)).toEqual({
       shopDomain,
       status: "active",

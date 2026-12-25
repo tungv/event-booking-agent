@@ -93,6 +93,11 @@ export function toolSentence(step: Step): string {
       return `${worked ? "Asked" : "Tried to ask"} for a refund of booking${booking}`;
     case "lookUpStore":
       return "Looked at the store’s hosts and events";
+    case "readReport": {
+      const [from, until] = [string(input.from), string(input.until)];
+      const days = from === until ? from : `${from} to ${until}`;
+      return `${worked ? "Read" : "Tried to read"} the numbers of ${days}`;
+    }
     case "createEvent": {
       const title = string(input.title);
       return `${worked ? "Created" : "Tried to create"} ${title ? `“${title}”` : "an event"}`;

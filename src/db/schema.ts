@@ -117,7 +117,8 @@ const staffManages = (table: string) =>
   });
 
 // Child rows are visible when their event is. The subquery runs under the
-// caller's own policies, so a draft event hides everything attached to it.
+// caller's own policies, so a draft event hides everything attached to it, except
+// from people who booked it.
 const visibleWithEvent = (table: string) =>
   pgPolicy(`${table}_public_read`, {
     for: "select",
@@ -245,10 +246,11 @@ export const events = pgTable(
     unique("events_store_slug").on(t.storeId, t.slug),
     unique("events_store_id_id").on(t.storeId, t.id),
     check("events_price_not_negative", sql`${t.priceMinor} >= 0`),
+    // An event that goes back to being a draft stays there for whoever booked it.
     pgPolicy("events_public_read", {
       for: "select",
       to: appUser,
-      using: sql`${inStore} and status <> 'draft'`,
+      using: sql`${inStore} and (status <> 'draft' or id in (select app.booked_event_ids()))`,
     }),
     staffManages("events"),
     pgPolicy("events_scheduler_read", {

@@ -12,7 +12,7 @@ import { summarize } from "../evals/report";
 import { scenarios } from "../evals/scenarios";
 import { scriptedModel } from "../evals/scripted";
 import type { Scenario, Step } from "../evals/types";
-import { agentAt, sameCode, workingTree } from "../evals/variants";
+import { agentAt, sameCode, takesModel, workingTree } from "../evals/variants";
 import { destroyWorlds, type World } from "../evals/world";
 
 process.env.TOOL_APPROVAL_SECRET ??= "only-for-tests-".repeat(3);
@@ -209,15 +209,27 @@ describe("compare", () => {
   });
 });
 
+test("a later version can be compared with this one", async () => {
+  expect(await takesModel(workingTree, "booking")).toBe(true);
+  expect(await takesModel(workingTree, "events")).toBe(true);
+  expect(scenarios.every((scenario) => workingTree.has(scenario))).toBe(true);
+});
+
 // Containers get the code without its history.
 describe.skipIf(!existsSync(".git"))("agentAt", () => {
   test("runs both assistants of a commit", async () => {
     const version = await agentAt("HEAD");
     expect(version.createAgent).not.toBe(workingTree.createAgent);
     // The last one answers a card with a change.
-    for (const id of ["book-exact", "event-weekly", "event-changed-on-card"]) {
+    for (const id of [
+      "book-exact",
+      "event-weekly",
+      "event-changed-on-card",
+      "shopify-book",
+    ]) {
       const scenario = scenarios.find((one) => one.id === id);
       if (!scenario) throw new Error(`There's no scenario ${id}.`);
+      if (!version.has(scenario)) continue;
       const trial = await runTrial(scenario, {
         version,
         model: (world) => scriptedModel(scenario.reference(world)),

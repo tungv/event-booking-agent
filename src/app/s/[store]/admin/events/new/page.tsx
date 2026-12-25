@@ -4,6 +4,7 @@ import { ActionForm, SubmitButton } from "@/components/form";
 import { SessionFields } from "@/components/session-fields";
 import { Lines } from "@/components/skeleton";
 import { listHosts } from "@/data/hosts";
+import { getConnection } from "@/data/shopify";
 import { requireStaff } from "@/lib/session";
 import { today } from "@/lib/time";
 import { createEventAction } from "../../actions";
@@ -31,12 +32,21 @@ export default function NewEventPage({ params }: Props) {
 async function NewEventForm({ params }: Pick<Props, "params">) {
   const { store: slug } = await params;
   const { store, tenant } = await requireStaff(slug);
-  const hosts = await listHosts(tenant);
+  const [hosts, connection] = await Promise.all([
+    listHosts(tenant),
+    getConnection(tenant),
+  ]);
   return (
     <ActionForm
       action={createEventAction.bind(null, slug)}
       className="grid gap-5"
     >
+      {connection?.status === "active" && (
+        <p className="text-sm text-soft">
+          To sell it in Shopify, link it to a product once it’s created. Until
+          then, publishing it makes it free, or priced here with no checkout.
+        </p>
+      )}
       <EventFields currency={store.currency} hosts={hosts} />
       <fieldset className="min-w-0 border-t border-line pt-5">
         <legend className="float-left font-display text-lg font-semibold">

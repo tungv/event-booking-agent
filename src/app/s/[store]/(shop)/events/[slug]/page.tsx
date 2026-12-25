@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ActionForm, SubmitButton, TextArea } from "@/components/form";
+import { seatPrice } from "@/components/price";
 import { SeatsInput } from "@/components/seats-input";
 import { SessionPicker } from "@/components/session-picker";
 import { Lines } from "@/components/skeleton";
@@ -13,7 +14,6 @@ import {
   type PublicEvent,
 } from "@/data/events";
 import { getStoreBySlug, type PublicStore } from "@/data/stores";
-import { formatMoney } from "@/lib/format";
 import { getLiveSessions } from "@/lib/live";
 import { getUserId } from "@/lib/session";
 import { atLeastOne, placeholder } from "@/lib/static-params";
@@ -65,6 +65,7 @@ async function EventDetails({ params }: Pick<Props, "params">) {
   if (!found) notFound();
   const { store, event } = found;
   const [cover, ...gallery] = event.media;
+  const price = await seatPrice(store, event);
 
   return (
     <article className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
@@ -134,8 +135,8 @@ async function EventDetails({ params }: Pick<Props, "params">) {
         <div className="panel grid gap-5 p-5">
           <div>
             <p className="font-display text-2xl font-semibold">
-              {formatMoney(event.priceMinor, store.currency)}
-              {event.priceMinor > 0 && (
+              {price.text}
+              {price.perSeat && (
                 <span className="font-sans text-sm font-normal text-soft">
                   {" "}
                   per seat
@@ -203,8 +204,9 @@ async function BookingForm({
           />
           <SubmitButton pending="Booking…">Book seats</SubmitButton>
           <p className="text-[0.8125rem] text-soft">
-            Your seats are held right away. The store confirms the booking and
-            arranges payment with you.
+            {event.shopifyVariantId
+              ? "Your seats are held for 30 minutes while you pay. The total is worked out at checkout, with any discounts."
+              : "Your seats are held right away. The store confirms the booking and arranges payment with you."}
           </p>
         </>
       ) : (

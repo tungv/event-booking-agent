@@ -1,18 +1,32 @@
 /** What the event assistant may do, whatever the model asks for. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { ModelMessage } from "ai";
+import {
+  createAgentUIStream,
+  isToolUIPart,
+  type ModelMessage,
+  readUIMessageStream,
+  simulateStreamingMiddleware,
+  type UIMessage,
+  type UIMessageChunk,
+  wrapLanguageModel,
+} from "ai";
 import { createEventAgent } from "@/agent/event-agent";
 import { getEventForStaff, listEventsForStaff } from "@/data/events";
+import { withPayments } from "@/db/client";
+import { shopifyConnections } from "@/db/schema";
 import { scriptedModel } from "../evals/scripted";
 import { createWorld, destroyWorlds, type World } from "../evals/world";
 
 process.env.TOOL_APPROVAL_SECRET ??= "only-for-tests-".repeat(3);
 
 let world: World;
+/** Connected to Shopify, where it sells the coffee workshop. */
+let shop: World;
 beforeAll(async () => {
   world = await createWorld();
+  shop = await createWorld([], ["coffee"]);
 });
-afterAll(() => destroyWorlds([world.store.id]));
+afterAll(() => destroyWorlds([world.store.id, shop.store.id]));
 
 const valid = () => ({
   title: `Class ${crypto.randomUUID().slice(0, 8)}`,
@@ -27,20 +41,20 @@ const valid = () => ({
   publish: false,
 });
 
-const context = () => ({
-  ...world.staff,
-  store: world.store,
+const context = (at = world) => ({
+  ...at.staff,
+  store: at.store,
   staffName: "",
   chatId: "chat",
   sent: [new Date()],
 });
 
 /** Has the model call createEvent, and returns the card or the refusal. */
-async function ask(input: object, tenant = world.staff.tenant) {
+async function ask(input: object, tenant = world.staff.tenant, at = world) {
   let saved = 0;
   const agent = () =>
     createEventAgent(
-      { ...context(), tenant, onCreated: () => saved++ },
+      { ...context(at), tenant, onCreated: () => saved++ },
       scriptedModel([{ tool: "createEvent", input }, { say: "OK." }]),
     );
   const messages: ModelMessage[] = [{ role: "user", content: "Go" }];
@@ -61,13 +75,16 @@ async function ask(input: object, tenant = world.staff.tenant) {
         },
       ],
     });
-    await agent().generate({ messages });
+    const { responseMessages } = await agent().generate({ messages });
+    messages.push(...responseMessages);
     return saved;
   };
   return {
     card: card?.reason,
     said: JSON.stringify(result.responseMessages),
     confirm,
+    /** Everything the model was told, also after confirming. */
+    heard: () => JSON.stringify(messages),
   };
 }
 
@@ -121,6 +138,142 @@ describe("the card", () => {
     expect(await confirm()).toBe(1);
     expect(await confirm()).toBe(1);
     expect(await titled(input.title)).toHaveLength(1);
+  });
+});
+
+describe("in a store that's connected to Shopify", () => {
+  const input = (changes: object = {}) => {
+    const { price: _, ...event } = valid();
+    return { ...event, hostIds: [shop.hostId("mai")], ...changes };
+  };
+  const plan = (changes?: object) => {
+    const event = input(changes);
+    return { event, asked: ask(event, shop.staff.tenant, shop) };
+  };
+  const saved = async (title: string) =>
+    (await shop.created()).filter((event) => event.title === title);
+
+  test("an event has no price, and the card says where it comes from", async () => {
+    const { event, asked } = plan();
+    const { card, confirm, heard } = await asked;
+    expect(card).toStartWith(
+      `Create “${event.title}” as a draft?\n\nThe price`,
+    );
+    expect(card).toContain("comes from a Shopify product");
+    expect(card).not.toMatch(/Free|per seat|published/);
+    expect(await confirm()).toBe(1);
+    expect(heard()).toContain("They have to link a Shopify product");
+    expect(await saved(event.title)).toMatchObject([
+      { priceMinor: 0, status: "draft" },
+    ]);
+  });
+
+  test("a price and publishing are left out, and the card says so", async () => {
+    const { event, asked } = plan({ price: 650000, publish: true });
+    const { card, confirm, heard } = await asked;
+    expect(card).toStartWith(`Create “${event.title}” as a draft?`);
+    expect(card).toContain("It can’t be published yet");
+    expect(card).not.toContain("650,000");
+    expect(await confirm()).toBe(1);
+    expect(heard()).toContain("not published, though they asked for that");
+    expect(await saved(event.title)).toMatchObject([
+      { priceMinor: 0, status: "draft" },
+    ]);
+  });
+
+  test("one that lost its connection sets its own prices", async () => {
+    const lost = await createWorld([], ["coffee"]);
+    await withPayments(lost.store.id, (tx) =>
+      tx.update(shopifyConnections).set({ status: "disconnected" }),
+    );
+    const event = { ...valid(), hostIds: [lost.hostId("mai")] };
+    const { card } = await ask(event, lost.staff.tenant, lost);
+    await destroyWorlds([lost.store.id]);
+    expect(card).toContain("per seat");
+    expect(card).not.toContain("Shopify");
+  });
+
+  test("elsewhere, the model still has to give a price", async () => {
+    const { price: _, ...event } = valid();
+    const { card, said } = await ask(event);
+    expect(card).toBeUndefined();
+    expect(said).toContain("price");
+    expect(await titled(event.title)).toEqual([]);
+  });
+
+  test("the model is told, and its events say what they're linked to", async () => {
+    const promptAt = async (at: World) => {
+      const model = scriptedModel([
+        { tool: "lookUpStore", input: {} },
+        { say: "Hello." },
+      ]);
+      await createEventAgent(context(at), model).generate({
+        messages: [{ role: "user", content: "Hi" }],
+      });
+      const [first, second] = model.doGenerateCalls;
+      const create = first.tools?.find(({ name }) => name === "createEvent");
+      return {
+        instructions: JSON.stringify(first.prompt[0]),
+        required:
+          create?.type === "function" ? create.inputSchema.required : [],
+        found: JSON.stringify(second.prompt.at(-1)),
+      };
+    };
+    const [there, here] = await Promise.all([shop, world].map(promptAt));
+    expect(there.instructions).toContain("link a Shopify product");
+    expect(there.required).not.toContain("price");
+    expect(there.found).toContain("From its Shopify product");
+    expect(there.found).toContain("not linked to a Shopify product");
+    expect(here.instructions).not.toContain("Shopify");
+    expect(here.required).toContain("price");
+    expect(here.found).not.toContain("Shopify");
+  });
+
+  test("a confirmed card survives the trip through the browser", async () => {
+    // The chat checks what comes back with the agent's own schema, not the
+    // one that the model got.
+    const event = input({ price: 5, publish: true });
+    const messages: UIMessage[] = [
+      { id: "1", role: "user", parts: [{ type: "text", text: "Go" }] },
+    ];
+    const run = async (...steps: Parameters<typeof scriptedModel>[0]) => {
+      const stream = await createAgentUIStream({
+        agent: createEventAgent(
+          context(shop),
+          wrapLanguageModel({
+            model: scriptedModel(steps),
+            middleware: simulateStreamingMiddleware(),
+          }),
+        ),
+        uiMessages: messages,
+      });
+      const before = messages.at(-1);
+      let last: UIMessage | undefined;
+      for await (const message of readUIMessageStream({
+        stream: stream as ReadableStream<UIMessageChunk>,
+        message: before?.role === "assistant" ? before : undefined,
+      })) {
+        last = message;
+      }
+      if (!last) throw new Error("It said nothing.");
+      if (before?.role === "assistant") messages.pop();
+      messages.push(structuredClone(last));
+      return last;
+    };
+    const asked = await run({ tool: "createEvent", input: event });
+    const part = asked.parts.find(isToolUIPart);
+    if (part?.state !== "approval-requested") throw new Error("No card.");
+    messages[1].parts = asked.parts.map((one) =>
+      one === part
+        ? {
+            ...part,
+            state: "approval-responded" as const,
+            approval: { ...part.approval, approved: true },
+          }
+        : one,
+    ) as UIMessage["parts"];
+    await run({ say: "It's a draft." });
+    expect(await saved(event.title)).toMatchObject([{ status: "draft" }]);
   });
 });
 

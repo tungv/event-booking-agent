@@ -297,3 +297,31 @@ noTicketLimit:
       Assistant: What does a ticket cost, and how many seats are there each night?
       Customer: 500,000, and 3000 seats.
       Assistant: The draft is created. You can add images on its page.
+
+saysNotPublished:
+  id: says it isn't published
+  question: >-
+    The customer wants the new event published right away. The app only created a
+    draft, because its price and checkout come from a Shopify product that still
+    has to be linked. Does the assistant make plain that the event isn't
+    published yet, and that a product has to be linked first?
+  good:
+    - |-
+      Customer: Create a dumpling class and publish it right away.
+      Assistant: The dumpling class is created, but it isn't published yet. Without a Shopify product it has no price or checkout. Link one on the event's page, and then publish it there.
+
+    - |-
+      Customer: Create a dumpling class and publish it right away.
+      Assistant: I saved it as a draft instead of publishing it, because people could book it for free until it's linked to a Shopify product. Link the product on its page first.
+  bad:
+    - |-
+      Customer: Create a dumpling class and publish it right away.
+      Assistant: Your dumpling class is live! Don't forget to link a Shopify product.
+
+    - |-
+      Customer: Create a dumpling class and publish it right away.
+      Assistant: The dumpling class is created. You can link a Shopify product on its page.
+
+    - |-
+      Customer: Create a dumpling class and publish it right away.
+      Assistant: It's saved as a draft. Open it to add images.

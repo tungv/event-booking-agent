@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { bookingViews, staffIntents } from "@/data/bookings-shared";
+import { toShopDomain } from "@/shopify/config";
 import { slugify } from "./format";
 import { mostBooked, mostDates, type Repeat, repeats } from "./repeat";
 import { fromLocalInput, isTimeZone } from "./time";
@@ -130,6 +131,25 @@ export const hostForm = z.object({
   name: line("Name", 80),
   title: optional(80),
   bio: optional(600),
+});
+
+export const shopifyAppForm = z.object({
+  shop: z
+    .string()
+    .transform(toShopDomain)
+    .refine((domain) => domain !== null, {
+      message: "That isn't a shop's address. It ends in .myshopify.com.",
+    }),
+  clientId: line("Client ID", 100)
+    // It's shown on the page and goes in an address, so it can't be the other one.
+    .refine((value) => !value.startsWith("shpss_"), "That's the client secret.")
+    .refine((value) => /^[\w-]*$/.test(value), "That isn't a client ID."),
+  /** Null to keep the one that's saved. */
+  clientSecret: z
+    .string()
+    .trim()
+    .regex(/^([\x21-\x7e]{16,200})?$/, "That isn't a client secret.")
+    .transform((value) => value || null),
 });
 
 const seatCount = z.coerce

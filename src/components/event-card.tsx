@@ -2,8 +2,19 @@ import Image from "next/image";
 import Link from "next/link";
 import type { PublicEvent } from "@/data/events";
 import type { PublicStore } from "@/data/stores";
-import { formatMoney } from "@/lib/format";
 import { NextSession } from "./next-session";
+import { seatPrice } from "./price";
+
+/** What a seat costs: the store's price, or the list price in Shopify. */
+export async function SeatPrice({
+  event,
+  store,
+}: {
+  event: PublicEvent;
+  store: PublicStore;
+}) {
+  return (await seatPrice(store, event)).text;
+}
 
 /** An event among those of other stores. Goes in an element with `ticket-slot`. */
 export function EventCard({
@@ -57,7 +68,7 @@ export function EventCard({
           <p className="mt-1 text-soft">{event.summary}</p>
           <p className="mt-3 text-sm">
             <span className="font-medium">
-              {formatMoney(event.priceMinor, store.currency)}
+              <SeatPrice event={event} store={store} />
             </span>
             {event.location && (
               <span className="text-soft"> · {event.location}</span>

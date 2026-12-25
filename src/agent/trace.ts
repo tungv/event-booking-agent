@@ -14,8 +14,13 @@ import type { AgentName, AgentRunStatus, AgentStepKind } from "@/db/schema";
 import { maskFor } from "@/lib/mask";
 
 const longestText = 10_000;
-/** Fields that hold a customer's own words to the store, like an allergy. */
-const privateFields = new Set(["note", "reason"]);
+/**
+ * Fields that hold a customer's own words to the store, like an allergy. And the
+ * link to their checkout, which works for whoever has it.
+ */
+const privateFields = new Set(["note", "reason", "payLink"]);
+/** The same link, where someone or the model wrote it out. */
+const payLink = /https?:\/\/[^\s"'<>]*\/invoices\/[^\s"'<>)]+/gi;
 /** How long to wait for a tool that's still busy after they have left. */
 const patience = 5_000;
 
@@ -372,7 +377,12 @@ function storableFor(mask: (text: string) => string) {
         }
         // Postgres refuses null characters and broken surrogate pairs. They go
         // first, or one inside an address would hide it from the mask.
-        const text = mask(inner.toWellFormed().replaceAll("\0", ""));
+        const text = mask(
+          inner
+            .toWellFormed()
+            .replaceAll("\0", "")
+            .replace(payLink, "[payLink]"),
+        );
         return text.length > longestText
           ? `${text.slice(0, longestText).toWellFormed()}… (cut)`
           : text;

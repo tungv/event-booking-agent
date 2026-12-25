@@ -18,6 +18,7 @@ function event(title: string, days: number[], priceMinor = 1000): PublicEvent {
     description: "",
     location: "",
     priceMinor,
+    shopifyVariantId: null,
     status: "published",
     media: [],
     hosts: [],
@@ -53,6 +54,16 @@ describe("exploring events", () => {
   test("mixes the stores by date, without what's over", () => {
     // The wheel's first session was a week ago. It's the next one that counts.
     expect(find({})).toEqual(["Phở", "Wheel", "Rooftop", "Kiln"]);
+  });
+
+  test("what's sold in Shopify isn't free, whatever its own price says", () => {
+    const sold = { ...event("Sold", [3], 0), shopifyVariantId: "variant" };
+    const found = findEvents(
+      [store("Lantern", [sold, event("Open", [4], 0)])],
+      exploreFilter.parse({ free: "on" }),
+      now,
+    );
+    expect(found.map(({ event }) => event.title)).toEqual(["Open"]);
   });
 
   test.each([

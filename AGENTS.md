@@ -19,11 +19,18 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 ## This project
 
 - Read README.md first. It explains the tenant and authorization model.
-- Query only through `withTenant` in `src/db/client.ts`, or `withScheduler` in the daily job. Never export the Drizzle instance or connect some other way: Neon's default role bypasses row-level security.
+- Query only through `withTenant` in `src/db/client.ts`, `withScheduler` in the daily job, or `withPayments` for the Shopify webhook and the payments job. Never export the Drizzle instance or connect some other way: Neon's default role bypasses row-level security.
 - In a server action, take the store from `requireStaff(slug)` or `requireAccount(slug)`. Bound arguments are untrusted.
 - Rules about who may change what belong in Postgres. Add a migration with `bun run db:generate` (or `--custom` for triggers), then a test in `tests/authorization.test.ts`.
 - Vercel migrates before each build, while the old version is still live: add first, and remove in a later deployment. Don't run `bun run db:migrate` for a migration that isn't merged, because `.env.local` points at production. Tests migrate their own database.
 - After changing events, sessions, hosts or media, call `updateTag(tags.storeEvents(store.id))`, or `revalidateTag(tag, { expire: 0 })` in a route handler. Never put seat counts in a cached function.
+- Don't write a payment's status. Call `syncPayment`, which asks Shopify.
+- Never call Shopify, or `shopifyFor`, inside a transaction.
+- A booking for a linked event needs its payment, inserted in the same transaction.
+- To tell whether a booking is paid in Shopify, check `booking.paymentId`, not whether its event is linked.
+- Tests and design mode use the fake shop in `src/shopify/fake.ts`, never Shopify.
+- Each store has its own Shopify app. Its client secret is as secret as the tokens: read it only with `withPayments`, and never put it in a prop, an address, an error or a log. An action that takes it names it in the `secret` option of `runAction`.
+- When a store's shop or its prices change, also expire `tags.storePrices(store.id)`.
 - Before using UI SDK, read `node_modules/@ui-sdk/react/docs/llms.txt` and the page of each component you use.
 - The back office's sidebar uses Base UI instead. Its docs are in `node_modules/@base-ui/react/docs/index.md`.
 - To work on how something looks, run `bun run design`. It needs no network, secrets or sign-in, and its data is disposable. The app shows what's in `design/current.json`: edit it to reach any state, and reload. `bun run design pages` lists the pages to open. See "Design mode" in README.md.

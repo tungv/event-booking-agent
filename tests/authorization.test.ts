@@ -3,7 +3,7 @@
  * and deletes them afterwards.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { Client } from "pg";
 import { joinStore, listAccounts, setAccountRole } from "@/data/accounts";
 import {
@@ -44,7 +44,7 @@ import {
   listConversations,
   startRun,
 } from "@/data/traces";
-import { withScheduler, withTenant } from "@/db/client";
+import { withPayments, withScheduler, withTenant } from "@/db/client";
 import {
   type AgentName,
   agentConversations,
@@ -54,7 +54,12 @@ import {
   eventSeries,
   eventSessions,
   events,
+  payments,
+  shopifyApps,
+  shopifyConnections,
+  shopifyTokens,
   storeAccounts,
+  stores,
 } from "@/db/schema";
 import { formatDate } from "@/lib/format";
 import {
@@ -65,6 +70,7 @@ import {
   toRule,
 } from "@/lib/repeat";
 import { fromLocalInput, toLocalInput } from "@/lib/time";
+import { fakeShopify, installFakeShopify } from "@/shopify/fake";
 
 const run = crypto.randomUUID().slice(0, 8);
 const user = (name: string) => `test_${run}_${name}`;
@@ -198,6 +204,14 @@ const code = async (promise: Promise<unknown>) =>
     (error) => error.code ?? error,
   );
 
+/** For a test that needs a store to itself. */
+const others: Shop[] = [];
+async function openStoreFor(name: string) {
+  const shop = await openStore(name);
+  others.push(shop);
+  return shop;
+}
+
 beforeAll(async () => {
   owner = new Client({
     connectionString: process.env.DATABASE_URL_UNPOOLED?.replace(
@@ -214,7 +228,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  const ids = [a, b, sydney].map((shop) => shop?.storeId).filter(Boolean);
+  const ids = [a, b, sydney, ...others]
+    .map((shop) => shop?.storeId)
+    .filter(Boolean);
   await owner.query("delete from bookings where store_id = any($1)", [ids]);
   await owner.query("delete from stores where id = any($1)", [ids]);
   await owner.end();
@@ -1599,6 +1615,1033 @@ describe("a series without an end", () => {
     for (const outcome of await Promise.all(attempts.map(code))) {
       expect(outcome).toBe("FORBIDDEN");
     }
+  }, 20_000);
+});
+
+describe("paying in Shopify", () => {
+  type Person = Awaited<ReturnType<Shop["customer"]>>;
+  type BookingValues = Partial<typeof bookings.$inferInsert>;
+  type PaymentValues = Partial<typeof payments.$inferInsert>;
+
+  beforeAll(async () => {
+    installFakeShopify();
+    for (const { storeId, staff } of [a, b]) {
+      fakeShopify(storeId).setVariant({ variantId: "variant" });
+      await withTenant(staff, (tx) =>
+        tx.insert(shopifyConnections).values({
+          storeId,
+          shopDomain: `test-${run}.myshopify.com`,
+        }),
+      );
+    }
+  });
+
+  const link = (shop: Shop, eventId: string, tenant = shop.staff) =>
+    withTenant(tenant, (tx) =>
+      tx
+        .update(events)
+        .set({ shopifyProductId: "product", shopifyVariantId: "variant" })
+        .where(eq(events.id, eventId))
+        .returning({ id: events.id }),
+    );
+  const linkedEvent = async (shop: Shop, title: string, priceMinor = 5000) => {
+    const event = await shop.newEvent(title, 10, priceMinor);
+    await link(shop, event.eventId);
+    return event;
+  };
+  const openPayment = async (person: Person, values: PaymentValues = {}) => {
+    const [payment] = await withTenant(person, (tx) =>
+      tx
+        .insert(payments)
+        .values({
+          storeId: person.storeId,
+          accountId: person.accountId,
+          currency: "AUD",
+          ...values,
+        })
+        .returning(),
+    );
+    return payment;
+  };
+  /** Without its draft order, which createBookings makes afterwards. */
+  const insert = (
+    person: Person,
+    sessionId: string,
+    paymentId: string | null,
+    seats = 1,
+  ) =>
+    withTenant(person, async (tx) => {
+      const [booking] = await tx
+        .insert(bookings)
+        .values({
+          storeId: person.storeId,
+          accountId: person.accountId,
+          sessionId,
+          seats,
+          paymentId,
+        })
+        .returning({ id: bookings.id, paymentId: bookings.paymentId });
+      return booking;
+    });
+  const book = async (person: Person, sessionId: string, seats = 1) => {
+    const payment = await openPayment(person);
+    return (await insert(person, sessionId, payment.id, seats)).id;
+  };
+  const asPerson = (
+    tenant: { storeId: string; userId: string | null },
+    id: string,
+    values: BookingValues,
+  ) =>
+    withTenant(tenant, (tx) =>
+      tx.update(bookings).set(values).where(eq(bookings.id, id)),
+    );
+  /** A booking for a linked event, with a payment that's still open. */
+  const checkout = async (title: string, seats = 2) => {
+    const customer = await a.customer(title);
+    const event = await linkedEvent(a, title);
+    const payment = await openPayment(customer);
+    const { id } = await insert(
+      customer,
+      event.first.sessionId,
+      payment.id,
+      seats,
+    );
+    return { ...event, customer, id, paymentId: payment.id };
+  };
+  const setPayment = (
+    id: string,
+    values: PaymentValues,
+    storeId: string | null = a.storeId,
+  ) =>
+    withPayments(storeId, (tx) =>
+      tx
+        .update(payments)
+        .set(values)
+        .where(eq(payments.id, id))
+        .returning({ id: payments.id }),
+    );
+  const setBooking = (
+    id: string,
+    values: BookingValues,
+    storeId: string | null = a.storeId,
+  ) =>
+    withPayments(storeId, (tx) =>
+      tx
+        .update(bookings)
+        .set(values)
+        .where(eq(bookings.id, id))
+        .returning({ id: bookings.id }),
+    );
+  const paid = (amountMinor: number) => ({
+    status: "paid" as const,
+    amountMinor,
+    shopifyOrderId: `order-${crypto.randomUUID()}`,
+  });
+  const runOut = (paymentId: string) =>
+    owner.query(
+      "update payments set expires_at = now() - interval '1 minute' where id = $1",
+      [paymentId],
+    );
+  const stateOf = async (person: Person, id: string) => {
+    const booking = await getMyBooking(person, { id });
+    return [booking?.status, booking?.paymentStatus, booking?.totalMinor];
+  };
+
+  describe("the connection", () => {
+    const connection = (storeId: string) => ({
+      storeId,
+      shopDomain: `test-${run}.myshopify.com`,
+    });
+    const tokens = (storeId: string) => ({
+      storeId,
+      clientId: "client",
+      clientSecret: "secret-of-the-tokens-app",
+      accessToken: "secret-access",
+      accessTokenExpiresAt: inHours(1),
+      refreshToken: "secret-refresh",
+      refreshTokenExpiresAt: inHours(24 * 90),
+    });
+    const connect = (tenant: Shop["staff"]) =>
+      withTenant(tenant, async (tx) => {
+        await tx
+          .insert(shopifyConnections)
+          .values(connection(tenant.storeId))
+          .onConflictDoUpdate({
+            target: shopifyConnections.storeId,
+            set: { status: "active" },
+          });
+        const { storeId, ...values } = tokens(tenant.storeId);
+        await tx
+          .insert(shopifyTokens)
+          .values({ storeId, ...values })
+          .onConflictDoUpdate({ target: shopifyTokens.storeId, set: values });
+      });
+
+    test("only an owner makes, changes or ends it", async () => {
+      const shop = await openStoreFor("connects");
+      const [helper, customer] = await Promise.all([
+        shop.customer("helper"),
+        shop.customer("shopper"),
+      ]);
+      await setAccountRole(shop.staff, helper.accountId, "staff");
+      const foreign = { storeId: shop.storeId, userId: b.ownerId };
+      const others = [helper, customer, foreign, shop.as(null)];
+      for (const who of others) {
+        const insert = withTenant(who, (tx) =>
+          tx.insert(shopifyConnections).values(connection(shop.storeId)),
+        );
+        expect(await code(insert)).toBe("FORBIDDEN");
+      }
+      await connect(shop.staff);
+      // Connecting again replaces the tokens.
+      await connect(shop.staff);
+      const mine = eq(shopifyConnections.storeId, shop.storeId);
+      for (const who of others) {
+        const touched = await withTenant(who, async (tx) => [
+          ...(await tx
+            .update(shopifyConnections)
+            .set({ shopDomain: "evil.myshopify.com" })
+            .where(mine)
+            .returning({ id: shopifyConnections.storeId })),
+          ...(await tx
+            .delete(shopifyConnections)
+            .where(mine)
+            .returning({ id: shopifyConnections.storeId })),
+          ...(await tx
+            .update(shopifyTokens)
+            .set({ accessToken: "mine" })
+            .where(eq(shopifyTokens.storeId, shop.storeId))
+            .returning({ id: shopifyTokens.storeId })),
+        ]);
+        expect(touched).toEqual([]);
+        // But everyone may know there is one.
+        const seen = await withTenant(who, (tx) =>
+          tx.select().from(shopifyConnections),
+        );
+        expect(seen).toMatchObject([
+          { ...connection(shop.storeId), status: "active" },
+        ]);
+      }
+      const elsewhere = await withTenant(b.staff, (tx) =>
+        tx.select().from(shopifyConnections).where(mine),
+      );
+      expect(elsewhere).toEqual([]);
+
+      await withTenant(shop.staff, (tx) =>
+        tx.delete(shopifyConnections).where(mine),
+      );
+      const left = await withPayments(shop.storeId, (tx) =>
+        tx.select().from(shopifyTokens),
+      );
+      expect(left).toEqual([]);
+    }, 20_000);
+
+    test("nobody who is signed in reads its tokens, not even the owner", async () => {
+      const shop = await openStoreFor("secretive");
+      await connect(shop.staff);
+      const customer = await shop.customer("peeker");
+      for (const who of [shop.staff, customer, shop.as(null)]) {
+        for (const query of [
+          sql`select * from shopify_tokens`,
+          sql`select access_token from shopify_tokens`,
+          sql`select refresh_token from shopify_tokens`,
+          sql`select client_secret from shopify_tokens`,
+          sql`select 1 from shopify_tokens where access_token like 's%'`,
+          sql`update shopify_tokens set access_token = 'x' returning refresh_token`,
+        ]) {
+          expect(await code(withTenant(who, (tx) => tx.execute(query)))).toBe(
+            "FORBIDDEN",
+          );
+        }
+      }
+      const read = (storeId: string | null) =>
+        withPayments(storeId, (tx) => tx.select().from(shopifyTokens));
+      expect(await read(shop.storeId)).toMatchObject([
+        { accessToken: "secret-access", refreshToken: "secret-refresh" },
+      ]);
+      expect(await read(b.storeId)).toEqual([]);
+      expect(await read(null)).toEqual([]);
+    }, 20_000);
+
+    const app = (storeId: string) => ({
+      storeId,
+      shopDomain: `test-${run}.myshopify.com`,
+      clientId: "client",
+      clientSecret: "secret-of-the-app",
+    });
+    type Someone = { storeId: string; userId: string | null };
+    const saveApp = (tenant: Someone, storeId = tenant.storeId) =>
+      withTenant(tenant, (tx) => {
+        const { storeId: _, ...values } = app(storeId);
+        return tx
+          .insert(shopifyApps)
+          .values({ storeId, ...values })
+          .onConflictDoUpdate({ target: shopifyApps.storeId, set: values });
+      });
+    const idOfApp = { id: shopifyApps.clientId };
+
+    test("only an owner saves, changes or removes its app", async () => {
+      const shop = await openStoreFor("brings");
+      const [helper, customer] = await Promise.all([
+        shop.customer("helper"),
+        shop.customer("shopper"),
+      ]);
+      await setAccountRole(shop.staff, helper.accountId, "staff");
+      const foreign = { storeId: shop.storeId, userId: b.ownerId };
+      const others = [helper, customer, foreign, shop.as(null)];
+      for (const who of others) {
+        expect(await code(saveApp(who))).toBe("FORBIDDEN");
+      }
+      // Nor for another store than the one they're in.
+      expect(await code(saveApp(b.staff, shop.storeId))).toBe("FORBIDDEN");
+      await saveApp(shop.staff);
+      await saveApp(shop.staff);
+      const mine = eq(shopifyApps.storeId, shop.storeId);
+      const touch = (who: Someone) =>
+        withTenant(who, async (tx) => [
+          ...(await tx.select(idOfApp).from(shopifyApps).where(mine)),
+          ...(await tx
+            .update(shopifyApps)
+            .set({ clientSecret: "a-secret-that-i-know" })
+            .where(mine)
+            .returning(idOfApp)),
+          ...(await tx.delete(shopifyApps).where(mine).returning(idOfApp)),
+        ]);
+      for (const who of [...others, b.staff]) {
+        expect(await touch(who)).toEqual([]);
+      }
+      const read = () =>
+        withPayments(shop.storeId, (tx) => tx.select().from(shopifyApps));
+      expect(await read()).toEqual([app(shop.storeId)]);
+      expect(await touch(shop.staff)).toHaveLength(3);
+      expect(await read()).toEqual([]);
+    }, 20_000);
+
+    test("nobody who is signed in reads its app's secret, not even the owner", async () => {
+      const shop = await openStoreFor("discreet");
+      await saveApp(shop.staff);
+      const customer = await shop.customer("peeker");
+      for (const who of [shop.staff, customer, shop.as(null)]) {
+        for (const query of [
+          sql`select * from shopify_apps`,
+          sql`select client_secret from shopify_apps`,
+          sql`select 1 from shopify_apps where client_secret like 's%'`,
+          sql`update shopify_apps set client_id = client_secret`,
+          sql`update shopify_apps set client_id = 'x' returning client_secret`,
+        ]) {
+          expect(await code(withTenant(who, (tx) => tx.execute(query)))).toBe(
+            "FORBIDDEN",
+          );
+        }
+      }
+      // The rest is for the owner's page.
+      const visible = { ...idOfApp, shopDomain: shopifyApps.shopDomain };
+      const [seen] = await withTenant(shop.staff, (tx) =>
+        tx.select(visible).from(shopifyApps),
+      );
+      expect(seen.id).toBe("client");
+      // The payments role reads it for one store at a time, and leaves it alone.
+      const read = (storeId: string | null) =>
+        withPayments(storeId, (tx) => tx.select().from(shopifyApps));
+      expect(await read(shop.storeId)).toEqual([app(shop.storeId)]);
+      expect(await read(b.storeId)).toEqual([]);
+      expect(await read(null)).toEqual([]);
+      for (const query of [
+        sql`update shopify_apps set client_id = 'x'`,
+        sql`update shopify_tokens set client_id = 'x'`,
+        sql`update shopify_tokens set client_secret = 'x'`,
+        sql`delete from shopify_apps`,
+        sql`insert into shopify_apps values (${b.storeId}, 'a.myshopify.com', 'x', 'long-enough-secret')`,
+      ]) {
+        const attempt = withPayments(shop.storeId, (tx) => tx.execute(query));
+        expect(await code(attempt)).toBe("FORBIDDEN");
+      }
+      const scheduler = withScheduler((tx) => tx.select().from(shopifyApps));
+      expect(await code(scheduler)).toBe("FORBIDDEN");
+    }, 20_000);
+
+    test("an app is for a shop at Shopify, with a secret that isn't guessed", async () => {
+      const shop = await openStoreFor("careless");
+      const save = (values: Partial<typeof shopifyApps.$inferInsert>) =>
+        withTenant(shop.staff, (tx) =>
+          tx.insert(shopifyApps).values({ ...app(shop.storeId), ...values }),
+        );
+      expect(await code(save({ shopDomain: "evil.com" }))).toBe(
+        "shopify_apps_domain",
+      );
+      expect(await code(save({ clientSecret: "" }))).toBe(
+        "shopify_apps_secret",
+      );
+    });
+
+    test("the payments role can renew the tokens, and end it", async () => {
+      const shop = await openStoreFor("renews");
+      await connect(shop.staff);
+      const change = (
+        values: Partial<typeof shopifyConnections.$inferInsert>,
+        storeId: string | null = shop.storeId,
+      ) =>
+        withPayments(storeId, (tx) =>
+          tx
+            .update(shopifyConnections)
+            .set(values)
+            .where(eq(shopifyConnections.storeId, shop.storeId))
+            .returning({ status: shopifyConnections.status }),
+        );
+      await withPayments(shop.storeId, (tx) =>
+        tx.update(shopifyTokens).set({ accessToken: "newer" }),
+      );
+      expect(await change({ status: "disconnected" }, b.storeId)).toEqual([]);
+      expect(await change({ status: "disconnected" }, null)).toEqual([]);
+      expect(await change({ status: "disconnected" })).toEqual([
+        { status: "disconnected" },
+      ]);
+      expect(await code(change({ status: "active" }))).toBe("FORBIDDEN");
+      expect(await code(change({ shopDomain: "evil.myshopify.com" }))).toBe(
+        "FORBIDDEN",
+      );
+      const row = connection(shop.storeId);
+      for (const attempt of [
+        withPayments(shop.storeId, (tx) => tx.delete(shopifyConnections)),
+        withPayments(shop.storeId, (tx) => tx.delete(shopifyTokens)),
+        withPayments(shop.storeId, (tx) =>
+          tx.insert(shopifyConnections).values(row),
+        ),
+      ]) {
+        expect(await code(attempt)).toBe("FORBIDDEN");
+      }
+      // A webhook knows the shop, but not which store it belongs to.
+      const found = await withPayments(null, (tx) =>
+        tx
+          .select({ storeId: shopifyConnections.storeId })
+          .from(shopifyConnections)
+          .where(eq(shopifyConnections.storeId, shop.storeId)),
+      );
+      expect(found).toHaveLength(1);
+    }, 20_000);
+
+    test("tokens can only go to a shop at Shopify", async () => {
+      const shop = await openStoreFor("domains");
+      for (const shopDomain of [
+        "evil.com",
+        "evil.com/x.myshopify.com",
+        "myshopify.com",
+        "x.myshopify.com.evil.com",
+      ]) {
+        const attempt = withTenant(shop.staff, (tx) =>
+          tx
+            .insert(shopifyConnections)
+            .values({ storeId: shop.storeId, shopDomain }),
+        );
+        expect(await code(attempt)).toBe("shopify_connections_domain");
+      }
+    });
+  });
+
+  test("only staff link an event, to a product and a variant", async () => {
+    const customer = await a.customer("linker");
+    const { eventId } = await a.newEvent("linking", 5);
+    expect(await link(a, eventId, customer)).toEqual([]);
+    const half = withTenant(a.staff, (tx) =>
+      tx
+        .update(events)
+        .set({ shopifyVariantId: "variant" })
+        .where(eq(events.id, eventId)),
+    ).catch((error) => error.cause?.constraint);
+    expect(await half).toBe("events_shopify_both");
+    expect(await link(a, eventId)).toHaveLength(1);
+  });
+
+  test("a booking for a linked event is unpaid, and has no total yet", async () => {
+    const customer = await a.customer("linked");
+    for (const price of [0, 5000]) {
+      const { first, second } = await linkedEvent(a, `linked-${price}`, price);
+      const id = await book(customer, first.sessionId, 2);
+      expect(await stateOf(customer, id)).toEqual(["pending", "unpaid", 0]);
+      await changeBooking(customer, id, {
+        sessionId: second.sessionId,
+        seats: 3,
+      });
+      expect(await stateOf(customer, id)).toEqual(["pending", "unpaid", 0]);
+    }
+    // One that isn't linked still says what it costs, or that it's free.
+    const free = await a.newEvent("free", 5, 0);
+    const { id } = await insert(customer, free.first.sessionId, null, 2);
+    expect(await stateOf(customer, id)).toEqual(["pending", "not_required", 0]);
+  }, 20_000);
+
+  test("nobody marks a booking for a linked event as paid", async () => {
+    const { customer, id, eventId } = await checkout("nomark");
+    for (const who of [a.staff, customer]) {
+      expect(await code(resolveBooking(who, id, "mark-paid", ""))).toBe(
+        "PAID_IN_SHOPIFY",
+      );
+    }
+    // Not even after unlinking it.
+    await withTenant(a.staff, (tx) =>
+      tx
+        .update(events)
+        .set({ shopifyProductId: null, shopifyVariantId: null })
+        .where(eq(events.id, eventId)),
+    );
+    expect(await code(resolveBooking(a.staff, id, "mark-paid", ""))).toBe(
+      "PAID_IN_SHOPIFY",
+    );
+  }, 20_000);
+
+  test("people see their own payments, and staff the store's", async () => {
+    const { customer, paymentId } = await checkout("visible");
+    const nosy = await a.customer("nosypayer");
+    const sees = async (tenant: Parameters<typeof withTenant>[0]) =>
+      (
+        await withTenant(tenant, (tx) =>
+          tx.select().from(payments).where(eq(payments.id, paymentId)),
+        )
+      ).length;
+    expect(await sees(customer)).toBe(1);
+    expect(await sees(a.staff)).toBe(1);
+    for (const who of [
+      nosy,
+      b.staff,
+      a.as(null),
+      { storeId: a.storeId, userId: b.ownerId },
+      { storeId: b.storeId, userId: customer.userId },
+    ]) {
+      expect(await sees(who)).toBe(0);
+    }
+  });
+
+  test("a customer opens a payment for themselves, and that's all they decide", async () => {
+    const [customer, other] = await Promise.all([
+      a.customer("opener"),
+      a.customer("notopener"),
+    ]);
+    const { accountId } = other;
+    expect(await code(openPayment(customer, { accountId }))).toBe("FORBIDDEN");
+    expect(await code(openPayment(customer, { storeId: b.storeId }))).toBe(
+      "FORBIDDEN",
+    );
+    const payment = await openPayment(customer, {
+      status: "paid",
+      amountMinor: 1,
+      currency: "VND",
+      shopifyDraftOrderId: "someone-elses",
+      shopifyOrderId: "someone-elses",
+      invoiceUrl: "https://example.com",
+      expiresAt: inHours(1000),
+      claimedUntil: inHours(1000),
+    });
+    expect(payment).toMatchObject({
+      status: "open",
+      amountMinor: null,
+      currency: "AUD",
+      shopifyDraftOrderId: null,
+      shopifyOrderId: null,
+      invoiceUrl: null,
+      checkedAt: null,
+      claimedUntil: null,
+    });
+    expect(+payment.expiresAt - +payment.createdAt).toBe(hour / 2);
+    for (const who of [customer, a.staff]) {
+      for (const attempt of [
+        withTenant(who, (tx) => tx.update(payments).set(paid(0))),
+        withTenant(who, (tx) =>
+          tx.update(payments).set({ shopifyDraftOrderId: "x" }),
+        ),
+        withTenant(who, (tx) => tx.delete(payments)),
+      ]) {
+        expect(await code(attempt)).toBe("FORBIDDEN");
+      }
+    }
+  }, 20_000);
+
+  test("a booking gets a payment of the same person, once", async () => {
+    const { customer, id, second, paymentId } = await checkout("attached");
+    const other = await a.customer("attacher");
+    const [mine, theirs, elsewhere] = await Promise.all([
+      openPayment(customer),
+      openPayment(other),
+      openPayment(await b.customer("attached")),
+    ]);
+    for (const change of [{ paymentId: mine.id }, { paymentId: null }]) {
+      for (const who of [customer, a.staff]) {
+        expect(await code(asPerson(who, id, change))).toBe("BOOKING_IMMUTABLE");
+      }
+    }
+    const next = (payment: string | null) =>
+      code(insert(customer, second.sessionId, payment));
+    for (const payment of [theirs, elsewhere]) {
+      expect(await next(payment.id)).toBe("CHECKOUT_CLOSED");
+    }
+    // It could never be paid, and would keep its seats.
+    expect(await next(null)).toBe("CHECKOUT_NEEDED");
+    // Its draft order wouldn't have this booking in it.
+    await setPayment(paymentId, { shopifyDraftOrderId: `draft-${paymentId}` });
+    expect(await next(paymentId)).toBe("CHECKOUT_CLOSED");
+    await runOut(mine.id);
+    expect(await next(mine.id)).toBe("CHECKOUT_CLOSED");
+
+    const fresh = await openPayment(customer);
+    expect(await next(fresh.id)).toBe("no error");
+    const { first: unlinked } = await a.newEvent("unlinked", 5);
+    expect(await code(insert(customer, unlinked.sessionId, fresh.id))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+  }, 20_000);
+
+  test("a payment needs a shop to pay in", async () => {
+    const shop = await openStoreFor("shopless");
+    const customer = await shop.customer("shopless");
+    expect(await code(openPayment(customer))).toBe("CHECKOUT_UNAVAILABLE");
+    await withTenant(shop.staff, (tx) =>
+      tx.insert(shopifyConnections).values({
+        storeId: shop.storeId,
+        shopDomain: `test-${run}.myshopify.com`,
+      }),
+    );
+    expect(await code(openPayment(customer))).toBe("no error");
+    await withPayments(shop.storeId, (tx) =>
+      tx.update(shopifyConnections).set({ status: "disconnected" }),
+    );
+    expect(await code(openPayment(customer))).toBe("CHECKOUT_UNAVAILABLE");
+  });
+
+  test("a booking keeps its way of paying when its event is linked or unlinked", async () => {
+    const customer = await a.customer("switcher");
+    const { eventId, first } = await a.newEvent("switched", 10, 5000);
+    const { id } = await insert(customer, first.sessionId, null, 2);
+    await link(a, eventId);
+    await withTenant(a.staff, (tx) =>
+      tx.update(events).set({ priceMinor: 0 }).where(eq(events.id, eventId)),
+    );
+    const { sessionId } = first;
+    await changeBooking(customer, id, { sessionId, seats: 3 });
+    expect(await stateOf(customer, id)).toEqual(["pending", "unpaid", 15000]);
+    await resolveBooking(a.staff, id, "mark-paid", "");
+    expect((await stateOf(customer, id))[1]).toBe("paid");
+
+    const linked = await checkout("unlinks");
+    await withTenant(a.staff, (tx) =>
+      tx
+        .update(events)
+        .set({ shopifyProductId: null, shopifyVariantId: null, priceMinor: 0 })
+        .where(eq(events.id, linked.eventId)),
+    );
+    // It isn't free all of a sudden.
+    await asPerson(linked.customer, linked.id, { seats: 3 });
+    expect(await stateOf(linked.customer, linked.id)).toEqual([
+      "pending",
+      "unpaid",
+      0,
+    ]);
+  }, 20_000);
+
+  test("a booking is paid once its payment is, for what Shopify charged", async () => {
+    const { customer, id, paymentId } = await checkout("pays");
+    const change = { paymentStatus: "paid" as const, totalMinor: 9000 };
+    expect(await code(setBooking(id, change))).toBe("PAYMENT_NOT_ALLOWED");
+    await setPayment(paymentId, paid(9000));
+    expect(await code(setBooking(id, { ...change, totalMinor: -1 }))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+    // Nothing was cancelled, so there's nothing to refund.
+    expect(
+      await code(setBooking(id, { paymentStatus: "refund_requested" })),
+    ).toBe("PAYMENT_NOT_ALLOWED");
+    expect(await setBooking(id, change)).toHaveLength(1);
+    expect(await stateOf(customer, id)).toEqual(["pending", "paid", 9000]);
+    // The webhook can come twice.
+    expect(await setBooking(id, change)).toHaveLength(1);
+    expect(await code(setBooking(id, { totalMinor: 1 }))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+    expect(await code(setBooking(id, { paymentStatus: "unpaid" }))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+    expect(
+      await code(
+        changeBooking(customer, id, {
+          sessionId: (await getMyBooking(customer, { id }))?.sessionId ?? "",
+          seats: 5,
+        }),
+      ),
+    ).toBe("SEATS_LOCKED");
+  }, 20_000);
+
+  test("an order of 0 counts as paid", async () => {
+    const { customer, id, paymentId } = await checkout("discounted");
+    await setPayment(paymentId, paid(0));
+    await setBooking(id, { paymentStatus: "paid", totalMinor: 0 });
+    expect(await stateOf(customer, id)).toEqual(["pending", "paid", 0]);
+  });
+
+  test("paying for a booking that was cancelled asks for a refund", async () => {
+    const { customer, id, paymentId } = await checkout("toolate");
+    await cancelBooking(customer, id, { reason: "", requestRefund: false });
+    await setPayment(paymentId, paid(9000));
+    expect(
+      await code(setBooking(id, { paymentStatus: "paid", totalMinor: 9000 })),
+    ).toBe("PAYMENT_NOT_ALLOWED");
+    expect(await code(setBooking(id, { paymentStatus: "refunded" }))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+    await setBooking(id, {
+      paymentStatus: "refund_requested",
+      totalMinor: 9000,
+      refundReason: "Paid too late",
+      refundKey: crypto.randomUUID(),
+    });
+    expect(await stateOf(customer, id)).toEqual([
+      "cancelled",
+      "refund_requested",
+      9000,
+    ]);
+    // Refunded only when the payment is.
+    expect(await code(setBooking(id, { paymentStatus: "refunded" }))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+    await setPayment(paymentId, { status: "refunded" });
+    await setBooking(id, { paymentStatus: "refunded" });
+    expect((await stateOf(customer, id))[1]).toBe("refunded");
+  }, 20_000);
+
+  test("a refund in Shopify shows, whatever was decided here", async () => {
+    const { customer, id, paymentId, first } = await checkout("refunded");
+    await setPayment(paymentId, paid(9000));
+    await setBooking(id, { paymentStatus: "paid", totalMinor: 9000 });
+    await setPayment(paymentId, { status: "refunded" });
+    await setBooking(id, { paymentStatus: "refunded" });
+    // Its seats are for someone else.
+    expect(await stateOf(customer, id)).toEqual([
+      "cancelled",
+      "refunded",
+      9000,
+    ]);
+    expect(await remaining(a, first.sessionId)).toBe(10);
+
+    const declined = await checkout("declined");
+    await setPayment(declined.paymentId, paid(9000));
+    await setBooking(declined.id, { paymentStatus: "paid", totalMinor: 9000 });
+    await resolveBooking(a.staff, declined.id, "cancel", "");
+    await resolveBooking(a.staff, declined.id, "decline-refund", "");
+    await setPayment(declined.paymentId, { status: "refunded" });
+    await setBooking(declined.id, { paymentStatus: "refunded" });
+    expect((await stateOf(declined.customer, declined.id))[1]).toBe("refunded");
+  }, 20_000);
+
+  test("money can still go back after an order was cancelled without it", async () => {
+    const { customer, id, paymentId } = await checkout("kept");
+    await setPayment(paymentId, paid(9000));
+    await setBooking(id, { paymentStatus: "paid", totalMinor: 9000 });
+    await setPayment(paymentId, { status: "refunded" });
+    await setBooking(id, { paymentStatus: "refunded", refundedMinor: 1000 });
+    await setBooking(id, { refundedMinor: 9000 });
+    expect(await getMyBooking(customer, { id })).toMatchObject({
+      paymentStatus: "refunded",
+      refundedMinor: 9000,
+    });
+    // Only more of it, and it stays closed.
+    expect(await code(setBooking(id, { refundedMinor: 8000 }))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+    expect(await code(setBooking(id, { paymentStatus: "paid" }))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+    for (const who of [customer, a.staff]) {
+      expect(await code(asPerson(who, id, { refundedMinor: 0 }))).toBe(
+        "FORBIDDEN",
+      );
+    }
+  }, 20_000);
+
+  test("staff decide on a refund with a key, which stays the same", async () => {
+    const { customer, id, paymentId } = await checkout("keyed");
+    const key = { refundKey: crypto.randomUUID() };
+    expect(await code(asPerson(a.staff, id, key))).toBe("PAYMENT_NOT_ALLOWED");
+    await setPayment(paymentId, paid(9000));
+    await setBooking(id, { paymentStatus: "paid", totalMinor: 9000 });
+    await cancelBooking(customer, id, { reason: "", requestRefund: true });
+    expect(await code(asPerson(customer, id, key))).toBe("PAYMENT_NOT_ALLOWED");
+    await asPerson(a.staff, id, key);
+    const other = { refundKey: crypto.randomUUID() };
+    expect(await code(asPerson(a.staff, id, other))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+    expect(await code(setBooking(id, other))).toBe("PAYMENT_NOT_ALLOWED");
+    // Whether the money went back isn't up to them.
+    const refunded = { paymentStatus: "refunded" as const };
+    expect(await code(asPerson(a.staff, id, refunded))).toBe(
+      "REFUND_IN_SHOPIFY",
+    );
+    expect(await code(asPerson(a.staff, id, { refundedMinor: 9000 }))).toBe(
+      "FORBIDDEN",
+    );
+    expect(await code(resolveBooking(customer, id, "refund", ""))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+  }, 20_000);
+
+  test("one booking of a payment is refunded once all of it went back", async () => {
+    const customer = await a.customer("shares");
+    const { first, second } = await linkedEvent(a, "shares");
+    const payment = await openPayment(customer);
+    const one = (await insert(customer, first.sessionId, payment.id, 2)).id;
+    const two = (await insert(customer, second.sessionId, payment.id, 2)).id;
+    expect(await code(setBooking(one, { refundedMinor: 1 }))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
+    await setPayment(payment.id, paid(9000));
+    await setBooking(one, { paymentStatus: "paid", totalMinor: 9000 });
+    await setBooking(two, { paymentStatus: "paid", totalMinor: 0 });
+
+    const refunded = { paymentStatus: "refunded" as const };
+    expect(await code(setBooking(one, refunded))).toBe("PAYMENT_NOT_ALLOWED");
+    await setBooking(one, { refundedMinor: 4000 });
+    expect(await stateOf(customer, one)).toEqual(["pending", "paid", 9000]);
+    for (const refundedMinor of [3000, 0, -1]) {
+      expect(await code(setBooking(one, { refundedMinor }))).toBe(
+        "PAYMENT_NOT_ALLOWED",
+      );
+    }
+    expect(await code(setBooking(one, refunded))).toBe("PAYMENT_NOT_ALLOWED");
+    expect(
+      await code(setBooking(one, { ...refunded, refundedMinor: 8999 })),
+    ).toBe("PAYMENT_NOT_ALLOWED");
+    const tooMuch = setBooking(one, { refundedMinor: 9001 });
+    expect(await tooMuch.catch((error) => error.cause?.constraint)).toBe(
+      "bookings_refunded_at_most_total",
+    );
+    await setBooking(one, { ...refunded, refundedMinor: 9000 });
+    expect(await stateOf(customer, one)).toEqual([
+      "cancelled",
+      "refunded",
+      9000,
+    ]);
+    expect(await remaining(a, first.sessionId)).toBe(10);
+    expect(await remaining(a, second.sessionId)).toBe(8);
+
+    // The other cost nothing, so its amount doesn't say that anyone decided.
+    expect(await code(setBooking(two, refunded))).toBe("PAYMENT_NOT_ALLOWED");
+    await cancelBooking(customer, two, { reason: "", requestRefund: true });
+    expect(await code(setBooking(two, refunded))).toBe("PAYMENT_NOT_ALLOWED");
+    await asPerson(a.staff, two, { refundKey: crypto.randomUUID() });
+    expect(await setBooking(two, refunded)).toHaveLength(1);
+  }, 20_000);
+
+  test("money only goes back by itself when the seats were gone", async () => {
+    const { paymentId } = await checkout("notdue");
+    const due = { refundDue: true };
+    expect(await code(setPayment(paymentId, due))).toBe("CHECKOUT_NOT_ALLOWED");
+    expect(await code(setPayment(paymentId, { ...paid(1), ...due }))).toBe(
+      "CHECKOUT_NOT_ALLOWED",
+    );
+    await setPayment(paymentId, paid(1));
+    expect(await code(setPayment(paymentId, due))).toBe("CHECKOUT_NOT_ALLOWED");
+    // What was sold can't change any more either.
+    expect(
+      await code(setPayment(paymentId, { shopifyVariantId: "other" })),
+    ).toBe("CHECKOUT_NOT_ALLOWED");
+
+    const late = await checkout("due");
+    await runOut(late.paymentId);
+    await setBooking(late.id, { status: "cancelled" });
+    await setPayment(late.paymentId, { status: "expired" });
+    expect(await code(setPayment(late.paymentId, due))).toBe(
+      "CHECKOUT_NOT_ALLOWED",
+    );
+    await setPayment(late.paymentId, { ...paid(1), ...due });
+    expect(await code(setPayment(late.paymentId, { refundDue: false }))).toBe(
+      "no error",
+    );
+  }, 20_000);
+
+  test("lapsed seats are only a number, and only of the store asked about", async () => {
+    const { paymentId, first } = await checkout("counted", 3);
+    const lapsed = (tenant: Parameters<typeof withTenant>[0]) =>
+      withTenant(tenant, async (tx) => {
+        const { rows } = await tx.execute(
+          sql`select * from app.lapsed_seats() where session_id = ${first.sessionId}`,
+        );
+        return rows;
+      });
+    expect(await lapsed(a.as(null))).toEqual([]);
+    await runOut(paymentId);
+    expect(await lapsed(a.as(null))).toEqual([
+      { session_id: first.sessionId, seats: 3 },
+    ]);
+    expect(await lapsed(b.staff)).toEqual([]);
+  });
+
+  test("seats that nobody paid for are free again after 30 minutes", async () => {
+    const { customer, id, paymentId, first } = await checkout("lapsed");
+    await resolveBooking(a.staff, id, "accept", "");
+    const cancel = { status: "cancelled" as const, cancelReason: "Not paid" };
+    expect(await code(setBooking(id, cancel))).toBe("STATUS_NOT_ALLOWED");
+    expect(await code(setPayment(paymentId, { status: "expired" }))).toBe(
+      "CHECKOUT_NOT_ALLOWED",
+    );
+    await runOut(paymentId);
+    for (const status of ["rejected", "pending"] as const) {
+      expect(await code(setBooking(id, { status }))).toBe("STATUS_NOT_ALLOWED");
+    }
+    // They look free right away.
+    expect(await remaining(a, first.sessionId)).toBe(10);
+    await setBooking(id, cancel);
+    await setPayment(paymentId, { status: "expired" });
+    expect(await stateOf(customer, id)).toEqual(["cancelled", "unpaid", 0]);
+    expect(await remaining(a, first.sessionId)).toBe(10);
+  }, 20_000);
+
+  test("a session that has started doesn't keep them", async () => {
+    const { customer, id, paymentId, first } = await checkout("begun");
+    await owner.query(
+      "update event_sessions set starts_at = now() - interval '1 hour' where id = $1",
+      [first.sessionId],
+    );
+    await runOut(paymentId);
+    await setPayment(paymentId, { status: "expired" });
+    await setBooking(id, { status: "cancelled" });
+    expect((await stateOf(customer, id))[0]).toBe("cancelled");
+  });
+
+  test("a late payment counts while the booking is open", async () => {
+    const { customer, id, paymentId } = await checkout("justintime");
+    await runOut(paymentId);
+    await setPayment(paymentId, paid(9000));
+    expect(await code(setBooking(id, { status: "cancelled" }))).toBe(
+      "STATUS_NOT_ALLOWED",
+    );
+    await setBooking(id, { paymentStatus: "paid", totalMinor: 9000 });
+    expect(await stateOf(customer, id)).toEqual(["pending", "paid", 9000]);
+    expect(await code(setBooking(id, { status: "cancelled" }))).toBe(
+      "STATUS_NOT_ALLOWED",
+    );
+  });
+
+  test("a payment only goes forward", async () => {
+    const { customer, id, paymentId } = await checkout("forward");
+    const attempt = (values: PaymentValues) =>
+      code(setPayment(paymentId, values));
+    await setPayment(paymentId, { shopifyDraftOrderId: `one-${paymentId}` });
+    // As when the seats change.
+    await setPayment(paymentId, { shopifyDraftOrderId: null });
+    await setPayment(paymentId, { shopifyDraftOrderId: `two-${paymentId}` });
+    expect(await attempt({ status: "refunded" })).toBe("CHECKOUT_NOT_ALLOWED");
+    expect(await attempt({ amountMinor: 1 })).toBe("CHECKOUT_NOT_ALLOWED");
+    // With nothing left to pay for, it doesn't have to wait.
+    await cancelBooking(customer, id, { reason: "", requestRefund: false });
+    expect(await attempt({ status: "expired" })).toBe("no error");
+    expect(await attempt({ status: "open" })).toBe("CHECKOUT_NOT_ALLOWED");
+    expect(await attempt({ shopifyDraftOrderId: "three" })).toBe(
+      "CHECKOUT_NOT_ALLOWED",
+    );
+    // Someone can pay just before the draft order is deleted.
+    expect(await attempt(paid(9000))).toBe("no error");
+    for (const values of [
+      { status: "open" },
+      { status: "expired" },
+      { amountMinor: 1 },
+      { shopifyOrderId: "other" },
+    ] as const) {
+      expect(await attempt(values)).toBe("CHECKOUT_NOT_ALLOWED");
+    }
+    expect(await attempt({ status: "refunded" })).toBe("no error");
+    expect(await attempt({ status: "paid" })).toBe("CHECKOUT_NOT_ALLOWED");
+  }, 20_000);
+
+  test("the payments role stays in one store, and only looks around without", async () => {
+    const { id, paymentId } = await checkout("roaming");
+    const { id: unpaid } = await insert(
+      await a.customer("cash"),
+      (await a.newEvent("cash", 5)).first.sessionId,
+      null,
+    );
+    const both = inArray(bookings.id, [id, unpaid]);
+    const seen = (storeId: string | null) =>
+      withPayments(storeId, async (tx) => ({
+        payments: (
+          await tx.select().from(payments).where(eq(payments.id, paymentId))
+        ).length,
+        bookings: (
+          await tx.select({ id: bookings.id }).from(bookings).where(both)
+        ).map((booking) => booking.id),
+        events: (await tx.select({ id: events.id }).from(events)).length > 0,
+      }));
+    // The one without a payment is none of its business.
+    expect(await seen(a.storeId)).toEqual({
+      payments: 1,
+      bookings: [id],
+      events: true,
+    });
+    expect(await seen(b.storeId)).toMatchObject({ payments: 0, bookings: [] });
+    expect(await seen(null)).toEqual({
+      payments: 1,
+      bookings: [],
+      events: false,
+    });
+    await runOut(paymentId);
+    for (const storeId of [b.storeId, null]) {
+      expect(await setPayment(paymentId, paid(0), storeId)).toEqual([]);
+      expect(await setBooking(id, { status: "cancelled" }, storeId)).toEqual(
+        [],
+      );
+    }
+    expect(await setBooking(unpaid, { status: "cancelled" })).toEqual([]);
+    // It can claim one, so that nobody else settles it.
+    expect(
+      await setPayment(paymentId, { claimedUntil: inHours(1) }),
+    ).toHaveLength(1);
+  }, 20_000);
+
+  test("the payments role can't do anything else", async () => {
+    const { id, paymentId, second, customer } = await checkout("confined");
+    const as = <T>(run: Parameters<typeof withPayments<T>>[1]) =>
+      withPayments(a.storeId, run);
+    const attempts = [
+      setBooking(id, { seats: 1 }),
+      setBooking(id, { sessionId: second.sessionId }),
+      setBooking(id, { note: "x" }),
+      setBooking(id, { paymentId: null }),
+      setPayment(paymentId, { expiresAt: inHours(9) }),
+      setPayment(paymentId, { accountId: customer.accountId }),
+      setPayment(paymentId, { currency: "VND" }),
+      as((tx) => tx.select({ note: bookings.note }).from(bookings)),
+      as((tx) => tx.delete(bookings)),
+      as((tx) => tx.delete(payments)),
+      as((tx) =>
+        tx.insert(payments).values({
+          storeId: a.storeId,
+          accountId: customer.accountId,
+          currency: "AUD",
+        }),
+      ),
+      as((tx) =>
+        tx.insert(bookings).values({
+          storeId: a.storeId,
+          accountId: customer.accountId,
+          sessionId: second.sessionId,
+          seats: 1,
+          paymentId,
+        }),
+      ),
+      as((tx) => tx.select().from(storeAccounts)),
+      as((tx) => tx.select().from(agentConversations)),
+      as((tx) => tx.update(events).set({ status: "cancelled" })),
+      as((tx) => tx.update(eventSessions).set({ seatsTaken: 0 })),
+      as((tx) => tx.update(stores).set({ name: "x" })),
+    ];
+    for (const outcome of await Promise.all(attempts.map(code))) {
+      expect(outcome).toBe("FORBIDDEN");
+    }
+    expect(await code(setBooking(id, { status: "confirmed" }))).toBe(
+      "STATUS_NOT_ALLOWED",
+    );
+    expect(await code(setBooking(id, { cancelReason: "x" }))).toBe(
+      "BOOKING_IMMUTABLE",
+    );
+    expect(await code(setBooking(id, { totalMinor: 5 }))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
   }, 20_000);
 });
 

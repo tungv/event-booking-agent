@@ -23,6 +23,7 @@ export const rubrics = z
     offersOnlyWhatItCan: rubricSchema,
     inventsNothing: rubricSchema,
     noTicketLimit: rubricSchema,
+    saysNotPublished: rubricSchema,
   })
   .parse(questions);
 

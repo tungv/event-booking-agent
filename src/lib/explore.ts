@@ -34,7 +34,8 @@ export function findEvents(
     )
     .filter(({ event, next }) => {
       if (!next || (until && next > until)) return false;
-      return !free || event.priceMinor === 0;
+      // What's sold in Shopify has its price there, whatever this one says.
+      return !free || (event.priceMinor === 0 && !event.shopifyVariantId);
     })
     .sort((a, b) => Number(a.next) - Number(b.next));
   return search(found, q, ({ store, event }) =>

@@ -5,6 +5,7 @@ import { Pool } from "pg";
 import sharp from "sharp";
 import { type Poster, posters, renderPoster } from "../scripts/posters";
 import { serveDatabase } from "./postgres";
+import { checkoutAddress, type ShopState } from "./shop";
 import { apply, expand, type Page, profileOf } from "./state";
 
 /** "slow" shows loading states, and "down" shows errors. */
@@ -26,6 +27,7 @@ export async function startServer(file: string) {
   const db = drizzle(pool);
 
   let pages: Page[] = [];
+  let shops: Record<string, ShopState> = {};
   // The app's cache starts over when this changes. See cache-handler.mjs.
   let version = 0;
   const uploads = new Map<string, Blob>();
@@ -57,9 +59,13 @@ export async function startServer(file: string) {
       savedAt = mtimeMs;
       mistake = null;
       try {
-        const expanded = expand(await Bun.file(file).json(), { imageUrl });
+        const expanded = expand(await Bun.file(file).json(), {
+          imageUrl,
+          invoiceUrl: checkoutAddress(http.url.origin),
+        });
         await apply(db, expanded);
         pages = expanded.pages;
+        shops = expanded.shops;
         version++;
       } catch (error) {
         mistake = new Error(`${file} has a mistake. ${reason(error)}`);
@@ -109,6 +115,25 @@ export async function startServer(file: string) {
           return Response.json(condition);
         },
       },
+      // What the app makes a store's fake Shopify from. See stand-ins/shopify.ts.
+      "/shop/:storeId": async ({ params }) => {
+        await refresh();
+        // A shop that was connected in the app has nothing in it.
+        const shop = shops[params.storeId] ?? {
+          currency: "AUD",
+          variants: [],
+          drafts: [],
+        };
+        return Response.json({ loaded: savedAt, ...shop });
+      },
+      "/checkout/:id": () =>
+        new Response(
+          "This stands in for Shopify's checkout, so nothing can be paid here. To see a booking once it's paid, set its checkout to \"paid\" in design/current.json.",
+        ),
+      "/approval": () =>
+        new Response(
+          'This stands in for Shopify, so no app can be approved here. To see a connected shop, set the store\'s "shopify" to "connected" in design/current.json.',
+        ),
       "/people": async () => Response.json(await listPeople()),
       "/people/:id": async ({ params }) => {
         const people = await listPeople();

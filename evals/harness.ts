@@ -55,7 +55,7 @@ export async function runTrial(
 }
 
 async function run(scenario: Scenario, options: Options): Promise<Trial> {
-  const world = await createWorld(scenario.given);
+  const world = await createWorld(scenario.given, scenario.inShopify);
   options.onWorld(world.store.id);
   const neighbours = await world.neighbours();
   const started = performance.now();

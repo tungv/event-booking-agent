@@ -135,8 +135,13 @@ async function OwnerItems({ slug }: { slug: string }) {
   const { membership } = await getStoreContext(slug);
   if (membership?.role !== "owner") return null;
   return (
-    <SidebarItem icon="agent" href={`/s/${slug}/admin/agent`}>
-      AgentOps
-    </SidebarItem>
+    <>
+      <SidebarItem icon="agent" href={`/s/${slug}/admin/agent`}>
+        AgentOps
+      </SidebarItem>
+      <SidebarItem icon="store" href={`/s/${slug}/admin/shopify`}>
+        Shopify
+      </SidebarItem>
+    </>
   );
 }

@@ -18,11 +18,19 @@ import {
   eventSessions,
   events,
   type PaymentStatus,
+  payments,
   storeAccounts,
   stores,
 } from "@/db/schema";
 import { formatDate } from "@/lib/format";
 import type { BookingView, StaffIntent } from "./bookings-shared";
+import {
+  refundBooking,
+  renewCheckout,
+  renewCheckouts,
+  settlePayments,
+  withdrawCheckout,
+} from "./payments";
 
 type StoreTenant = Tenant & { storeId: string };
 
@@ -40,6 +48,9 @@ const columns = {
   updatedAt: bookings.updatedAt,
   accountId: bookings.accountId,
   groupId: bookings.groupId,
+  /** Null unless it's paid for in Shopify. */
+  paymentId: bookings.paymentId,
+  refundedMinor: bookings.refundedMinor,
   customerName: storeAccounts.name,
   customerEmail: storeAccounts.email,
   sessionId: eventSessions.id,
@@ -107,6 +118,10 @@ export async function listGroup(
 /**
  * Books the same seats in one or more sessions of an event: all of them, or none.
  * Each gets a booking of its own. Returns them with the earliest date first.
+ *
+ * If the event is sold in Shopify, they share a payment, and have 30 minutes to be
+ * paid. `payForBooking` says where. In a store that can't take payments right now,
+ * the booking is refused, because nobody could pay for it.
  */
 export async function createBookings(
   tenant: StoreTenant,
@@ -119,15 +134,18 @@ export async function createBookings(
   const wanted = new Set(sessionIds);
   const several = wanted.size > 1;
   const groupId = several ? crypto.randomUUID() : null;
-  return withTenant(tenant, async (tx) => {
+  await freeLapsedSeats(tenant.storeId, [...wanted]);
+  const { made, paymentId } = await withTenant(tenant, async (tx) => {
     const sessions = await tx
       .select({
         id: eventSessions.id,
         eventId: eventSessions.eventId,
         startsAt: eventSessions.startsAt,
         timeZone: stores.timezone,
+        variantId: events.shopifyVariantId,
       })
       .from(eventSessions)
+      .innerJoin(events, eq(events.id, eventSessions.eventId))
       .innerJoin(stores, eq(stores.id, eventSessions.storeId))
       .where(
         and(
@@ -150,6 +168,17 @@ export async function createBookings(
       );
     }
 
+    // First, because a booking can't get one later.
+    let paymentId: string | null = null;
+    if (sessions[0].variantId) {
+      const [payment] = await tx
+        .insert(payments)
+        // The payments_guard trigger sets the rest, and the right currency.
+        .values({ storeId: tenant.storeId, accountId, currency: "" })
+        .returning({ id: payments.id });
+      paymentId = payment.id;
+    }
+
     const made = [];
     for (const { id: sessionId, startsAt, timeZone } of sessions) {
       try {
@@ -162,6 +191,7 @@ export async function createBookings(
             sessionId,
             accountId,
             groupId,
+            paymentId,
           })
           .returning({ id: bookings.id, reference: bookings.reference });
         made.push({ ...booking, startsAt });
@@ -173,8 +203,22 @@ export async function createBookings(
         throw new DomainError(error.code, `${date}: ${error.message}`);
       }
     }
-    return made.sort((a, b) => +a.startsAt - +b.startsAt);
+    made.sort((a, b) => +a.startsAt - +b.startsAt);
+    return { made, paymentId };
   });
+  if (paymentId && !tenant.rehearse) {
+    await renewCheckout(tenant.storeId, paymentId);
+  }
+  return made;
+}
+
+/**
+ * Before booking them: seats that weren't paid for in time look free, but are only
+ * released here. It asks Shopify first, so never do this inside a transaction.
+ */
+async function freeLapsedSeats(storeId: string, sessionIds: string[]) {
+  // Someone is waiting. If it takes too long, those seats aren't free yet.
+  await settlePayments({ storeId, sessionIds, limit: 20, budgetMs: 8000 });
 }
 
 export async function createBooking(
@@ -210,38 +254,50 @@ async function updateIn(
     .update(bookings)
     .set(values as Partial<typeof bookings.$inferInsert>)
     .where(and(eq(bookings.storeId, tenant.storeId), where))
-    .returning({ id: bookings.id });
+    .returning({
+      paymentId: bookings.paymentId,
+      paymentStatus: bookings.paymentStatus,
+    });
   if (rows.length === 0) throw notFound();
+  return rows;
 }
+type Updated = Awaited<ReturnType<typeof updateIn>>;
 
 async function updateBooking(
   tenant: StoreTenant,
   where: SQL | undefined,
   values: Changes,
 ) {
-  await withTenant(tenant, (tx) => updateIn(tx, tenant, where, values));
+  const rows = await withTenant(tenant, (tx) =>
+    updateIn(tx, tenant, where, values),
+  );
+  if (values.status && !tenant.rehearse) {
+    await renewCheckouts(tenant.storeId, rows);
+  }
 }
 
+type Alike = (first: typeof bookings.$inferSelect) => SQL | undefined;
+
 /**
- * Updates a booking and those for later dates that were made together with it, as
- * far as they're `alike`. All of them, or none. Returns how many.
+ * A booking and those for later dates that were made together with it, as far as
+ * they're `alike`.
  */
-async function updateFrom(
+async function findFrom(
+  tx: Tx,
   tenant: StoreTenant,
   where: SQL | undefined,
-  values: Changes,
-  alike: (first: typeof bookings.$inferSelect) => SQL | undefined,
-): Promise<number> {
-  return withTenant(tenant, async (tx) => {
-    const [first] = await tx
-      .select({ booking: bookings, startsAt: eventSessions.startsAt })
-      .from(bookings)
-      .innerJoin(eventSessions, eq(eventSessions.id, bookings.sessionId))
-      .where(and(eq(bookings.storeId, tenant.storeId), where));
-    if (!first) throw notFound();
-    const { id, groupId, accountId } = first.booking;
-    const together = await tx
-      .select({ id: bookings.id })
+  alike: Alike,
+) {
+  const [first] = await tx
+    .select({ booking: bookings, startsAt: eventSessions.startsAt })
+    .from(bookings)
+    .innerJoin(eventSessions, eq(eventSessions.id, bookings.sessionId))
+    .where(and(eq(bookings.storeId, tenant.storeId), where));
+  if (!first) throw notFound();
+  const { id, groupId, accountId } = first.booking;
+  return (
+    tx
+      .select({ id: bookings.id, paymentId: bookings.paymentId })
       .from(bookings)
       .innerJoin(eventSessions, eq(eventSessions.id, bookings.sessionId))
       .where(
@@ -259,12 +315,30 @@ async function updateFrom(
         ),
       )
       // One at a time, in the order createBookings locks the sessions in.
-      .orderBy(asc(bookings.sessionId));
-    for (const booking of together) {
-      await updateIn(tx, tenant, eq(bookings.id, booking.id), values);
+      .orderBy(asc(bookings.sessionId))
+  );
+}
+
+/** Updates what `findFrom` finds. All of them, or none. Returns how many. */
+async function updateFrom(
+  tenant: StoreTenant,
+  where: SQL | undefined,
+  values: Changes,
+  alike: Alike,
+): Promise<number> {
+  const rows = await withTenant(tenant, async (tx) => {
+    const updated: Updated = [];
+    for (const { id } of await findFrom(tx, tenant, where, alike)) {
+      updated.push(
+        ...(await updateIn(tx, tenant, eq(bookings.id, id), values)),
+      );
     }
-    return together.length;
+    return updated;
   });
+  if (values.status && !tenant.rehearse) {
+    await renewCheckouts(tenant.storeId, rows);
+  }
+  return rows.length;
 }
 
 // Whoever has paid is owed a decision about their money when a booking closes.
@@ -278,12 +352,45 @@ const myBooking = (bookingId: string) =>
     sql`${bookings.accountId} = (select app.current_account_id())`,
   );
 
+/** Before it's paid in Shopify, this also replaces its checkout there. */
 export async function changeBooking(
   tenant: StoreTenant,
   bookingId: string,
   values: { sessionId: string; seats: number },
 ) {
-  await updateBooking(tenant, myBooking(bookingId), values);
+  const { storeId } = tenant;
+  const where = myBooking(bookingId);
+  const [held] = await withTenant(tenant, (tx) =>
+    tx
+      .select({
+        sessionId: bookings.sessionId,
+        seats: bookings.seats,
+        paymentId: bookings.paymentId,
+        paymentStatus: bookings.paymentStatus,
+      })
+      .from(bookings)
+      .where(and(eq(bookings.storeId, storeId), where)),
+  );
+  if (!held) throw notFound();
+  const { paymentId } = held;
+  // Its own seats too, if they weren't paid for in time.
+  await freeLapsedSeats(storeId, [values.sessionId, held.sessionId]);
+  const changes =
+    values.sessionId !== held.sessionId || values.seats !== held.seats;
+  if (
+    !paymentId ||
+    held.paymentStatus !== "unpaid" ||
+    !changes ||
+    tenant.rehearse
+  ) {
+    return updateBooking(tenant, where, values);
+  }
+  await withdrawCheckout(storeId, paymentId);
+  try {
+    await updateBooking(tenant, where, values);
+  } finally {
+    await renewCheckout(storeId, paymentId);
+  }
 }
 
 export async function cancelBooking(
@@ -378,6 +485,9 @@ const payment = (paymentStatus: PaymentStatus) => ({ paymentStatus });
 /**
  * With `later`, does the same for the later dates they booked with it that are in
  * the same state. Returns how many bookings it was.
+ *
+ * What was paid in Shopify is also refunded there, one booking after the other. If
+ * that fails halfway, the ones before it stay refunded.
  */
 export async function resolveBooking(
   tenant: StoreTenant,
@@ -403,14 +513,44 @@ export async function resolveBooking(
     "decline-refund": payment("refund_declined"),
   };
   const where = eq(bookings.id, bookingId);
-  if (later) {
-    return updateFrom(tenant, where, changes[intent], (first) =>
-      and(
-        eq(bookings.status, first.status),
-        eq(bookings.paymentStatus, first.paymentStatus),
-      ),
+  const alike: Alike = (first) =>
+    later
+      ? and(
+          eq(bookings.status, first.status),
+          eq(bookings.paymentStatus, first.paymentStatus),
+        )
+      : sql`false`;
+  if (intent === "refund") {
+    const all = await withTenant(tenant, (tx) =>
+      findFrom(tx, tenant, where, alike),
     );
+    if (all.some(({ paymentId }) => paymentId)) {
+      return refundEach(tenant, all);
+    }
   }
+  if (later) return updateFrom(tenant, where, changes[intent], alike);
   await updateBooking(tenant, where, changes[intent]);
   return 1;
+}
+
+async function refundEach(
+  tenant: StoreTenant,
+  all: { id: string; paymentId: string | null }[],
+): Promise<number> {
+  let done = 0;
+  for (const { id, paymentId } of all) {
+    try {
+      if (paymentId) await refundBooking(tenant, { bookingId: id, paymentId });
+      else
+        await updateBooking(tenant, eq(bookings.id, id), payment("refunded"));
+    } catch (error) {
+      if (done === 0 || !(error instanceof DomainError)) throw error;
+      throw new DomainError(
+        error.code,
+        `${done} of ${all.length} bookings are refunded, but not the rest. ${error.message}`,
+      );
+    }
+    done++;
+  }
+  return done;
 }

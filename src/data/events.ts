@@ -38,6 +38,7 @@ import {
   repeatDates,
 } from "@/lib/repeat";
 import { fromLocalInput, today } from "@/lib/time";
+import { renewCheckouts } from "./payments";
 
 type StoreTenant = Tenant & { storeId: string };
 
@@ -67,6 +68,8 @@ function toPublicEvent(row: EventRow) {
     description: row.description,
     location: row.location,
     priceMinor: row.priceMinor,
+    /** Set if it's sold in Shopify, and then `priceMinor` means nothing. */
+    shopifyVariantId: row.shopifyVariantId,
     status: row.status,
     media: row.media.map(({ id, url, alt }) => ({ id, url, alt })),
     hosts: row.hosts.map(({ host: { id, name, title, bio } }) => ({
@@ -149,11 +152,17 @@ export async function getAvailability(
         startsAt: eventSessions.startsAt,
         endsAt: eventSessions.endsAt,
         capacity: eventSessions.capacity,
-        remaining: sql<number>`${eventSessions.capacity} - ${eventSessions.seatsTaken}`,
+        // Seats that weren't paid for in time are free. Booking them releases them.
+        remaining: sql<number>`${eventSessions.capacity} - ${eventSessions.seatsTaken}
+          + coalesce(lapsed.seats, 0)`,
         seriesId: eventSessions.seriesId,
       })
       .from(eventSessions)
       .innerJoin(events, eq(events.id, eventSessions.eventId))
+      .leftJoin(
+        sql`app.lapsed_seats() as lapsed`,
+        sql`lapsed.session_id = ${eventSessions.id}`,
+      )
       .where(
         and(
           eq(eventSessions.storeId, tenant.storeId),
@@ -359,8 +368,8 @@ const isOpen = inArray(bookings.status, ["pending", "confirmed"]);
 
 /** Cancels open bookings for some sessions. Paid ones move to the refund queue. */
 async function cancelBookingsOf(tx: Tx, sessionIds: string[], reason: string) {
-  if (sessionIds.length === 0) return 0;
-  const rows = await tx
+  if (sessionIds.length === 0) return [];
+  return tx
     .update(bookings)
     .set({
       status: "cancelled",
@@ -371,8 +380,10 @@ async function cancelBookingsOf(tx: Tx, sessionIds: string[], reason: string) {
         then ${reason} else ${bookings.refundReason} end`,
     })
     .where(and(inArray(bookings.sessionId, sessionIds), isOpen))
-    .returning({ id: bookings.id });
-  return rows.length;
+    .returning({
+      paymentId: bookings.paymentId,
+      paymentStatus: bookings.paymentStatus,
+    });
 }
 
 export async function cancelEvent(
@@ -380,7 +391,7 @@ export async function cancelEvent(
   eventId: string,
   reason: string,
 ): Promise<number> {
-  return withTenant(tenant, async (tx) => {
+  const closed = await withTenant(tenant, async (tx) => {
     // First, so that new bookings are refused from here on.
     const rows = await tx
       .update(events)
@@ -398,6 +409,8 @@ export async function cancelEvent(
       reason,
     );
   });
+  if (!tenant.rehearse) await renewCheckouts(tenant.storeId, closed);
+  return closed.length;
 }
 
 export async function addSessions(
@@ -639,7 +652,7 @@ export async function cancelSession(
   sessionId: string,
   { reason, later }: { reason: string; later: boolean },
 ): Promise<{ sessions: number; bookings: number }> {
-  return withTenant(tenant, async (tx) => {
+  const { sessions, closed } = await withTenant(tenant, async (tx) => {
     const session = await takeSession(tx, tenant, sessionId);
     const { seriesId, seriesIndex, detached } = session;
     const one = eq(eventSessions.id, session.id);
@@ -671,9 +684,11 @@ export async function cancelSession(
     const ids = rows.map(({ id }) => id);
     return {
       sessions: ids.length,
-      bookings: await cancelBookingsOf(tx, ids, reason),
+      closed: await cancelBookingsOf(tx, ids, reason),
     };
   });
+  if (!tenant.rehearse) await renewCheckouts(tenant.storeId, closed);
+  return { sessions, bookings: closed.length };
 }
 
 export async function addMedia(

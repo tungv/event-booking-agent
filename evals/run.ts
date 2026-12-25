@@ -161,13 +161,15 @@ async function evaluate(): Promise<boolean> {
 
   const variants = await chooseVariants();
   // An older commit may not have the assistant that a scenario is about.
-  const selected = matching.filter(({ suite }) =>
-    variants.every((variant) => variant.has(suite)),
+  const selected = matching.filter((scenario) =>
+    variants.every((variant) => variant.has(scenario)),
   );
   if (selected.length < matching.length) {
-    const lacking = variants.find((variant) => !variant.has("events"));
+    const lacking = variants.find(
+      (variant) => !matching.every((scenario) => variant.has(scenario)),
+    );
     const skipped = matching.length - selected.length;
-    const notice = `${lacking?.name} has no event assistant yet, so its ${skipped} scenarios are left out.`;
+    const notice = `${lacking?.name} doesn't have the event assistant or Shopify yet, so ${skipped} scenarios are left out.`;
     if (selected.length === 0) stop(notice);
     console.log(notice);
   }

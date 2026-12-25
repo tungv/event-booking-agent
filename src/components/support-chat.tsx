@@ -192,6 +192,7 @@ const paymentLabel = {
   paid: ", paid",
   refund_requested: ", refund requested",
   refunded: ", refunded",
+  not_fully_refunded: ", not fully refunded",
   refund_declined: ", refund declined",
 };
 
@@ -201,6 +202,7 @@ function BookingCard({
   onNavigate,
 }: {
   booking: {
+    checkout?: { payBy?: string; payLink?: string };
     id: string;
     reference: string;
     event: string;
@@ -212,22 +214,36 @@ function BookingCard({
   slug: string;
   onNavigate: () => void;
 }) {
+  const { payLink, payBy } = booking.checkout ?? {};
   return (
-    <Link
-      href={`/s/${slug}/bookings/${booking.id}`}
-      onClick={onNavigate}
-      className="panel block px-3.5 py-2.5 hover:border-curtain"
-    >
-      <span className="font-medium">{booking.event}</span>
-      <span className="block text-sm text-soft">
-        {booking.when} · {booking.seats}{" "}
-        {booking.seats === 1 ? "seat" : "seats"}
-      </span>
-      <span className="block text-sm">
-        {statusLabel[booking.status]}
-        {paymentLabel[booking.payment]} ·{" "}
-        <span className="font-mono">{booking.reference}</span>
-      </span>
-    </Link>
+    <>
+      <Link
+        href={`/s/${slug}/bookings/${booking.id}`}
+        onClick={onNavigate}
+        className="panel block px-3.5 py-2.5 hover:border-curtain"
+      >
+        <span className="font-medium">{booking.event}</span>
+        <span className="block text-sm text-soft">
+          {booking.when} · {booking.seats}{" "}
+          {booking.seats === 1 ? "seat" : "seats"}
+        </span>
+        <span className="block text-sm">
+          {statusLabel[booking.status]}
+          {paymentLabel[booking.payment]} ·{" "}
+          <span className="font-mono">{booking.reference}</span>
+        </span>
+      </Link>
+      {payLink && (
+        // In a new tab, because leaving this one ends the conversation.
+        <a
+          href={payLink}
+          target="_blank"
+          rel="noreferrer"
+          className="btn btn-primary btn-small mt-2"
+        >
+          Pay by {payBy}
+        </a>
+      )}
+    </>
   );
 }

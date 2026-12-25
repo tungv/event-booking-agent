@@ -2,11 +2,11 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { SeatPrice } from "@/components/event-card";
 import { NextSession } from "@/components/next-session";
 import { Blocks } from "@/components/skeleton";
 import { listPublishedEvents, type PublicEvent } from "@/data/events";
 import { getStoreBySlug, type PublicStore } from "@/data/stores";
-import { formatMoney } from "@/lib/format";
 
 export default function StorePage({ params }: PageProps<"/s/[store]">) {
   return (
@@ -83,7 +83,7 @@ function EventTicket({
           <p className="mt-1 text-soft">{event.summary}</p>
           <p className="mt-3 text-sm">
             <span className="font-medium">
-              {formatMoney(event.priceMinor, store.currency)}
+              <SeatPrice event={event} store={store} />
             </span>
             {event.location && (
               <span className="text-soft"> · {event.location}</span>

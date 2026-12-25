@@ -2,8 +2,7 @@
 
 import { Show } from "@clerk/nextjs";
 import Link from "next/link";
-import { usePathname, useSelectedLayoutSegment } from "next/navigation";
-import { Suspense } from "react";
+import { usePathname } from "next/navigation";
 import type { SupportMessage } from "@/agent/support-agent";
 import {
   type Answer,
@@ -20,6 +19,7 @@ const suggestions = [
   "Cancel a booking and get a refund",
 ];
 
+/** For customers. The back office has its own, in event-assistant.tsx. */
 export function SupportChat({
   slug,
   storeName,
@@ -29,13 +29,7 @@ export function SupportChat({
 }) {
   return (
     <ChatSheet
-      trigger={
-        // On some pages the segment isn't known until they're requested. This
-        // keeps the button in what's prerendered of them.
-        <Suspense fallback={<ChatTrigger>Ask for help</ChatTrigger>}>
-          <TriggerForCustomers />
-        </Suspense>
-      }
+      trigger={<ChatTrigger>Ask for help</ChatTrigger>}
       title={`${storeName} assistant`}
       description="Finds events and manages your bookings. It asks before it changes anything. The store’s owner can read this chat."
     >
@@ -65,12 +59,6 @@ export function SupportChat({
       )}
     </ChatSheet>
   );
-}
-
-/** The back office has an assistant of its own. See event-assistant.tsx. */
-function TriggerForCustomers() {
-  if (useSelectedLayoutSegment() === "admin") return null;
-  return <ChatTrigger>Ask for help</ChatTrigger>;
 }
 
 function SignInFirst() {

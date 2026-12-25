@@ -32,6 +32,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Each store has its own Shopify app. Its client secret is as secret as the tokens: read it only with `withPayments`, and never put it in a prop, an address, an error or a log. An action that takes it names it in the `secret` option of `runAction`.
 - When a store's shop or its prices change, also expire `tags.storePrices(store.id)`.
 - Before using UI SDK, read `node_modules/@ui-sdk/react/docs/llms.txt` and the page of each component you use.
+- The back office's sidebar uses Base UI instead. Its docs are in `node_modules/@base-ui/react/docs/index.md`.
 - To work on how something looks, run `bun run design`. It needs no network, secrets or sign-in, and its data is disposable. The app shows what's in `design/current.json`: edit it to reach any state, and reload. `bun run design pages` lists the pages to open. See "Design mode" in README.md.
 - When you import something new from `@clerk/nextjs` or `@vercel/blob`, add it to `design/stand-ins` too. When you add a column that changes what a page shows, add it to `design/state.ts`.
 - Check with `bun run lint`, `bun run typecheck`, `bun run test` and `bun run build`. Also open changed pages under `bun run dev`: it reports prerendering mistakes that a build can miss.

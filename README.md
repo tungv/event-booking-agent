@@ -15,7 +15,7 @@ Live: https://event-booking-agent.vercel.app
 | Auth | Clerk, for identity only. Roles live in the database |
 | Media | Vercel Blob |
 | Payments | Shopify, optional for each store |
-| Client behavior | [UI SDK](https://ui-sdk.dev) |
+| Client behavior | [UI SDK](https://ui-sdk.dev), and [Base UI](https://base-ui.com) for the back office's sidebar |
 | Assistants | AI SDK `ToolLoopAgent` through Vercel AI Gateway |
 
 ## Run it
@@ -142,6 +142,12 @@ Whoever changes the sessions of an event locks the event first (`takeSession`), 
 Someone who books several dates at once, up to 52, gets a booking for each, with the same `group_id`. They get all of the dates or none: `createBookings` makes them in one transaction, and says which date is in the way.
 
 Customers can cancel a booking along with the later ones in its group. Staff can do the same with sessions in a series, except detached ones, and can accept, decline or refund a customer's later dates together. A group always belongs to one account, so look it up by both.
+
+### Finding your way
+
+- **The site** has one header everywhere ([src/components/site-header.tsx](src/components/site-header.tsx)). A store's pages, in `src/app/s/[store]/(shop)`, add a bar of their own below it.
+- **The back office** shares nothing with that but the store. It has a sidebar ([src/components/sidebar.tsx](src/components/sidebar.tsx)), made of Base UI's drawer, menu and tooltip. It folds to a rail of icons, which the browser remembers, and is a drawer on narrow screens.
+- **Explore**, at `/explore`, has the published events of all stores. Row-level security shows one store at a time, so [src/data/explore.ts](src/data/explore.ts) asks for each, from the same cache as the stores' own pages. "Not from my stores" leaves out the ones you're staff of. The back office links to it with that on.
 
 ### Payments through Shopify
 
@@ -361,6 +367,7 @@ This compares versions before they ship. It doesn't split real customers between
 
 ## Known limits
 
+- Explore and the home page ask for the seats of every store they show, one query each. With hundreds of stores they need pages, or a query that can see all of them.
 - Local development and production share one database and one image store. That includes the connections to Shopify.
 - Previews get a copy of production's database, Shopify tokens and the apps' client secrets included. So a preview can act on real shops, and there's no setting that keeps it from doing so. Renewing a token there may end production's connection.
 - Shopify tokens and client secrets are stored unencrypted.

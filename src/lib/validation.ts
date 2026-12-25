@@ -199,4 +199,14 @@ export const traceFilter = z.object({
   view: z.enum(conversationViews).catch("all"),
   q: z.string().trim().max(200).catch(""),
 });
+export const exploreTimes = ["any", "week", "month"] as const;
+/** The address of the Explore page. */
+export const exploreFilter = z.object({
+  q: z.string().trim().max(200).catch(""),
+  when: z.enum(exploreTimes).catch("any"),
+  free: checkbox.catch(false),
+  /** Leaves out the stores they run themselves. */
+  others: checkbox.catch(false),
+});
+export type ExploreFilter = z.infer<typeof exploreFilter>;
 export const id = z.uuid("That link doesn't look right.");

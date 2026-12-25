@@ -2,13 +2,11 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { seatPrice } from "@/components/price";
+import { SeatPrice } from "@/components/event-card";
+import { NextSession } from "@/components/next-session";
 import { Blocks } from "@/components/skeleton";
-import { SeatsLeft } from "@/components/status";
 import { listPublishedEvents, type PublicEvent } from "@/data/events";
 import { getStoreBySlug, type PublicStore } from "@/data/stores";
-import { dateParts, formatTime } from "@/lib/format";
-import { getLiveSessions } from "@/lib/live";
 
 export default function StorePage({ params }: PageProps<"/s/[store]">) {
   return (
@@ -37,7 +35,7 @@ async function Events({ params }: Pick<PageProps<"/s/[store]">, "params">) {
       ) : (
         <ul className="mt-8 grid gap-5">
           {events.map((event, index) => (
-            <li key={event.id}>
+            <li key={event.id} className="ticket-slot">
               <EventTicket event={event} store={store} eager={index < 2} />
             </li>
           ))}
@@ -94,67 +92,8 @@ function EventTicket({
         </div>
       </div>
       <div className="ticket-stub flex items-center p-4 sm:p-5">
-        <Suspense fallback={<StubFallback />}>
-          <LiveStub event={event} store={store} />
-        </Suspense>
+        <NextSession event={event} store={store} />
       </div>
     </article>
-  );
-}
-
-// Cached too, so it's prerendered with the rest.
-async function SeatPrice({
-  event,
-  store,
-}: {
-  event: PublicEvent;
-  store: PublicStore;
-}) {
-  return (await seatPrice(store, event)).text;
-}
-
-function StubFallback() {
-  return (
-    <div aria-hidden className="grid w-full gap-2">
-      <div className="skeleton h-9 w-20" />
-      <div className="skeleton h-4 w-24" />
-    </div>
-  );
-}
-
-async function LiveStub({
-  event,
-  store,
-}: {
-  event: PublicEvent;
-  store: PublicStore;
-}) {
-  const sessions = (await getLiveSessions(store.id)).filter(
-    (session) => session.eventId === event.id,
-  );
-  // The next session someone can still get into, or else the next one at all.
-  const next = sessions.find((s) => s.remaining > 0) ?? sessions[0];
-  if (!next) return <p className="text-sm text-soft">No upcoming dates</p>;
-  const date = dateParts(next.startsAt, store.timezone);
-  return (
-    <div className="flex w-full items-center justify-between gap-3 text-sm sm:grid sm:justify-start">
-      <p>
-        <span className="block font-display text-3xl leading-none font-bold tabular-nums">
-          {date.day} <span className="text-lg">{date.month}</span>
-        </span>
-        <span className="mt-1 block text-soft">
-          {date.weekday}, {formatTime(next.startsAt, store.timezone)}
-        </span>
-        {sessions.length > 1 && (
-          <span className="block text-soft">
-            and {sessions.length - 1} more{" "}
-            {sessions.length === 2 ? "date" : "dates"}
-          </span>
-        )}
-      </p>
-      <p>
-        <SeatsLeft remaining={next.remaining} capacity={next.capacity} />
-      </p>
-    </div>
   );
 }

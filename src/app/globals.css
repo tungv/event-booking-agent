@@ -23,6 +23,11 @@
   --color-gone-wash: #e9ebf0;
   --color-fault: #b3261e;
   --color-fault-wash: #fcebe9;
+  /* The back office's own: what's behind the curtain. */
+  --color-stage: #2a0e19;
+  --color-stage-raised: #421a2a;
+  --color-stage-line: #56293a;
+  --color-stage-soft: #d3b8c1;
 }
 
 :root {
@@ -139,6 +144,14 @@
     background: var(--color-card);
   }
 
+  .stage {
+    background: var(--color-stage);
+    color: #fff;
+  }
+  .stage :focus-visible {
+    outline-color: #fff;
+  }
+
   .link {
     color: var(--color-curtain);
     text-decoration: underline;
@@ -162,7 +175,13 @@
   }
 }
 
-/* A ticket: the body, then a stub you could tear off along the dashes. */
+/*
+ * A ticket: the body, then a stub you could tear off along the dashes. Where a
+ * .ticket-slot is too narrow for the stub to be beside it, it's below.
+ */
+.ticket-slot {
+  container-type: inline-size;
+}
 .ticket {
   --notch: 0.5rem;
   --stub: 10.5rem;
@@ -213,9 +232,10 @@
   border-left: 2px dashed var(--color-line);
 }
 
-@media (max-width: 40rem) {
+@container (max-width: 36rem) {
   .ticket {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
   }
   .ticket-body {
     mask:

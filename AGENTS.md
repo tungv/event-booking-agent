@@ -25,6 +25,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Vercel migrates before each build, while the old version is still live: add first, and remove in a later deployment. Don't run `bun run db:migrate` for a migration that isn't merged, because `.env.local` points at production. Tests migrate their own database.
 - After changing events, sessions, hosts or media, call `updateTag(tags.storeEvents(store.id))`, or `revalidateTag(tag, { expire: 0 })` in a route handler. Never put seat counts in a cached function.
 - Before using UI SDK, read `node_modules/@ui-sdk/react/docs/llms.txt` and the page of each component you use.
+- The back office's sidebar uses Base UI instead. Its docs are in `node_modules/@base-ui/react/docs/index.md`.
 - To work on how something looks, run `bun run design`. It needs no network, secrets or sign-in, and its data is disposable. The app shows what's in `design/current.json`: edit it to reach any state, and reload. `bun run design pages` lists the pages to open. See "Design mode" in README.md.
 - When you import something new from `@clerk/nextjs` or `@vercel/blob`, add it to `design/stand-ins` too. When you add a column that changes what a page shows, add it to `design/state.ts`.
 - Check with `bun run lint`, `bun run typecheck`, `bun run test` and `bun run build`. Also open changed pages under `bun run dev`: it reports prerendering mistakes that a build can miss.

@@ -228,6 +228,12 @@ export function expand(
   const pages: Page[] = [
     { path: "/", as: "owner", shows: "all stores" },
     { path: "/", as: "nobody", shows: "all stores, signed out" },
+    { path: "/explore", as: "nobody", shows: "events of all stores" },
+    {
+      path: "/explore?others=on",
+      as: "owner",
+      shows: "events of the stores they don't run, if there are any",
+    },
     { path: "/new", as: "owner", shows: "form to open a store" },
   ];
   const storeSlugs = new Set<string>();

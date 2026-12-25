@@ -71,7 +71,7 @@ async function Hosts({ params }: Pick<Props, "params">) {
   const { tenant } = await requireStaff(slug);
   const hosts = await listHosts(tenant);
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_22rem]">
       <ul className="grid content-start gap-3">
         {hosts.length === 0 && (
           <li className="panel p-6 text-soft">

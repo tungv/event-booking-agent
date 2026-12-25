@@ -1,7 +1,12 @@
+import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense } from "react";
+import { cardGrid, EventCard } from "@/components/event-card";
+import { EventSearch } from "@/components/event-search";
 import { SiteHeader } from "@/components/site-header";
+import { listEventsOfAllStores } from "@/data/explore";
 import { listStores, listStoresOf } from "@/data/stores";
+import { findEvents } from "@/lib/explore";
 import { getUserId } from "@/lib/session";
 
 export default function Home() {
@@ -11,20 +16,40 @@ export default function Home() {
       <main className="mx-auto grid max-w-5xl gap-12 px-4 py-12 sm:px-6 sm:py-16">
         <div className="max-w-2xl">
           <h1 className="font-display text-4xl font-bold tracking-tight sm:text-5xl">
-            Pick a store. See what’s on.
+            Find something on. Book your seats.
           </h1>
-          <p className="mt-4 text-lg text-soft">
-            Every store runs its own events here. Book your seats, move them if
-            your plans change, or ask the store’s assistant to do it for you.
+          <p className="mt-4 mb-6 text-lg text-soft">
+            Every store runs its own events here. Move your booking if your
+            plans change, or ask the store’s assistant to do it for you.
           </p>
+          <EventSearch />
         </div>
 
         <Suspense>
           <YourStores />
         </Suspense>
 
+        <section aria-labelledby="soon">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-6">
+            <h2 id="soon" className="font-display text-2xl font-semibold">
+              Coming up
+            </h2>
+            <Link href="/explore" className="link text-sm">
+              Explore all events
+            </Link>
+          </div>
+          <Suspense
+            fallback={<div className="skeleton mt-4 h-96 rounded-xl" />}
+          >
+            <ComingUp />
+          </Suspense>
+        </section>
+
         <section aria-labelledby="stores">
-          <h2 id="stores" className="font-display text-2xl font-semibold">
+          <h2
+            id="stores"
+            className="scroll-mt-6 font-display text-2xl font-semibold"
+          >
             Stores
           </h2>
           <Stores />
@@ -45,6 +70,29 @@ export default function Home() {
         </section>
       </main>
     </>
+  );
+}
+
+async function ComingUp() {
+  const stores = await listEventsOfAllStores();
+  await io();
+  const everything = { q: "", when: "any", free: false } as const;
+  const found = findEvents(stores, everything, new Date()).slice(0, 3);
+  if (found.length === 0) {
+    return (
+      <p className="mt-4 text-soft">
+        Nothing is scheduled at the moment. Have a look at the stores.
+      </p>
+    );
+  }
+  return (
+    <ul className={`mt-4 ${cardGrid}`}>
+      {found.map(({ event, store }) => (
+        <li key={event.id} className="ticket-slot">
+          <EventCard event={event} store={store} heading="h3" />
+        </li>
+      ))}
+    </ul>
   );
 }
 

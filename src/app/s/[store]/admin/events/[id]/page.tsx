@@ -72,7 +72,7 @@ async function EditEvent({ params }: Pick<Props, "params">) {
         )}
       </div>
 
-      <div className="grid gap-x-8 gap-y-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid gap-x-8 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <section aria-labelledby="details">
           <h2 id="details" className="font-display text-xl font-semibold">
             Details

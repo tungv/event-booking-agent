@@ -49,6 +49,7 @@ const columns = {
   eventSlug: events.slug,
   eventTitle: events.title,
   eventLocation: events.location,
+  eventStatus: events.status,
 };
 
 /**

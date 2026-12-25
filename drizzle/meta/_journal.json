@@ -92,6 +92,20 @@
       "when": 1798134855443,
       "tag": "0012_scheduler_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798173377891,
+      "tag": "0013_booked_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798173378229,
+      "tag": "0014_unlisted_events",
+      "breakpoints": true
     }
   ]
 }

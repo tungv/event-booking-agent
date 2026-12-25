@@ -62,6 +62,11 @@ const variety: EventState[] = [
   { title: "All dates cancelled", sessions: [{ status: "cancelled" }] },
   { title: "Free", price: 0 },
   { title: "Draft", status: "draft" },
+  {
+    title: "Draft that was booked before",
+    status: "draft",
+    sessions: [{ bookings: [{ status: "confirmed", payment: "paid" }] }],
+  },
   { title: "Cancelled", status: "cancelled" },
   { title: "No image", images: [] },
   { title: "Gallery", images: ["bowls", "coffee", "lanterns", "wheel"] },

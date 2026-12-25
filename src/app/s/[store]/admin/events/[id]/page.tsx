@@ -94,6 +94,7 @@ async function EditEvent({ params }: Pick<Props, "params">) {
                     ...event,
                     price: toMajor(event.priceMinor, store.currency),
                     hostIds: event.hosts.map(({ hostId }) => hostId),
+                    booked: event.sessions.some((s) => s.seatsTaken > 0),
                   }}
                 />
                 <SubmitButton pending="Saving…">Save event</SubmitButton>

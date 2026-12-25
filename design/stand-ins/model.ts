@@ -14,6 +14,7 @@
  *   anything else                                       searches for events
  *
  * The event assistant in the back office:
+ *   "how", "what needs", "report"                       the next two weeks
  *   "ask"                                               asks a question
  *   "weekly", "publish", "free", "no date"              an event like that
  *   "two years"                                         weekly, with 104 dates
@@ -156,6 +157,19 @@ function helpCustomer({ results, refusal, wants }: Reading): Step {
   return { say: events.length ? "Here’s what’s on." : "Nothing is coming up." };
 }
 
+/** The date some days from now, close enough to the store's. */
+const inDays = (days: number) =>
+  new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
+function helpStaff(reading: Reading): Step {
+  const { results, refusal, wants } = reading;
+  if (!wants(/\bhow\b|what needs|report/)) return planEvent(reading);
+  if (refusal) return { say: refusal };
+  return results.has("readReport")
+    ? { say: "This is where the assistant answers, in a sentence or two." }
+    : { tool: "readReport", input: { from: inDays(0), until: inDays(13) } };
+}
+
 function planEvent({ text, results, refusal, wants }: Reading): Step {
   if (results.has("createEvent")) {
     return refusal
@@ -190,7 +204,7 @@ function planEvent({ text, results, refusal, wants }: Reading): Step {
         ? []
         : [
             {
-              startsAt: `${new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)}T19:00`,
+              startsAt: `${inDays(7)}T19:00`,
               minutes: 120,
               seats: Number(seats ?? 12),
               repeat: wants(/endless/)
@@ -235,4 +249,4 @@ const follow = (rules: (reading: Reading) => Step) =>
   });
 
 export const supportModel = follow(helpCustomer);
-export const eventModel = follow(planEvent);
+export const eventModel = follow(helpStaff);

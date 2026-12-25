@@ -1,6 +1,6 @@
 # Doorlist
 
-A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office, where another assistant turns a description into a new event.
+A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office, where another assistant turns a description into a new event and answers questions about how things are going.
 
 It isn't a production app. No payment is taken: "approve payment" and "approve refund" only record a decision.
 
@@ -95,7 +95,7 @@ bun run design db down             # errors; press Escape to close the Next.js o
 bun run design db ok
 ```
 
-The assistants follow fixed rules instead of using a model. "book", "move", "cancel" and "refund" lead to a confirmation card, and so does anything you tell the one in the back office. "error" fails. See [design/stand-ins/model.ts](design/stand-ins/model.ts).
+The assistants follow fixed rules instead of using a model. "book", "move", "cancel" and "refund" lead to a confirmation card, and so does anything you tell the one in the back office, except for a question with "how" in it, which gets a report. "error" fails. See [design/stand-ins/model.ts](design/stand-ins/model.ts).
 
 **What's real.** Postgres is ([PGlite](https://pglite.dev), in memory, with the migrations from `drizzle/`), so policies, triggers and constraints treat what you do in the app as they always do. Clerk, Vercel Blob, Google Fonts and the model are replaced by the files in [design/stand-ins](design/stand-ins). Only the bundler of `next dev` knows about those, and only when `bun run design` started it. The app has no switch that turns authentication off.
 
@@ -119,6 +119,8 @@ The proxy only sees the URL. The store a server action works on is one of its ar
 `withTenant` is the only way to query, except for one daily job. It opens a transaction, switches to a role that can't bypass row-level security, and tells Postgres who is asking and in which store. It never says what they may do: policies look the role up themselves. The switch matters because Neon's default role ignores row-level security.
 
 Policies decide which rows someone can touch. Triggers decide which changes they can make: a customer can cancel a booking, but not confirm it or mark it as paid. A `CHECK` constraint on the seat count makes overselling impossible.
+
+**Unlisting an event** is turning it back into a draft. That stops new bookings, and only staff can see it, along with the people who booked it before. Their bookings go ahead, and they can still cancel them, but not move or resize them. To call it off instead, cancel the event.
 
 ### Dates that repeat
 
@@ -187,7 +189,9 @@ Previews hold a copy of real customer data, so keep them behind Vercel's login. 
 There are two, and each is created per request, for one person. Their tools call the same functions as the forms, as that person, so an assistant can't do more than they can.
 
 - **For customers** ([src/agent/support-agent.ts](src/agent/support-agent.ts)). Finds events, and books, changes and cancels.
-- **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Plan an event" in the back office. Writes a new event with all of its dates, up to 120. For one that repeats, the model only gives the rule, and the server works out the dates ([src/lib/repeat.ts](src/lib/repeat.ts)). It's a draft unless they ask to publish it. It can only create events: changing one, and adding images, happens on the event's page.
+- **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Ask the assistant" in the back office. Writes a new event with all of its dates, up to 120. For one that repeats, the model only gives the rule, and the server works out the dates ([src/lib/repeat.ts](src/lib/repeat.ts)). It's a draft unless they ask to publish it. It can only create events: changing one, and adding images, happens on the event's page.
+
+  It also answers questions like "how full is next week?" and "what did March bring in?" ([src/data/reports.ts](src/data/reports.ts)). The panel above its answer has the numbers as the server counted them. The app doesn't know when a booking was paid, so money is counted by the day of the session, or by the day the booking was made. A report has no names, notes or booking references: those would end up in the prompts and the traces.
 
 Whatever changes something waits for the person to confirm it. The server writes the confirmation text from what will be saved, not the model, and the database rehearses it first. Approvals are signed, so a made-up "they said yes" is rejected. Staff can also answer the card with a message, like "make it 8 seats", and get a new one.
 
@@ -243,7 +247,7 @@ bun run eval --model deepseek/deepseek-v4.1-flash-1017,openai/gpt-5-mini   # A/B
 bun run eval --check-judge              # is the judge right about known answers?
 ```
 
-Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer, or the store's owner, talks to the real agent and answers the real confirmation cards. Scenarios are in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety for the customers' assistant, and events for the one for staff.
+Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer, or the store's owner, talks to the real agent and answers the real confirmation cards. Scenarios are in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety for the customers' assistant, and events and reports for the one for staff (the suite `events`).
 
 - **The database decides.** A check compares all of the customer's bookings, or every new event, with what they should be. So an extra or wrong one fails no matter how good the reply sounds.
 - **Text checks** cover what has to be said, like the price or that a session is sold out.

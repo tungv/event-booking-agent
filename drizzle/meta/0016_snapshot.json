@@ -1,6 +1,6 @@
 {
-  "id": "655d41bf-650f-4b3e-bffc-005280d73d93",
-  "prevId": "fca34f6f-5789-4ca2-842c-c8ae2f3bf946",
+  "id": "120fdbdc-4774-406e-a3a3-e41dc5b8c4d1",
+  "prevId": "b785e5a1-2ef7-485f-92a5-81b178c42035",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -553,13 +553,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "refunded_minor": {
-          "name": "refunded_minor",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -778,10 +771,6 @@
         "bookings_seats_range": {
           "name": "bookings_seats_range",
           "value": "\"bookings\".\"seats\" between 1 and 20"
-        },
-        "bookings_refunded_at_most_total": {
-          "name": "bookings_refunded_at_most_total",
-          "value": "\"bookings\".\"refunded_minor\" between 0 and \"bookings\".\"total_minor\""
         }
       },
       "isRLSEnabled": false
@@ -1477,7 +1466,7 @@
           "to": [
             "app_user"
           ],
-          "using": "store_id = (select app.current_store_id()) and status <> 'draft'"
+          "using": "store_id = (select app.current_store_id()) and (status <> 'draft' or id in (select app.booked_event_ids()))"
         },
         "events_staff_all": {
           "name": "events_staff_all",
@@ -1686,19 +1675,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "shopify_variant_id": {
-          "name": "shopify_variant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_due": {
-          "name": "refund_due",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "expires_at": {
           "name": "expires_at",

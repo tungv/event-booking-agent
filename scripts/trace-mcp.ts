@@ -28,7 +28,7 @@ import {
 } from "@/lib/trace-text";
 import { agentNames, conversationViews } from "@/lib/validation";
 
-const instructions = `Traces of the two assistants in this repository: what people asked, what the model answered, which tools it used, and what went wrong. "support" is the booking assistant for customers (src/agent/support-agent.ts). "event" helps staff create events in the back office (src/agent/event-agent.ts).
+const instructions = `Traces of the two assistants in this repository: what people asked, what the model answered, which tools it used, and what went wrong. "support" is the booking assistant for customers (src/agent/support-agent.ts). "event" helps staff create events in the back office, and tells them how those are doing (src/agent/event-agent.ts).
 
 To debug or improve one of them:
 1. trace_overview shows where runs fail, and list_conversations finds examples.

@@ -1,6 +1,6 @@
 {
-  "id": "120fdbdc-4774-406e-a3a3-e41dc5b8c4d1",
-  "prevId": "b785e5a1-2ef7-485f-92a5-81b178c42035",
+  "id": "625a37f4-2919-47a9-9f85-db76af3e8388",
+  "prevId": "510ccf9d-2b64-4bed-b71e-0ad68dc269a8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -541,18 +541,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "payment_id": {
-          "name": "payment_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_key": {
-          "name": "refund_key",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -569,27 +557,6 @@
         }
       },
       "indexes": {
-        "bookings_payment": {
-          "name": "bookings_payment",
-          "columns": [
-            {
-              "expression": "store_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "payment_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "bookings_account": {
           "name": "bookings_account",
           "columns": [
@@ -690,21 +657,6 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
-        },
-        "bookings_payment_fk": {
-          "name": "bookings_payment_fk",
-          "tableFrom": "bookings",
-          "tableTo": "payments",
-          "columnsFrom": [
-            "store_id",
-            "payment_id"
-          ],
-          "columnsTo": [
-            "store_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -746,25 +698,6 @@
           ],
           "using": "store_id = (select app.current_store_id()) and (account_id = (select app.current_account_id()) or (select app.is_staff()))",
           "withCheck": "store_id = (select app.current_store_id()) and (account_id = (select app.current_account_id()) or (select app.is_staff()))"
-        },
-        "bookings_payments_read": {
-          "name": "bookings_payments_read",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "app_payments"
-          ],
-          "using": "store_id = (select app.current_store_id()) and payment_id is not null"
-        },
-        "bookings_payments_update": {
-          "name": "bookings_payments_update",
-          "as": "PERMISSIVE",
-          "for": "UPDATE",
-          "to": [
-            "app_payments"
-          ],
-          "using": "store_id = (select app.current_store_id()) and payment_id is not null",
-          "withCheck": "store_id = (select app.current_store_id()) and payment_id is not null"
         }
       },
       "checkConstraints": {
@@ -1296,15 +1229,6 @@
           "using": "store_id = (select app.current_store_id()) and (select app.is_staff())",
           "withCheck": "store_id = (select app.current_store_id()) and (select app.is_staff())"
         },
-        "event_sessions_payments_read": {
-          "name": "event_sessions_payments_read",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "app_payments"
-          ],
-          "using": "store_id = (select app.current_store_id())"
-        },
         "event_sessions_scheduler_add": {
           "name": "event_sessions_scheduler_add",
           "as": "PERMISSIVE",
@@ -1388,18 +1312,6 @@
           "notNull": true,
           "default": 0
         },
-        "shopify_product_id": {
-          "name": "shopify_product_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "shopify_variant_id": {
-          "name": "shopify_variant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "status": {
           "name": "status",
           "type": "event_status",
@@ -1466,7 +1378,7 @@
           "to": [
             "app_user"
           ],
-          "using": "store_id = (select app.current_store_id()) and status <> 'draft'"
+          "using": "store_id = (select app.current_store_id()) and (status <> 'draft' or id in (select app.booked_event_ids()))"
         },
         "events_staff_all": {
           "name": "events_staff_all",
@@ -1487,15 +1399,6 @@
           ],
           "using": "status <> 'cancelled'"
         },
-        "events_payments_read": {
-          "name": "events_payments_read",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "app_payments"
-          ],
-          "using": "store_id = (select app.current_store_id())"
-        },
         "events_scheduler_lock": {
           "name": "events_scheduler_lock",
           "as": "PERMISSIVE",
@@ -1511,10 +1414,6 @@
         "events_price_not_negative": {
           "name": "events_price_not_negative",
           "value": "\"events\".\"price_minor\" >= 0"
-        },
-        "events_shopify_both": {
-          "name": "events_shopify_both",
-          "value": "(\"events\".\"shopify_product_id\" is null) = (\"events\".\"shopify_variant_id\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -1610,437 +1509,6 @@
           ],
           "using": "store_id = (select app.current_store_id()) and (select app.is_staff())",
           "withCheck": "store_id = (select app.current_store_id()) and (select app.is_staff())"
-        }
-      },
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.payments": {
-      "name": "payments",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "store_id": {
-          "name": "store_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "checkout_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'open'"
-        },
-        "amount_minor": {
-          "name": "amount_minor",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "currency": {
-          "name": "currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "shopify_draft_order_id": {
-          "name": "shopify_draft_order_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "shopify_order_id": {
-          "name": "shopify_order_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "invoice_url": {
-          "name": "invoice_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now() + interval '30 minutes'"
-        },
-        "checked_at": {
-          "name": "checked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "claimed_until": {
-          "name": "claimed_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "payments_account": {
-          "name": "payments_account",
-          "columns": [
-            {
-              "expression": "store_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "payments_due": {
-          "name": "payments_due",
-          "columns": [
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "payments_account_fk": {
-          "name": "payments_account_fk",
-          "tableFrom": "payments",
-          "tableTo": "store_accounts",
-          "columnsFrom": [
-            "store_id",
-            "account_id"
-          ],
-          "columnsTo": [
-            "store_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "payments_store_id_id": {
-          "name": "payments_store_id_id",
-          "nullsNotDistinct": false,
-          "columns": [
-            "store_id",
-            "id"
-          ]
-        },
-        "payments_draft_order": {
-          "name": "payments_draft_order",
-          "nullsNotDistinct": false,
-          "columns": [
-            "store_id",
-            "shopify_draft_order_id"
-          ]
-        },
-        "payments_order": {
-          "name": "payments_order",
-          "nullsNotDistinct": false,
-          "columns": [
-            "store_id",
-            "shopify_order_id"
-          ]
-        }
-      },
-      "policies": {
-        "payments_read": {
-          "name": "payments_read",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "app_user"
-          ],
-          "using": "store_id = (select app.current_store_id()) and (account_id = (select app.current_account_id()) or (select app.is_staff()))"
-        },
-        "payments_open_own": {
-          "name": "payments_open_own",
-          "as": "PERMISSIVE",
-          "for": "INSERT",
-          "to": [
-            "app_user"
-          ],
-          "withCheck": "store_id = (select app.current_store_id()) and account_id = (select app.current_account_id())"
-        },
-        "payments_payments_read": {
-          "name": "payments_payments_read",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "app_payments"
-          ],
-          "using": "((select app.current_store_id()) is null or store_id = (select app.current_store_id()))"
-        },
-        "payments_payments_update": {
-          "name": "payments_payments_update",
-          "as": "PERMISSIVE",
-          "for": "UPDATE",
-          "to": [
-            "app_payments"
-          ],
-          "using": "store_id = (select app.current_store_id())",
-          "withCheck": "store_id = (select app.current_store_id())"
-        }
-      },
-      "checkConstraints": {
-        "payments_paid_in_full": {
-          "name": "payments_paid_in_full",
-          "value": "case when \"payments\".\"status\" in ('paid', 'refunded')\n        then \"payments\".\"amount_minor\" is not null and \"payments\".\"amount_minor\" >= 0 and \"payments\".\"shopify_order_id\" is not null\n        else \"payments\".\"amount_minor\" is null and \"payments\".\"shopify_order_id\" is null end"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.shopify_connections": {
-      "name": "shopify_connections",
-      "schema": "",
-      "columns": {
-        "store_id": {
-          "name": "store_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "shop_domain": {
-          "name": "shop_domain",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "status": {
-          "name": "status",
-          "type": "shopify_connection_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'active'"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "shopify_connections_shop": {
-          "name": "shopify_connections_shop",
-          "columns": [
-            {
-              "expression": "shop_domain",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "shopify_connections_store_id_stores_id_fk": {
-          "name": "shopify_connections_store_id_stores_id_fk",
-          "tableFrom": "shopify_connections",
-          "tableTo": "stores",
-          "columnsFrom": [
-            "store_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {
-        "shopify_connections_public_read": {
-          "name": "shopify_connections_public_read",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "app_user"
-          ],
-          "using": "store_id = (select app.current_store_id())"
-        },
-        "shopify_connections_owner_all": {
-          "name": "shopify_connections_owner_all",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "app_user"
-          ],
-          "using": "store_id = (select app.current_store_id()) and (select app.is_owner())",
-          "withCheck": "store_id = (select app.current_store_id()) and (select app.is_owner())"
-        },
-        "shopify_connections_payments_read": {
-          "name": "shopify_connections_payments_read",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "app_payments"
-          ],
-          "using": "((select app.current_store_id()) is null or store_id = (select app.current_store_id()))"
-        },
-        "shopify_connections_payments_end": {
-          "name": "shopify_connections_payments_end",
-          "as": "PERMISSIVE",
-          "for": "UPDATE",
-          "to": [
-            "app_payments"
-          ],
-          "using": "store_id = (select app.current_store_id())",
-          "withCheck": "store_id = (select app.current_store_id()) and status = 'disconnected'"
-        }
-      },
-      "checkConstraints": {
-        "shopify_connections_domain": {
-          "name": "shopify_connections_domain",
-          "value": "\"shopify_connections\".\"shop_domain\" ~ '^[a-z0-9][a-z0-9-]*[.]myshopify[.]com$'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.shopify_tokens": {
-      "name": "shopify_tokens",
-      "schema": "",
-      "columns": {
-        "store_id": {
-          "name": "store_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "access_token": {
-          "name": "access_token",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "access_token_expires_at": {
-          "name": "access_token_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "refresh_token": {
-          "name": "refresh_token",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "refresh_token_expires_at": {
-          "name": "refresh_token_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "shopify_tokens_store_id_shopify_connections_store_id_fk": {
-          "name": "shopify_tokens_store_id_shopify_connections_store_id_fk",
-          "tableFrom": "shopify_tokens",
-          "tableTo": "shopify_connections",
-          "columnsFrom": [
-            "store_id"
-          ],
-          "columnsTo": [
-            "store_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {
-        "shopify_tokens_owner_all": {
-          "name": "shopify_tokens_owner_all",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "app_user"
-          ],
-          "using": "store_id = (select app.current_store_id()) and (select app.is_owner())",
-          "withCheck": "store_id = (select app.current_store_id()) and (select app.is_owner())"
-        },
-        "shopify_tokens_payments_read": {
-          "name": "shopify_tokens_payments_read",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "app_payments"
-          ],
-          "using": "store_id = (select app.current_store_id())"
-        },
-        "shopify_tokens_payments_refresh": {
-          "name": "shopify_tokens_payments_refresh",
-          "as": "PERMISSIVE",
-          "for": "UPDATE",
-          "to": [
-            "app_payments"
-          ],
-          "using": "store_id = (select app.current_store_id())",
-          "withCheck": "store_id = (select app.current_store_id())"
         }
       },
       "checkConstraints": {},
@@ -2270,15 +1738,6 @@
           ],
           "using": "true"
         },
-        "stores_payments_read": {
-          "name": "stores_payments_read",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "app_payments"
-          ],
-          "using": "true"
-        },
         "stores_insert_own": {
           "name": "stores_insert_own",
           "as": "PERMISSIVE",
@@ -2364,16 +1823,6 @@
         "cancelled"
       ]
     },
-    "public.checkout_status": {
-      "name": "checkout_status",
-      "schema": "public",
-      "values": [
-        "open",
-        "paid",
-        "expired",
-        "refunded"
-      ]
-    },
     "public.event_status": {
       "name": "event_status",
       "schema": "public",
@@ -2412,14 +1861,6 @@
       "values": [
         "scheduled",
         "cancelled"
-      ]
-    },
-    "public.shopify_connection_status": {
-      "name": "shopify_connection_status",
-      "schema": "public",
-      "values": [
-        "active",
-        "disconnected"
       ]
     }
   },

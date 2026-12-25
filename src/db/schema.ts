@@ -34,8 +34,8 @@ export const appUser = pgRole("app_user").existing();
 // Created in 0010_scheduler_role.sql, for the daily job. It can add sessions to
 // series without an end, and nothing else.
 export const appScheduler = pgRole("app_scheduler").existing();
-// Created in 0013_payments_role.sql, for what Shopify tells about payments. What
-// it may do to a booking is in 0018_refunds_after_cancelling.sql.
+// Created in 0015_payments_role.sql, for what Shopify tells about payments. What
+// it may do to a booking is in 0020_refunds_after_cancelling.sql.
 export const appPayments = pgRole("app_payments").existing();
 
 const inStore = sql`store_id = (select app.current_store_id())`;
@@ -134,7 +134,8 @@ const staffManages = (table: string) =>
   });
 
 // Child rows are visible when their event is. The subquery runs under the
-// caller's own policies, so a draft event hides everything attached to it.
+// caller's own policies, so a draft event hides everything attached to it, except
+// from people who booked it.
 const visibleWithEvent = (table: string) =>
   pgPolicy(`${table}_public_read`, {
     for: "select",
@@ -295,7 +296,7 @@ export const shopifyApps = pgTable(
     ),
     // It signs things, so it can't be something to guess.
     check("shopify_apps_secret", sql`char_length(${t.clientSecret}) >= 16`),
-    // Which columns is up to the privileges in 0021_shopify_app_rules.sql.
+    // Which columns is up to the privileges in 0023_shopify_app_rules.sql.
     pgPolicy("shopify_apps_owner_all", {
       for: "all",
       to: appUser,
@@ -331,7 +332,7 @@ export const shopifyTokens = pgTable(
     }).notNull(),
   },
   () => [
-    // Which columns is up to the privileges in 0015 and 0021.
+    // Which columns is up to the privileges in 0017 and 0023.
     pgPolicy("shopify_tokens_owner_all", {
       for: "all",
       to: appUser,
@@ -406,10 +407,11 @@ export const events = pgTable(
       "events_shopify_both",
       sql`(${t.shopifyProductId} is null) = (${t.shopifyVariantId} is null)`,
     ),
+    // An event that goes back to being a draft stays there for whoever booked it.
     pgPolicy("events_public_read", {
       for: "select",
       to: appUser,
-      using: sql`${inStore} and status <> 'draft'`,
+      using: sql`${inStore} and (status <> 'draft' or id in (select app.booked_event_ids()))`,
     }),
     staffManages("events"),
     pgPolicy("events_scheduler_read", {

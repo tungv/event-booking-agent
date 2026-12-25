@@ -454,6 +454,117 @@ describe("traces of the assistants", () => {
   }, 20_000);
 });
 
+describe("an event that goes back to being a draft", () => {
+  const asDraft = (shop: Shop, eventId: string, slug: string) =>
+    updateEvent(
+      shop.staff,
+      eventId,
+      {
+        ...details,
+        title: "Unlisted",
+        slug,
+        priceMinor: 5000,
+        status: "draft",
+      },
+      [],
+    );
+  const seenBy = async (tenant: { storeId: string; userId: string | null }) =>
+    withTenant(tenant, async (tx) => ({
+      events: (await tx.select({ id: events.id }).from(events)).map(
+        (e) => e.id,
+      ),
+      sessions: (
+        await tx.select({ id: eventSessions.id }).from(eventSessions)
+      ).map((s) => s.id),
+    }));
+
+  test("is still there for who booked it, and for nobody else", async () => {
+    const [guest, other] = await Promise.all([
+      a.customer("unlisted_guest"),
+      a.customer("unlisted_other"),
+    ]);
+    const { eventId, slug, first } = await a.newEvent("unlisted", 5);
+    const { id } = await createBooking(guest, guest.accountId, {
+      sessionId: first.sessionId,
+      seats: 2,
+      note: "",
+    });
+    await asDraft(a, eventId, slug);
+
+    expect(await listMyBookings(guest)).toMatchObject([
+      { id, eventTitle: "Unlisted", eventStatus: "draft" },
+    ]);
+    expect(await getMyBooking(guest, { id })).toMatchObject({ id, seats: 2 });
+    expect((await seenBy(guest)).events).toContain(eventId);
+
+    expect(await getPublicEvent(a.storeId, slug)).toBeNull();
+    for (const who of [other, a.as(null), b.staff, b.as(guest.userId)]) {
+      const seen = await seenBy(who);
+      expect(seen.events).not.toContain(eventId);
+      expect(seen.sessions).not.toContain(first.sessionId);
+    }
+  });
+
+  test("can't be booked, not even by who booked it before", async () => {
+    const guest = await a.customer("unlisted_again");
+    const { eventId, slug, first, second } = await a.newEvent("closed", 5);
+    const { id } = await createBooking(guest, guest.accountId, {
+      sessionId: first.sessionId,
+      seats: 1,
+      note: "",
+    });
+    await asDraft(a, eventId, slug);
+    const again = { sessionId: second.sessionId, seats: 1 };
+    expect(
+      await code(createBooking(guest, guest.accountId, { ...again, note: "" })),
+    ).toBe("SESSION_UNAVAILABLE");
+    expect(await code(changeBooking(guest, id, again))).toBe(
+      "SESSION_UNAVAILABLE",
+    );
+    expect(await getAvailability(guest)).not.toContainEqual(
+      expect.objectContaining({ eventId }),
+    );
+  });
+
+  test("lets them cancel and ask for their money, and see that they did", async () => {
+    const guest = await a.customer("unlisted_leaves");
+    const { eventId, slug, first } = await a.newEvent("leaving", 5);
+    const { id } = await createBooking(guest, guest.accountId, {
+      sessionId: first.sessionId,
+      seats: 1,
+      note: "",
+    });
+    await resolveBooking(a.staff, id, "mark-paid", "");
+    await asDraft(a, eventId, slug);
+    await cancelBooking(guest, id, { reason: "", requestRefund: true });
+    expect(await getMyBooking(guest, { id })).toMatchObject({
+      status: "cancelled",
+      paymentStatus: "refund_requested",
+    });
+  });
+
+  test("doesn't let them change it", async () => {
+    const guest = await a.customer("unlisted_editor");
+    const { eventId, slug, first } = await a.newEvent("untouched", 5);
+    await createBooking(guest, guest.accountId, {
+      sessionId: first.sessionId,
+      seats: 1,
+      note: "",
+    });
+    await asDraft(a, eventId, slug);
+    expect(
+      await code(
+        updateEvent(
+          guest,
+          eventId,
+          { ...details, title: "Mine", slug, priceMinor: 0 },
+          [],
+        ),
+      ),
+    ).toBe("NOT_FOUND");
+  });
+});
+
 // app_user gets every privilege on a new table, so one without row-level
 // security would show each store's rows to all the others.
 test("every table has row-level security", async () => {

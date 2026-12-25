@@ -1,0 +1,1 @@
+ALTER POLICY "events_public_read" ON "events" TO app_user USING (store_id = (select app.current_store_id()) and (status <> 'draft' or id in (select app.booked_event_ids())));

@@ -1,6 +1,6 @@
 {
-  "id": "eaf75bb9-1f87-43b9-bc8c-28a0ad0d050f",
-  "prevId": "b6afc3cf-3d85-4d99-8a65-d201b74a6c5a",
+  "id": "77657f64-061c-42ae-b89c-451b7c01ba29",
+  "prevId": "f966e66a-c459-4432-b813-960e8ac61688",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1477,7 +1477,7 @@
           "to": [
             "app_user"
           ],
-          "using": "store_id = (select app.current_store_id()) and status <> 'draft'"
+          "using": "store_id = (select app.current_store_id()) and (status <> 'draft' or id in (select app.booked_event_ids()))"
         },
         "events_staff_all": {
           "name": "events_staff_all",
@@ -1862,86 +1862,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.shopify_apps": {
-      "name": "shopify_apps",
-      "schema": "",
-      "columns": {
-        "store_id": {
-          "name": "store_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "shop_domain": {
-          "name": "shop_domain",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "client_id": {
-          "name": "client_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "client_secret": {
-          "name": "client_secret",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "shopify_apps_store_id_stores_id_fk": {
-          "name": "shopify_apps_store_id_stores_id_fk",
-          "tableFrom": "shopify_apps",
-          "columnsFrom": [
-            "store_id"
-          ],
-          "tableTo": "stores",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {
-        "shopify_apps_owner_all": {
-          "name": "shopify_apps_owner_all",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "app_user"
-          ],
-          "using": "store_id = (select app.current_store_id()) and (select app.is_owner())",
-          "withCheck": "store_id = (select app.current_store_id()) and (select app.is_owner())"
-        },
-        "shopify_apps_payments_read": {
-          "name": "shopify_apps_payments_read",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "app_payments"
-          ],
-          "using": "store_id = (select app.current_store_id())"
-        }
-      },
-      "checkConstraints": {
-        "shopify_apps_domain": {
-          "name": "shopify_apps_domain",
-          "value": "\"shopify_apps\".\"shop_domain\" ~ '^[a-z0-9][a-z0-9-]*[.]myshopify[.]com$'"
-        },
-        "shopify_apps_secret": {
-          "name": "shopify_apps_secret",
-          "value": "char_length(\"shopify_apps\".\"client_secret\") >= 16"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.shopify_connections": {
       "name": "shopify_connections",
       "schema": "",
@@ -2071,18 +1991,6 @@
           "name": "store_id",
           "type": "uuid",
           "primaryKey": true,
-          "notNull": true
-        },
-        "client_id": {
-          "name": "client_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "client_secret": {
-          "name": "client_secret",
-          "type": "text",
-          "primaryKey": false,
           "notNull": true
         },
         "access_token": {

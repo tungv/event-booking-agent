@@ -9,8 +9,13 @@ function fractionDigits(currency: string): number {
   );
 }
 
+/** What something costs. */
 export function formatMoney(minor: number, currency: string): string {
-  if (minor === 0) return "Free";
+  return minor === 0 ? "Free" : formatAmount(minor, currency);
+}
+
+/** A sum of money, which can be nothing at all. */
+export function formatAmount(minor: number, currency: string): string {
   return new Intl.NumberFormat(locale, {
     style: "currency",
     currency,

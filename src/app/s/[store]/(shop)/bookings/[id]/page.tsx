@@ -79,8 +79,13 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
     getLiveSessions(store.id),
     listGroup(tenant, booking),
   ]);
-  // A session leaves the live list once it starts, or when it's cancelled.
-  const upcoming = sessions.some((s) => s.sessionId === booking.sessionId);
+  // A session leaves the live list once it starts, or when it's cancelled. Those
+  // of an event that went back to being a draft were never on it. What they
+  // booked still goes ahead.
+  const listed = booking.eventStatus !== "draft";
+  const upcoming = listed
+    ? sessions.some((s) => s.sessionId === booking.sessionId)
+    : booking.startsAt > new Date();
   const open = isOpen(booking);
   const expired = isExpired(booking, payment);
 
@@ -111,12 +116,16 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
       <div className="ticket">
         <div className="ticket-body p-6">
           <h2 className="font-display text-2xl font-semibold">
-            <Link
-              href={`/s/${slug}/events/${booking.eventSlug}`}
-              className="hover:text-curtain"
-            >
-              {booking.eventTitle}
-            </Link>
+            {listed ? (
+              <Link
+                href={`/s/${slug}/events/${booking.eventSlug}`}
+                className="hover:text-curtain"
+              >
+                {booking.eventTitle}
+              </Link>
+            ) : (
+              booking.eventTitle
+            )}
           </h2>
           <p className="mt-2">{formatSession(booking, store.timezone)}</p>
           <p className="text-soft">{booking.eventLocation}</p>
@@ -320,6 +329,7 @@ function ChangeBooking({
 }: {
   store: PublicStore;
   booking: Booking;
+  /** None if the event isn't listed any more. Then they can only cancel. */
   sessions: Availability[];
   /** Open ones for later dates that they booked together with this one. */
   later: Booking[];
@@ -341,39 +351,53 @@ function ChangeBooking({
         <h2 id="change" className="font-display text-xl font-semibold">
           Change this booking
         </h2>
-        <p className="mt-1 mb-5 text-soft">
-          {booking.status === "confirmed"
-            ? "The store will need to confirm it again."
-            : "Pick another session or a different number of seats."}
-        </p>
-        <ActionForm
-          action={changeBookingAction.bind(null, store.slug, booking.id)}
-          className="grid gap-5"
-        >
-          {/* Keyed, so they start over when the booking changes, from here or
-              from the chat. The form isn't, or it would lose its own result. */}
-          <SessionPicker
-            key={booking.sessionId}
-            sessions={sessions}
-            timeZone={store.timezone}
-            selected={booking.sessionId}
-          />
-          <SeatsInput
-            key={booking.seats}
-            defaultValue={booking.seats}
-            max={Math.min(20, most)}
-            readOnly={paid}
-          />
-          {paid && (
-            <p className="text-[0.8125rem] text-soft">
-              The number of seats is fixed once a booking is paid. To change it,
-              cancel and book again.
+        {sessions.length === 0 ? (
+          <p className="mt-1 max-w-prose text-soft">
+            {store.name} doesn’t take new bookings for this event any more, so
+            you can’t change the date or the number of seats. Your booking still
+            stands.
+          </p>
+        ) : (
+          <>
+            <p className="mt-1 mb-5 text-soft">
+              {booking.status === "confirmed"
+                ? "The store will need to confirm it again."
+                : "Pick another session or a different number of seats."}
             </p>
-          )}
-          <SubmitButton pending="Saving…" className="btn justify-self-start">
-            Save changes
-          </SubmitButton>
-        </ActionForm>
+            <ActionForm
+              action={changeBookingAction.bind(null, store.slug, booking.id)}
+              className="grid gap-5"
+            >
+              {/* Keyed, so they start over when the booking changes, from here
+                  or from the chat. The form isn't, or it would lose its own
+                  result. */}
+              <SessionPicker
+                key={booking.sessionId}
+                sessions={sessions}
+                timeZone={store.timezone}
+                selected={booking.sessionId}
+              />
+              <SeatsInput
+                key={booking.seats}
+                defaultValue={booking.seats}
+                max={Math.min(20, most)}
+                readOnly={paid}
+              />
+              {paid && (
+                <p className="text-[0.8125rem] text-soft">
+                  The number of seats is fixed once a booking is paid. To change
+                  it, cancel and book again.
+                </p>
+              )}
+              <SubmitButton
+                pending="Saving…"
+                className="btn justify-self-start"
+              >
+                Save changes
+              </SubmitButton>
+            </ActionForm>
+          </>
+        )}
       </div>
       <div className="border-line max-lg:border-t max-lg:pt-6 lg:border-l lg:pl-6">
         <h2 className="font-display text-xl font-semibold">Can’t make it?</h2>

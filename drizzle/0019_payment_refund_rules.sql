@@ -1,5 +1,98 @@
--- As in 0017, except that more money can go back to a booking that's already closed
--- as refunded: its order was cancelled in Shopify first, and refunded after that.
+-- One booking of a payment can be refunded on its own, and a payment that came too
+-- late goes back by itself. app_payments writes down how much Shopify gave back.
+GRANT SELECT (refunded_minor), UPDATE (refunded_minor) ON bookings TO app_payments;--> statement-breakpoint
+GRANT UPDATE (shopify_variant_id, refund_due) ON payments TO app_payments;--> statement-breakpoint
+
+-- Seats that nobody paid for in time. They're free to book, although their bookings
+-- are only cancelled once someone wants them, or once a day. A customer can't see
+-- other people's bookings, so this only says how many there are.
+CREATE FUNCTION app.lapsed_seats() RETURNS TABLE (session_id uuid, seats integer)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+AS $$
+  SELECT b.session_id, sum(b.seats)::integer
+  FROM public.payments p
+  JOIN public.bookings b ON b.store_id = p.store_id AND b.payment_id = p.id
+  WHERE p.store_id = app.current_store_id()
+    AND p.status = 'open' AND p.expires_at <= now()
+    AND b.payment_status = 'unpaid' AND b.status IN ('pending', 'confirmed')
+  GROUP BY b.session_id
+$$;--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION app.lapsed_seats() FROM PUBLIC;--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION app.lapsed_seats() TO app_user;--> statement-breakpoint
+
+-- As in 0017, with a connected shop to pay in, and what's new on a payment.
+CREATE OR REPLACE FUNCTION app.payments_guard() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+AS $$
+BEGIN
+  -- Whoever opens one only gets to say whose it is.
+  IF TG_OP = 'INSERT' THEN
+    -- Nobody could pay it, and its bookings would keep their seats for nothing.
+    IF NOT EXISTS (
+      SELECT 1 FROM public.shopify_connections c
+      WHERE c.store_id = NEW.store_id AND c.status = 'active'
+    ) THEN
+      RAISE EXCEPTION 'CHECKOUT_UNAVAILABLE';
+    END IF;
+    NEW.status := 'open';
+    NEW.amount_minor := NULL;
+    SELECT s.currency INTO NEW.currency
+    FROM public.stores s WHERE s.id = NEW.store_id;
+    NEW.shopify_draft_order_id := NULL;
+    NEW.shopify_order_id := NULL;
+    NEW.invoice_url := NULL;
+    NEW.shopify_variant_id := NULL;
+    NEW.refund_due := false;
+    NEW.created_at := now();
+    NEW.expires_at := now() + interval '30 minutes';
+    NEW.checked_at := NULL;
+    NEW.claimed_until := NULL;
+    RETURN NEW;
+  END IF;
+
+  IF NEW.status <> OLD.status THEN
+    -- One that expired can still turn out to be paid, just before its draft order
+    -- was deleted.
+    IF NOT (
+      (OLD.status IN ('open', 'expired') AND NEW.status = 'paid')
+      OR (OLD.status = 'open' AND NEW.status = 'expired')
+      OR (OLD.status = 'paid' AND NEW.status = 'refunded')
+    ) THEN
+      RAISE EXCEPTION 'CHECKOUT_NOT_ALLOWED';
+    END IF;
+    -- Before its time is over, only if there's nothing left to pay for.
+    IF NEW.status = 'expired' AND OLD.expires_at > now() AND EXISTS (
+      SELECT 1 FROM public.bookings b
+      WHERE b.payment_id = OLD.id AND b.payment_status = 'unpaid'
+        AND b.status IN ('pending', 'confirmed')
+    ) THEN
+      RAISE EXCEPTION 'CHECKOUT_NOT_ALLOWED';
+    END IF;
+  END IF;
+
+  -- What was charged, and for which order, is written down once.
+  IF (NEW.amount_minor IS DISTINCT FROM OLD.amount_minor
+      OR NEW.shopify_order_id IS DISTINCT FROM OLD.shopify_order_id)
+     AND NOT (NEW.status = 'paid' AND OLD.status <> 'paid') THEN
+    RAISE EXCEPTION 'CHECKOUT_NOT_ALLOWED';
+  END IF;
+  -- Changing the seats replaces the draft order, but not once it's closed.
+  IF (NEW.shopify_draft_order_id IS DISTINCT FROM OLD.shopify_draft_order_id
+      OR NEW.shopify_variant_id IS DISTINCT FROM OLD.shopify_variant_id)
+     AND (OLD.status <> 'open' OR NEW.status <> 'open') THEN
+    RAISE EXCEPTION 'CHECKOUT_NOT_ALLOWED';
+  END IF;
+  -- Without staff, money only goes back by itself when its seats were gone.
+  IF NEW.refund_due AND NOT OLD.refund_due
+     AND NOT (OLD.status = 'expired' AND NEW.status = 'paid') THEN
+    RAISE EXCEPTION 'CHECKOUT_NOT_ALLOWED';
+  END IF;
+  RETURN NEW;
+END
+$$;--> statement-breakpoint
+
+-- As in 0017. A booking for a linked event always has a checkout. Only app_payments
+-- marks one as refunded that was paid in Shopify, and that frees its seats.
 CREATE OR REPLACE FUNCTION app.bookings_guard() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $$
@@ -104,9 +197,7 @@ BEGIN
     -- Money that went back doesn't return.
     IF NEW.refunded_minor <> OLD.refunded_minor AND NOT (
       NEW.refunded_minor > OLD.refunded_minor
-      AND OLD.payment_status IN (
-        'paid', 'refund_requested', 'refund_declined', 'refunded'
-      )
+      AND OLD.payment_status IN ('paid', 'refund_requested', 'refund_declined')
       AND payment.status IN ('paid', 'refunded')
     ) THEN
       RAISE EXCEPTION 'PAYMENT_NOT_ALLOWED';

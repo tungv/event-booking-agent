@@ -14,6 +14,8 @@ type EventFieldsProps = {
     price: number;
     status: string;
     hostIds: string[];
+    /** Whether anyone has seats in one of its sessions. */
+    booked: boolean;
   };
 };
 
@@ -84,6 +86,11 @@ export function EventFields({
         <SelectField
           name="status"
           label="Visibility"
+          hint={
+            event?.booked
+              ? "People who booked keep their bookings, also if it’s a draft."
+              : undefined
+          }
           defaultValue={event?.status ?? "draft"}
         >
           <option value="draft">Draft: only staff can see it</option>

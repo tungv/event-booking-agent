@@ -12,7 +12,7 @@ export class DomainError extends Error {
 }
 
 // Raised by the triggers in drizzle/0002_booking_rules.sql and
-// drizzle/0018_refunds_after_cancelling.sql.
+// drizzle/0020_refunds_after_cancelling.sql.
 const raised: Record<string, string> = {
   SESSION_NOT_FOUND: "That session doesn't exist in this store.",
   SESSION_UNAVAILABLE: "That session is no longer open for booking.",

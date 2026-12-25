@@ -96,64 +96,78 @@
     {
       "idx": 13,
       "version": "7",
-      "when": 1798172665909,
-      "tag": "0013_payments_role",
+      "when": 1798173377891,
+      "tag": "0013_booked_events",
       "breakpoints": true
     },
     {
       "idx": 14,
       "version": "7",
-      "when": 1798172666219,
-      "tag": "0014_shopify_payments",
+      "when": 1798173378229,
+      "tag": "0014_unlisted_events",
       "breakpoints": true
     },
     {
       "idx": 15,
       "version": "7",
-      "when": 1798172666483,
-      "tag": "0015_payment_rules",
+      "when": 1798179870291,
+      "tag": "0015_payments_role",
       "breakpoints": true
     },
     {
       "idx": 16,
       "version": "7",
-      "when": 1798173215932,
-      "tag": "0016_payment_refunds",
+      "when": 1798179870591,
+      "tag": "0016_shopify_payments",
       "breakpoints": true
     },
     {
       "idx": 17,
       "version": "7",
-      "when": 1798173216211,
-      "tag": "0017_payment_refund_rules",
+      "when": 1798179870891,
+      "tag": "0017_payment_rules",
       "breakpoints": true
     },
     {
       "idx": 18,
       "version": "7",
-      "when": 1798174768575,
-      "tag": "0018_refunds_after_cancelling",
+      "when": 1798179871191,
+      "tag": "0018_payment_refunds",
       "breakpoints": true
     },
     {
       "idx": 19,
       "version": "7",
-      "when": 1798176531491,
-      "tag": "0019_shopify_app_per_store",
+      "when": 1798179871491,
+      "tag": "0019_payment_refund_rules",
       "breakpoints": true
     },
     {
       "idx": 20,
       "version": "7",
-      "when": 1798176586143,
-      "tag": "0020_shopify_apps",
+      "when": 1798179871791,
+      "tag": "0020_refunds_after_cancelling",
       "breakpoints": true
     },
     {
       "idx": 21,
       "version": "7",
-      "when": 1798176586406,
-      "tag": "0021_shopify_app_rules",
+      "when": 1798179872091,
+      "tag": "0021_shopify_app_per_store",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798179872391,
+      "tag": "0022_shopify_apps",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798179872691,
+      "tag": "0023_shopify_app_rules",
       "breakpoints": true
     }
   ]

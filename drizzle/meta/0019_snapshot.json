@@ -1,6 +1,6 @@
 {
-  "id": "77657f64-061c-42ae-b89c-451b7c01ba29",
-  "prevId": "f966e66a-c459-4432-b813-960e8ac61688",
+  "id": "994d2418-7e91-4641-aa5c-cf0a65c2051e",
+  "prevId": "655d41bf-650f-4b3e-bffc-005280d73d93",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1477,7 +1477,7 @@
           "to": [
             "app_user"
           ],
-          "using": "store_id = (select app.current_store_id()) and status <> 'draft'"
+          "using": "store_id = (select app.current_store_id()) and (status <> 'draft' or id in (select app.booked_event_ids()))"
         },
         "events_staff_all": {
           "name": "events_staff_all",

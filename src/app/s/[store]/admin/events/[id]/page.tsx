@@ -16,12 +16,20 @@ import { Blocks } from "@/components/skeleton";
 import { EventBadge } from "@/components/status";
 import { getEventForStaff } from "@/data/events";
 import { listHosts } from "@/data/hosts";
+import {
+  type Connection,
+  getConnection,
+  getVariantForStaff,
+  listVariantsForStaff,
+} from "@/data/shopify";
 import type { PublicStore } from "@/data/stores";
-import { formatSession, toMajor } from "@/lib/format";
+import { DomainError } from "@/db/errors";
+import { formatMoney, formatSession, toMajor } from "@/lib/format";
 import { repeats } from "@/lib/repeat";
 import { requireStaff } from "@/lib/session";
 import { today, toLocalInput } from "@/lib/time";
 import { id as idSchema } from "@/lib/validation";
+import type { ShopifyVariant } from "@/shopify/client";
 import {
   addSessionAction,
   cancelEventAction,
@@ -32,26 +40,29 @@ import {
   updateSessionAction,
   uploadMediaAction,
 } from "../../actions";
+import { linkEventVariantAction } from "../../shopify/actions";
 
 type Props = PageProps<"/s/[store]/admin/events/[id]">;
 type StaffEvent = NonNullable<Awaited<ReturnType<typeof getEventForStaff>>>;
 
-export default function EditEventPage({ params }: Props) {
+export default function EditEventPage(props: Props) {
   return (
     <Suspense fallback={<Blocks count={3} height="h-64" />}>
-      <EditEvent params={params} />
+      <EditEvent {...props} />
     </Suspense>
   );
 }
 
-async function EditEvent({ params }: Pick<Props, "params">) {
+async function EditEvent({ params, searchParams }: Props) {
   const { store: slug, id } = await params;
   const { store, tenant } = await requireStaff(slug);
   if (!idSchema.safeParse(id).success) notFound();
-  const [event, hosts] = await Promise.all([
+  const [event, hosts, connection] = await Promise.all([
     getEventForStaff(tenant, id),
     listHosts(tenant),
+    getConnection(tenant),
   ]);
+  const { q } = await searchParams;
   if (!event) notFound();
   const cancelled = event.status === "cancelled";
 
@@ -72,6 +83,18 @@ async function EditEvent({ params }: Pick<Props, "params">) {
         )}
       </div>
 
+      {connection?.status === "active" &&
+        event.status === "published" &&
+        !event.shopifyVariantId && (
+          <p role="alert" className="panel p-5 font-medium">
+            This event is published but not sold in Shopify, so there’s no
+            checkout.{" "}
+            {event.priceMinor > 0
+              ? "Customers are asked the price set here, and payment is up to you."
+              : "It’s free."}
+          </p>
+        )}
+
       <div className="grid gap-x-8 gap-y-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <section aria-labelledby="details">
           <h2 id="details" className="font-display text-xl font-semibold">
@@ -90,6 +113,7 @@ async function EditEvent({ params }: Pick<Props, "params">) {
                 <EventFields
                   currency={store.currency}
                   hosts={hosts}
+                  soldInShopify={event.shopifyVariantId !== null}
                   event={{
                     ...event,
                     price: toMajor(event.priceMinor, store.currency),
@@ -103,6 +127,15 @@ async function EditEvent({ params }: Pick<Props, "params">) {
         </section>
 
         <div className="grid content-start gap-10">
+          {connection && (
+            <ShopifyProduct
+              slug={slug}
+              tenant={tenant}
+              event={event}
+              connection={connection}
+              query={typeof q === "string" ? q.trim().slice(0, 100) : ""}
+            />
+          )}
           <Sessions event={event} store={store} locked={cancelled} />
           <Media event={event} slug={slug} />
           <section aria-labelledby="end">
@@ -146,6 +179,147 @@ async function EditEvent({ params }: Pick<Props, "params">) {
       </div>
     </div>
   );
+}
+
+/** The variant this event sells, and a way to pick another. */
+async function ShopifyProduct({
+  slug,
+  tenant,
+  event,
+  connection,
+  query,
+}: {
+  slug: string;
+  tenant: Awaited<ReturnType<typeof requireStaff>>["tenant"];
+  event: StaffEvent;
+  connection: Connection;
+  query: string;
+}) {
+  const { shopifyVariantId } = event;
+  const active = connection.status === "active";
+  const action = linkEventVariantAction.bind(null, slug, event.id);
+  const locked = event.status === "cancelled";
+  const shop = active ? await askShop(tenant, shopifyVariantId, query) : null;
+  return (
+    <section aria-labelledby="shopify">
+      <h2 id="shopify" className="font-display text-xl font-semibold">
+        Shopify product
+      </h2>
+      <div className="panel mt-4 grid gap-4 p-4">
+        {!active && (
+          <p>
+            The connection to Shopify is lost. An owner has to connect it again.
+          </p>
+        )}
+        {shop && "problem" in shop && <p role="alert">{shop.problem}</p>}
+        {shopifyVariantId ? (
+          <div className="grid gap-2">
+            {shop && "linked" in shop && (
+              <p>
+                {shop.linked ? (
+                  <>
+                    Sold as <strong>{shop.linked.title}</strong>,{" "}
+                    {formatMoney(shop.linked.priceMinor, shop.linked.currency)}{" "}
+                    per seat before discounts.
+                  </>
+                ) : (
+                  "The linked product is gone from the shop, so nobody can pay. Link another one."
+                )}
+              </p>
+            )}
+            {!active && <p>This event is linked to a product.</p>}
+            <ActionForm action={action}>
+              <input type="hidden" name="variantId" value="" />
+              <SubmitButton className="btn btn-small" pending="Unlinking…">
+                Unlink
+              </SubmitButton>
+            </ActionForm>
+          </div>
+        ) : (
+          <p className="text-soft">
+            Not linked. Link a product variant to have Shopify set the price and
+            take payment.
+          </p>
+        )}
+        {shop && "variants" in shop && !locked && (
+          <>
+            <form
+              action={`/s/${slug}/admin/events/${event.id}`}
+              className="flex flex-wrap items-end gap-2 border-t border-line pt-4"
+            >
+              <label className="grid flex-1 gap-1.5 text-sm font-medium">
+                Search products
+                <input
+                  key={query}
+                  name="q"
+                  type="search"
+                  className="field"
+                  defaultValue={query}
+                />
+              </label>
+              <button type="submit" className="btn btn-small">
+                Search
+              </button>
+            </form>
+            {shop.variants.length === 0 ? (
+              <p className="text-soft">No product variants match.</p>
+            ) : (
+              <ActionForm action={action} className="grid gap-3">
+                <label className="grid gap-1.5 text-sm font-medium">
+                  Product variant
+                  <select
+                    key={`${shopifyVariantId} ${query}`}
+                    name="variantId"
+                    className="field"
+                    defaultValue={shopifyVariantId ?? undefined}
+                  >
+                    {shop.variants.map((variant) => (
+                      <option key={variant.variantId} value={variant.variantId}>
+                        {variant.title},{" "}
+                        {formatMoney(variant.priceMinor, variant.currency)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {shop.variants.length >= 50 && (
+                  <p className="text-[0.8125rem] text-soft">
+                    These are the first 50. Search to find others.
+                  </p>
+                )}
+                <SubmitButton
+                  className="btn btn-small justify-self-start"
+                  pending="Linking…"
+                >
+                  Link
+                </SubmitButton>
+              </ActionForm>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** What the section needs from the shop, or why it couldn't be had. */
+async function askShop(
+  tenant: Parameters<typeof listVariantsForStaff>[0],
+  variantId: string | null,
+  query: string,
+): Promise<
+  | { linked: ShopifyVariant | null; variants: ShopifyVariant[] }
+  | { problem: string }
+> {
+  try {
+    const [linked, variants] = await Promise.all([
+      variantId ? getVariantForStaff(tenant, variantId) : null,
+      listVariantsForStaff(tenant, query),
+    ]);
+    return { linked, variants };
+  } catch (error) {
+    if (!(error instanceof DomainError)) throw error;
+    return { problem: error.message };
+  }
 }
 
 function Sessions({

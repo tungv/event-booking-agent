@@ -2,7 +2,7 @@
 
 A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office, where another assistant turns a description into a new event.
 
-It isn't a production app. No payment is taken: "approve payment" and "approve refund" only record a decision.
+It isn't a production app. A store can take payments through its own Shopify shop. In a store that isn't connected to one, no payment is taken: "approve payment" and "approve refund" only record a decision.
 
 Live: https://event-booking-agent.vercel.app
 
@@ -14,6 +14,7 @@ Live: https://event-booking-agent.vercel.app
 | Data | Neon Postgres through Drizzle, with row-level security |
 | Auth | Clerk, for identity only. Roles live in the database |
 | Media | Vercel Blob |
+| Payments | Shopify, optional for each store |
 | Client behavior | [UI SDK](https://ui-sdk.dev) |
 | Assistants | AI SDK `ToolLoopAgent` through Vercel AI Gateway |
 
@@ -82,9 +83,11 @@ bun run design pages               # every page there is to see, and the person 
 bun run design use everything      # start over from a file in design/states, or any other .ts or .json file
 ```
 
-`everything` has each booking status with each payment status before, during and after a session. The others are `demo`, `empty` and `new-store`. To keep a state, copy `design/current.json` to `design/states` under a name of your own. Git ignores `design/current.json` itself, so every checkout has its own, and it's still there after a restart.
+`everything` has each booking status with each payment status before, during and after a session. `shopify` has a connected store with a Shopify payment in every state, and one that Shopify no longer lets in. The others are `demo`, `empty` and `new-store`. To keep a state, copy `design/current.json` to `design/states` under a name of your own. Git ignores `design/current.json` itself, so every checkout has its own, and it's still there after a restart.
 
 Saving the file replaces all data, including what you did in the app since. The app never writes to it. The address of a page stays the same when only its data changes.
+
+**Shopify.** `bun run design use shopify` shows it. In the state file, a store says `"shopify": "connected"` or `"disconnected"`, and an event that's sold there has `"shopify": { "title": "Supper ticket", "price": 95 }`, or `"gone": true` if the shop no longer has the product. A booking of such an event can name its `checkout` (`open`, `lapsed`, `expired`, `paid`, `refunded`, or `none` for one from before the event was linked), and how much was `refunded`. A fake shop in memory stands in for Shopify, and a page that says so stands in for its checkout. Nothing can be paid there: to see a booking once it's paid, set its `checkout` to `paid`.
 
 For anything else there's SQL, which skips the rules about what may change into what:
 
@@ -97,7 +100,7 @@ bun run design db ok
 
 The assistants follow fixed rules instead of using a model. "book", "move", "cancel" and "refund" lead to a confirmation card, and so does anything you tell the one in the back office. "error" fails. See [design/stand-ins/model.ts](design/stand-ins/model.ts).
 
-**What's real.** Postgres is ([PGlite](https://pglite.dev), in memory, with the migrations from `drizzle/`), so policies, triggers and constraints treat what you do in the app as they always do. Clerk, Vercel Blob, Google Fonts and the model are replaced by the files in [design/stand-ins](design/stand-ins). Only the bundler of `next dev` knows about those, and only when `bun run design` started it. The app has no switch that turns authentication off.
+**What's real.** Postgres is ([PGlite](https://pglite.dev), in memory, with the migrations from `drizzle/`), so policies, triggers and constraints treat what you do in the app as they always do. Clerk, Vercel Blob, Google Fonts, Shopify and the model are replaced by the files in [design/stand-ins](design/stand-ins). Only the bundler of `next dev` knows about those, and only when `bun run design` started it. The app has no switch that turns authentication off.
 
 **What you can't see here** is Clerk's own sign-in form and account menu.
 
@@ -116,7 +119,7 @@ One Clerk user can have an account in many stores. Each is a separate row in `st
 
 The proxy only sees the URL. The store a server action works on is one of its arguments, so the owner of store A could pass the proxy and name store B. Server actions look the role up again, and so does Postgres.
 
-`withTenant` is the only way to query, except for one daily job. It opens a transaction, switches to a role that can't bypass row-level security, and tells Postgres who is asking and in which store. It never says what they may do: policies look the role up themselves. The switch matters because Neon's default role ignores row-level security.
+`withTenant` is the only way to query for a person. The daily job for series has `withScheduler`, and Shopify's webhook and the payments job have `withPayments`. `withTenant` opens a transaction, switches to a role that can't bypass row-level security, and tells Postgres who is asking and in which store. It never says what they may do: policies look the role up themselves. The switch matters because Neon's default role ignores row-level security.
 
 Policies decide which rows someone can touch. Triggers decide which changes they can make: a customer can cancel a booking, but not confirm it or mark it as paid. A `CHECK` constraint on the seat count makes overselling impossible.
 
@@ -140,9 +143,66 @@ Someone who books several dates at once, up to 52, gets a booking for each, with
 
 Customers can cancel a booking along with the later ones in its group. Staff can do the same with sessions in a series, except detached ones, and can accept, decline or refund a customer's later dates together. A group always belongs to one account, so look it up by both.
 
+### Payments through Shopify
+
+**Who owns what.** Doorlist keeps the schedule and the seats. Shopify owns the price, the discounts and the money. A booking is made first, which holds its seats. Doorlist then makes a Shopify draft order for it and sends the customer to Shopify's checkout. A paid draft order is a normal Shopify order.
+
+**Connecting a shop.** Only a store's owner can, under Shopify in the back office. They enter the shop's address and approve the app in Shopify (OAuth). The shop has to sell in the same currency as the store, and a shop can only be connected to one store. Disconnecting unlinks the store's events and withdraws its open checkouts. It's refused, for 30 minutes at most, while one of those can't be withdrawn. Refunds of what was already paid then have to be made in Shopify. Connecting another shop does the same.
+
+**Linking an event.** Staff link an event to one product variant on the event's page. Shopify then sets its price, and Doorlist's own price is ignored. Before checkout, customers see the variant's price in the shop, before any discount. An event that isn't linked is priced by Doorlist and has no checkout, also in a connected store: published, it's free, or the store arranges payment itself.
+
+**The payment.** Each checkout is a row in `payments`: `open`, then `paid` or `expired`, and `refunded`. Its `id` is the transaction ID, which goes on the draft order and on each of its lines. Dates booked together share one payment and one draft order, with a line for each booking. A booking for a linked event always has a payment, and its total is 0 until Shopify has said what it charged. Then it's what was charged for that line, which can be 0 after a discount. Whether a booking is paid in Shopify depends on whether it has a payment, not on whether its event is linked now.
+
+**What became of it.** `syncPayment` in [src/data/payments.ts](src/data/payments.ts) asks Shopify what the draft order became and writes that down. Nobody can mark such a booking as paid in Doorlist. The app calls it when someone books, changes or pays. So that it also hears about the rest, three more things do:
+
+- **The webhook** ([/api/shopify/webhooks](src/app/api/shopify/webhooks/route.ts)), about paid, cancelled and refunded orders. It's checked against the app's secret. What it says is only a hint about which payment to look at, so a delivery that comes twice, late or out of order does no harm.
+- **Reads.** A customer's booking pages and their assistant look first, if the payment is open and nothing has in the last few seconds.
+- **The daily job** ([/api/settle-payments](src/app/api/settle-payments/route.ts)). It also looks for refunds made in Shopify, on payments of the last 30 days, in case a webhook got lost, and for money that arrived on a checkout that expired in the last 7 days.
+
+Shopify is never asked inside a transaction. So things can change in between, and everything looks again once it has locked the payment.
+
+**The 30 minutes.** A booking that isn't paid in time loses its seats. Vercel Hobby can only run a job once a day, so releasing them doesn't wait for one:
+
+- **Reads count a lapsed hold as free.** Seats left includes those seats.
+- **Booking releases them.** Before someone books or moves to a session, its overdue payments are settled: the draft order is deleted and its bookings are cancelled.
+- **The daily job** releases the rest.
+
+**A late payment wins** if the seats are still held when Doorlist hears of it. If they were already released, the money is refunded by itself. A payment for a booking that was cancelled or declined in the meantime waits for staff to decide on a refund.
+
+**Refunds** go booking by booking. When staff approve one, Doorlist refunds that booking's line through Shopify and only then marks it as refunded. If Shopify fails, it stays requested, and trying again doesn't pay twice. A refund made in Shopify shows up here too: a booking that got all of its money back is cancelled, which frees its seats. An order that was cancelled in Shopify without returning all of the money shows as "Not fully refunded". Changing the seats before paying replaces the draft order. After paying they're locked, like any paid booking.
+
+**Who may do what.** The webhook and the job work for nobody in particular. They have a database role of their own, `app_payments` (`withPayments` in [src/db/client.ts](src/db/client.ts)). It can see only the columns it needs, write down what Shopify said about a payment and its bookings, cancel bookings that weren't paid in time, and renew a shop's tokens. The tokens are in `shopify_tokens`. Owners can write them, nobody who is signed in can read them back, and the server reads them as `app_payments`.
+
+**Its limits.** One product variant for each event, and one price per seat. Without access to all orders, Shopify shows an app only the last 60 days of them, so an older one can't be refunded from here: refund it in the Shopify admin, and Doorlist keeps showing it as requested. The daily job takes at most 100 payments, and stops starting new ones after 50 seconds. The next run takes the rest.
+
+#### Setting it up
+
+1. In Shopify's Dev Dashboard, create an app with **custom distribution**. It isn't embedded in the Shopify admin.
+2. Add the redirect URL `https://<domain>/api/shopify/callback`.
+3. Give it the scopes `write_draft_orders`, `read_orders`, `write_orders` and `read_products`.
+4. In Vercel, set `SHOPIFY_CLIENT_ID` and `SHOPIFY_CLIENT_SECRET` for **Production** only. Previews have a copy of production's tokens, and shouldn't be able to renew them.
+5. `CRON_SECRET` has to be set, as for the other daily job. It now guards `/api/settle-payments` too.
+6. An owner connects the shop on the store's Shopify page. Use the domain in step 2: Doorlist subscribes to the shop's webhooks at the address it was connected from.
+
+Check these in Shopify, because nothing here has been tried against it:
+
+- Whether the app needs access to protected customer data to get order webhooks and read orders.
+- Which shops one app with custom distribution can be installed on. If it's one shop, or the shops of one organization, stores of different merchants each need another way.
+- Whether the app's settings need anything else for this kind of OAuth.
+
+#### Moving to Vercel Pro
+
+Add a second entry to `crons` in [vercel.json](vercel.json), and keep the daily one for the recheck:
+
+```json
+{ "path": "/api/settle-payments?only=open", "schedule": "*/5 * * * *" }
+```
+
+Whether Vercel accepts a query string in a cron path hasn't been checked.
+
 ### Rendering
 
-- **Cached and prerendered:** stores and events, with `"use cache"`, tagged per store and refreshed with `updateTag`.
+- **Cached and prerendered:** stores and events, with `"use cache"`, tagged per store and refreshed with `updateTag`. So are the prices from Shopify, which its `products/update` webhook refreshes.
 - **Streamed on each request:** seats left, and anything about the person signed in.
 - **Forms** are native `<form action={serverAction}>` elements with native inputs. UI SDK adds what HTML doesn't have: confirmation dialogs, the date and time pickers, the calendar menu, the seat stepper, the time zone picker, image drop, toasts and the chat sheet.
 - **The time zone map** is drawn from [src/lib/time-zone-map.json](src/lib/time-zone-map.json). `bun scripts/time-zone-map.ts` makes that file, and only needs to run again when time zones change.
@@ -165,7 +225,7 @@ So a migration runs on a copy of the real data in the preview, and on production
 
 **One database on main.** Neon copies all of main's databases into a preview's branch, and may connect the preview to the wrong one. So don't create a second one on main. The tests have a branch called `tests`, with only `doorlist_test` on it. To make it again: create a branch from main that's never deleted, drop `neondb` on it, create `doorlist_test`, and save its connection string in Vercel as `TEST_DATABASE_URL` for Development.
 
-**The daily job** in `crons` only runs in production. It needs `CRON_SECRET` there, a long random text that Vercel sends along. Without it the job fails, and series without an end get no new dates. Vercel shows that under Cron Jobs.
+**The daily jobs** in `crons` only run in production. They need `CRON_SECRET` there, a long random text that Vercel sends along. Without it they fail: series without an end get no new dates, and unpaid bookings in Shopify are only released when someone wants their seats. Vercel shows that under Cron Jobs.
 
 When you add a migration:
 
@@ -182,6 +242,11 @@ There are two, and each is created per request, for one person. Their tools call
 
 - **For customers** ([src/agent/support-agent.ts](src/agent/support-agent.ts)). Finds events, and books, changes and cancels.
 - **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Plan an event" in the back office. Writes a new event with all of its dates, up to 120. For one that repeats, the model only gives the rule, and the server works out the dates ([src/lib/repeat.ts](src/lib/repeat.ts)). It's a draft unless they ask to publish it. It can only create events: changing one, and adding images, happens on the event's page.
+
+**In a store that's connected to Shopify** they do some things differently ([src/agent/shopify.ts](src/agent/shopify.ts)):
+
+- **For customers**, a linked event has a price per seat before discounts, and no total. After booking, it says to pay and by when, with a button to the checkout. It says when a booking wasn't paid in time, and offers to book again.
+- **For staff**, it never asks for or sets a price, and every new event is a draft, also if they ask to publish it. A product has to be linked on the event's page first, or people could book it for free.
 
 Whatever changes something waits for the person to confirm it. The server writes the confirmation text from what will be saved, not the model, and the database rehearses it first. Approvals are signed, so a made-up "they said yes" is rejected. Staff can also answer the card with a message, like "make it 8 seats", and get a new one.
 
@@ -237,7 +302,7 @@ bun run eval --model deepseek/deepseek-v4.1-flash-1017,openai/gpt-5-mini   # A/B
 bun run eval --check-judge              # is the judge right about known answers?
 ```
 
-Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer, or the store's owner, talks to the real agent and answers the real confirmation cards. Scenarios are in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety for the customers' assistant, and events for the one for staff.
+Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer, or the store's owner, talks to the real agent and answers the real confirmation cards. There are 43 scenarios in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety for the customers' assistant, and events for the one for staff. Those in [shopify.ts](evals/scenarios/shopify.ts) give the store a fake shop. They check the price from the shop, that the customer hears to pay, where and by when, what's said about paid and lapsed bookings, changing seats before paying, and that a new event stays a draft without a price.
 
 - **The database decides.** A check compares all of the customer's bookings, or every new event, with what they should be. So an extra or wrong one fails no matter how good the reply sounds.
 - **Text checks** cover what has to be said, like the price or that a session is sold out.
@@ -252,7 +317,7 @@ The evals call the agents directly. They don't cover the chat routes or the chat
 
 #### A/B tests
 
-To try another prompt, tool or default model, change it and run `bun run eval --baseline origin/main`. A is the assistants at that commit (any branch, tag or commit works, but a local `main` can be out of date), with the code in `src` they had then. B is the ones in your working tree, committed or not. A commit from before the event assistant only runs the customers' scenarios.
+To try another prompt, tool or default model, change it and run `bun run eval --baseline origin/main`. A is the assistants at that commit (any branch, tag or commit works, but a local `main` can be out of date), with the code in `src` they had then. B is the ones in your working tree, committed or not. A commit from before the event assistant only runs the customers' scenarios, and one from before Shopify leaves out the scenarios that need a shop.
 
 To compare two commits, add `--candidate` for B. Your working tree then doesn't matter, except for `evals`: its scenarios and judge always grade both sides. To compare models instead, give `--model` two or more: the first is A.
 
@@ -270,7 +335,7 @@ B broke what A always passed: add-seats-once-paid
 
 Both sides get the same scenarios at the same time, 3 times each unless `--repeat` says otherwise. `p` is how often a difference that large would show up if A and B were the same. Below 0.05 it isn't put down to chance.
 
-- **What it can find.** In a simulation of all 33 scenarios, breaking 3 of them shows in the pass rate 76% of the time with `--repeat 3`. Breaking 2 takes `--repeat 6` (78%). `--repeat 1` finds next to nothing.
+- **What it can find.** In a simulation of 33 scenarios, breaking 3 of them shows in the pass rate 76% of the time with `--repeat 3`. Breaking 2 takes `--repeat 6` (78%). `--repeat 1` finds next to nothing.
 - **A single broken scenario** is too little for the pass rate, so it's reported by itself when A always passed it and B never did.
 - **When both pass everything**, the scenarios are too easy to say which one is better. Decide on time and cost, or add a scenario that A fails.
 - **The command exits with 1** if B is worse, breaks a scenario, or isn't good enough by the rules above. A's own failures don't count.
@@ -283,7 +348,12 @@ This compares versions before they ship. It doesn't split real customers between
 
 ## Known limits
 
-- Local development and production share one database and one image store.
+- Local development and production share one database and one image store. That includes the connections to Shopify.
+- Previews get a copy of production's database, Shopify tokens included. A preview that has the app's secret can act on real shops, and renewing a token there may end production's connection.
+- Shopify tokens are stored unencrypted.
+- Nothing has been tried against a real Shopify shop yet. Tests, evals and design mode use a fake one.
+- Races between the webhook, page views and the daily job are only tested against `TEST_DATABASE_URL`. The in-memory Postgres can't catch one.
+- Cancelling a session or an event withdraws its open checkouts right after, for up to 20 seconds. What's left is withdrawn when that payment is next looked at, and whatever is paid in between waits for staff to refund it.
 - Neon deletes a preview's branch when its last deployment in Vercel is deleted, not when the pull request is merged. The Free plan has room for 10 branches, including `main` and `tests`, so delete old ones by hand.
 - Clerk runs on development keys. Production keys need a domain of your own.
 - Nothing sends email. People see changes to their bookings in the app, also when staff move a whole series.

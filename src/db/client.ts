@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { io } from "next/cache";
 import { Pool } from "pg";
-import { toDomainError } from "./errors";
+import { toDomainError, withoutValues } from "./errors";
 import * as schema from "./schema";
 
 /** Who is asking, and in which store. Never what they're allowed to do. */
@@ -54,6 +54,25 @@ export function withScheduler<T>(run: (tx: Tx) => Promise<T>) {
 }
 
 /**
+ * The way to reach it for what Shopify says about payments: the webhook, the daily
+ * job, and the server itself once it has asked Shopify. Nobody in particular is
+ * asking, so its role can't do more to a booking than match it to its payment.
+ *
+ * With a store, it's kept inside that one. Without (null), it can only look up
+ * payments and connections, to find out which store they're in. It then sees no
+ * tokens or bookings, and changes nothing.
+ *
+ * It's also the only way to read a shop's tokens. It doesn't check who is asking,
+ * so in a request, first find out with `withTenant` that they may do it.
+ */
+export function withPayments<T>(
+  storeId: string | null,
+  run: (tx: Tx) => Promise<T>,
+) {
+  return inRole("app_payments", { storeId, userId: null }, run);
+}
+
+/**
  * `database` is deliberately not exported: outside this function, queries would
  * run as Neon's owner role, which ignores row-level security.
  *
@@ -61,7 +80,7 @@ export function withScheduler<T>(run: (tx: Tx) => Promise<T>) {
  * carries one person's identity over to the next request.
  */
 async function inRole<T>(
-  role: "app_user" | "app_scheduler",
+  role: "app_user" | "app_scheduler" | "app_payments",
   tenant: Tenant,
   run: (tx: Tx) => Promise<T>,
 ): Promise<T> {
@@ -80,6 +99,6 @@ async function inRole<T>(
     });
   } catch (error) {
     if (error instanceof Rehearsed) return error.result as T;
-    throw toDomainError(error);
+    throw withoutValues(toDomainError(error));
   }
 }

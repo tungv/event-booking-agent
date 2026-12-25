@@ -58,7 +58,9 @@ async function Events({ params }: Pick<Props, "params">) {
                     </Link>
                   </h2>
                   <p className="text-sm text-soft">
-                    {formatMoney(event.priceMinor, store.currency)}
+                    {event.shopifyVariantId
+                      ? "Sold in Shopify"
+                      : formatMoney(event.priceMinor, store.currency)}
                     {event.hosts.length > 0 &&
                       ` · with ${event.hosts.map((h) => h.host.name).join(", ")}`}
                     {` · created ${formatDate(event.createdAt, store.timezone)}`}

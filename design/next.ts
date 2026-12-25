@@ -28,6 +28,7 @@ export function withDesign(config: NextConfig, server: string): NextConfig {
         "@vercel/blob": standIn("blob.ts"),
         "@/app/fonts": standIn("fonts.ts"),
         "@/agent/model": standIn("model.ts"),
+        "@/shopify/factory": standIn("shopify.ts"),
       },
     },
     rewrites: async () => [

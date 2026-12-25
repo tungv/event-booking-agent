@@ -30,7 +30,7 @@ export function EventAssistant({ slug }: { slug: string }) {
       {(close) => (
         <Conversation<EventMessage>
           api={`/s/${slug}/admin/assistant`}
-          greeting="What are you planning? Say what it is, when, for how many people and what a seat costs."
+          greeting="What are you planning? Say what it is, when, for how many people and, unless you sell it through Shopify, what a seat costs."
           suggestions={suggestions}
           failure="The assistant couldn’t answer. Check your events before you try again."
           writes={["tool-createEvent"]}
@@ -110,7 +110,7 @@ function Part({
           <span className="block text-sm">
             {event.status === "published"
               ? "Published. Open it to add images."
-              : "Draft. Open it to add images and publish it."}
+              : "Draft. Open it to add images, link a Shopify product if you sell it there, and publish it."}
           </span>
         </Link>
       );

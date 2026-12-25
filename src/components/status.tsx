@@ -1,3 +1,4 @@
+import { keptMoney } from "@/data/bookings-shared";
 import type { RunStatus } from "@/data/traces";
 import type {
   AgentName,
@@ -66,17 +67,31 @@ const run: Record<RunStatus, keyof typeof tones> = {
 };
 
 export function BookingBadges({
-  status,
-  paymentStatus,
-}: {
+  expired = false,
+  inShopify = false,
+  ...made
+}: Parameters<typeof keptMoney>[0] & {
   status: BookingStatus;
-  paymentStatus: PaymentStatus;
+  /** Its time to pay is over. */
+  expired?: boolean;
+  /** For staff: say that it's Shopify that takes, or took, the money. */
+  inShopify?: boolean;
 }) {
+  const { status, paymentStatus } = made;
   const [tone, label] = booking[status];
   // An unpaid booking that's closed has nothing left to pay.
   const closed = status === "cancelled" || status === "rejected";
-  const money =
+  let money =
     closed && paymentStatus === "unpaid" ? null : payment[paymentStatus];
+  if (paymentStatus === "unpaid" && expired) {
+    money = ["gone", inShopify ? "Expired" : "Payment expired"];
+  } else if (inShopify && money && paymentStatus === "unpaid") {
+    money = ["few", "Awaiting payment in Shopify"];
+  } else if (inShopify && paymentStatus === "paid") {
+    money = ["open", "Paid in Shopify"];
+  } else if (keptMoney(made)) {
+    money = ["few", "Not fully refunded"];
+  }
   return (
     <span className="inline-flex flex-wrap gap-1.5">
       <Badge tone={tone}>{label}</Badge>

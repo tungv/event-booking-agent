@@ -7,6 +7,8 @@ import {
   resolveBooking,
 } from "@/data/bookings";
 import { listEventsForStaff } from "@/data/events";
+import { settlePayments, syncPayment } from "@/data/payments";
+import { linkEventVariant } from "@/data/shopify";
 import { createStore, type PublicStore } from "@/data/stores";
 import { withTenant } from "@/db/client";
 import {
@@ -16,8 +18,10 @@ import {
   events,
   hosts,
   type PaymentStatus,
+  shopifyConnections,
 } from "@/db/schema";
 import { fromLocalInput, toLocalInput } from "@/lib/time";
+import { fakeShopify, installFakeShopify } from "@/shopify/fake";
 import { assertTestDatabase } from "../tests/database";
 
 const timeZone = "Asia/Ho_Chi_Minh";
@@ -92,7 +96,10 @@ export type Given = {
   session: number;
   seats: number;
   confirmed?: boolean;
+  /** In the shop, it's with 10% off, which only Shopify knows about. */
   paid?: boolean;
+  /** Not paid in the shop in time, so its seats were released. */
+  expired?: boolean;
   cancelled?: boolean;
 };
 
@@ -116,6 +123,17 @@ export type EventState = {
   hosts: string[];
   /** In order. `startsAt` is the store's time, like "2027-01-08T19:00". */
   sessions: { startsAt: string; minutes: number; seats: number }[];
+};
+
+/**
+ * What a seat costs in the shop, if the event is sold there. Never the same as
+ * the price above, which doesn't count then.
+ */
+const listPrices: Record<EventKey, number> = {
+  coffee: 520000,
+  pho: 910000,
+  dinner: 1350000,
+  wheel: 1080000,
 };
 
 type HostKey = "mai" | "quang";
@@ -169,7 +187,27 @@ const say = (date: Date) =>
     .format(date)
     .replace(",", "");
 
-export async function createWorld(given: Given[] = []): Promise<World> {
+/** Runs something as the owner of the tables, for whom there are no rules. */
+async function asOwner<T>(run: (client: Client) => Promise<T>): Promise<T> {
+  const client = new Client({
+    connectionString: process.env.DATABASE_URL_UNPOOLED,
+  });
+  await client.connect();
+  try {
+    return await run(client);
+  } finally {
+    await client.end();
+  }
+}
+
+/**
+ * With `inShopify`, the store is connected to a fake shop that sells those events.
+ * An empty list connects it without selling anything yet.
+ */
+export async function createWorld(
+  given: Given[] = [],
+  inShopify?: EventKey[],
+): Promise<World> {
   assertTestDatabase();
   const run = crypto.randomUUID().slice(0, 12);
   const values = {
@@ -239,6 +277,24 @@ export async function createWorld(given: Given[] = []): Promise<World> {
     ) as unknown as Record<EventKey, Session[]>;
   });
 
+  if (inShopify) {
+    installFakeShopify();
+    const shopDomain = `${prefix}${run}.myshopify.com`;
+    await withTenant(staff, (tx) =>
+      tx.insert(shopifyConnections).values({ storeId, shopDomain }),
+    );
+    for (const { id, slug } of await listEventsForStaff(staff)) {
+      const key = slug as EventKey;
+      if (!inShopify.includes(key)) continue;
+      const { variantId } = fakeShopify(storeId).setVariant({
+        title: catalog[key].title,
+        priceMinor: listPrices[key],
+        currency: values.currency,
+      });
+      await linkEventVariant(staff, id, variantId);
+    }
+  }
+
   const [neighbourAccount, customerAccount] = await Promise.all([
     joinStore(as("neighbour"), {
       name: "Linh Trần",
@@ -262,11 +318,42 @@ export async function createWorld(given: Given[] = []): Promise<World> {
     book("neighbour", { event: "pho", session: 1, seats: 8 }),
   ]);
 
+  /** Its payment in Shopify, if that's where it's paid for. */
+  async function paymentOf(reference: string) {
+    const { rows } = await asOwner((client) =>
+      client.query<{ id: string; draft: string }>(
+        `select p.id, p.shopify_draft_order_id as draft
+         from payments p join bookings b on b.payment_id = p.id
+         where b.store_id = $1 and b.reference = $2`,
+        [storeId, reference],
+      ),
+    );
+    return rows.at(0);
+  }
+  async function pay(bookingId: string, reference: string) {
+    const payment = await paymentOf(reference);
+    if (!payment) return resolveBooking(staff, bookingId, "mark-paid", "");
+    fakeShopify(storeId).pay(payment.draft, { discountPercent: 10 });
+    await syncPayment(storeId, payment.id);
+  }
+  async function runOut(reference: string) {
+    const payment = await paymentOf(reference);
+    if (!payment) throw new Error("Only a payment in Shopify can expire.");
+    await asOwner((client) =>
+      client.query(
+        "update payments set expires_at = now() - interval '1 minute' where id = $1",
+        [payment.id],
+      ),
+    );
+    await settlePayments({ storeId });
+  }
+
   const references: string[] = [];
   for (const booking of given) {
     const { id, reference } = await book("customer", booking);
     if (booking.confirmed) await resolveBooking(staff, id, "accept", "");
-    if (booking.paid) await resolveBooking(staff, id, "mark-paid", "");
+    if (booking.paid) await pay(id, reference);
+    if (booking.expired) await runOut(reference);
     if (booking.cancelled) {
       await cancelBooking(as("customer"), id, {
         reason: "",
@@ -343,11 +430,7 @@ export async function createWorld(given: Given[] = []): Promise<World> {
 /** Deletes the given stores, and any that a crashed run left behind. */
 export async function destroyWorlds(storeIds: string[]) {
   assertTestDatabase();
-  const client = new Client({
-    connectionString: process.env.DATABASE_URL_UNPOOLED,
-  });
-  await client.connect();
-  try {
+  await asOwner(async (client) => {
     const { rows } = await client.query<{ id: string }>(
       `select id from stores where slug like $1
          and (id = any($2) or created_at < now() - interval '1 day')`,
@@ -356,7 +439,5 @@ export async function destroyWorlds(storeIds: string[]) {
     const ids = rows.map((row) => row.id);
     await client.query("delete from bookings where store_id = any($1)", [ids]);
     await client.query("delete from stores where id = any($1)", [ids]);
-  } finally {
-    await client.end();
-  }
+  });
 }

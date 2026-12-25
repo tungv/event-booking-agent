@@ -34,8 +34,13 @@ export const appUser = pgRole("app_user").existing();
 // Created in 0010_scheduler_role.sql, for the daily job. It can add sessions to
 // series without an end, and nothing else.
 export const appScheduler = pgRole("app_scheduler").existing();
+// Created in 0013_payments_role.sql, for what Shopify tells about payments. What
+// it may do to a booking is in 0018_refunds_after_cancelling.sql.
+export const appPayments = pgRole("app_payments").existing();
 
 const inStore = sql`store_id = (select app.current_store_id())`;
+// For app_payments, which first has to find out which store something is about.
+const inStoreOrAny = sql`((select app.current_store_id()) is null or ${inStore})`;
 const isStaff = sql`(select app.is_staff())`;
 const isOwner = sql`(select app.is_owner())`;
 const currentUser = sql`(select app.current_user_id())`;
@@ -76,6 +81,18 @@ export const paymentStatus = pgEnum("payment_status", [
   "refund_requested",
   "refunded",
   "refund_declined",
+]);
+/** Of a row in `payments`. A booking's own is `paymentStatus`. */
+export const checkoutStatus = pgEnum("checkout_status", [
+  "open",
+  "paid",
+  "expired",
+  "refunded",
+]);
+/** "disconnected" is when Shopify no longer lets us in, until an owner connects it again. */
+export const shopifyConnectionStatus = pgEnum("shopify_connection_status", [
+  "active",
+  "disconnected",
 ]);
 
 /** Which assistant: "support" is the customers' one, "event" the staff's. */
@@ -148,6 +165,11 @@ export const stores = pgTable(
       to: appScheduler,
       using: sql`true`,
     }),
+    pgPolicy("stores_payments_read", {
+      for: "select",
+      to: appPayments,
+      using: sql`true`,
+    }),
     pgPolicy("stores_insert_own", {
       for: "insert",
       to: appUser,
@@ -199,6 +221,93 @@ export const storeAccounts = pgTable(
   ],
 );
 
+/**
+ * The Shopify shop that sells a store's tickets. Everyone may know that there is
+ * one. Its tokens are in a table of their own, so that no query for a page can
+ * return them by accident.
+ */
+export const shopifyConnections = pgTable(
+  "shopify_connections",
+  {
+    storeId: uuid("store_id")
+      .primaryKey()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    shopDomain: text("shop_domain").notNull(),
+    scopes: text("scopes").notNull().default(""),
+    status: shopifyConnectionStatus("status").notNull().default("active"),
+    createdAt,
+  },
+  (t) => [
+    index("shopify_connections_shop").on(t.shopDomain),
+    // Tokens are sent to this address.
+    check(
+      "shopify_connections_domain",
+      sql`${t.shopDomain} ~ '^[a-z0-9][a-z0-9-]*[.]myshopify[.]com$'`,
+    ),
+    pgPolicy("shopify_connections_public_read", {
+      for: "select",
+      to: appUser,
+      using: inStore,
+    }),
+    pgPolicy("shopify_connections_owner_all", {
+      for: "all",
+      to: appUser,
+      using: sql`${inStore} and ${isOwner}`,
+      withCheck: sql`${inStore} and ${isOwner}`,
+    }),
+    pgPolicy("shopify_connections_payments_read", {
+      for: "select",
+      to: appPayments,
+      using: inStoreOrAny,
+    }),
+    // When the app was removed in Shopify. Only an owner can connect it again.
+    pgPolicy("shopify_connections_payments_end", {
+      for: "update",
+      to: appPayments,
+      using: inStore,
+      withCheck: sql`${inStore} and status = 'disconnected'`,
+    }),
+  ],
+);
+
+/** Owners write these and can't read them back. Only `withPayments` can. */
+export const shopifyTokens = pgTable(
+  "shopify_tokens",
+  {
+    storeId: uuid("store_id")
+      .primaryKey()
+      .references(() => shopifyConnections.storeId, { onDelete: "cascade" }),
+    accessToken: text("access_token").notNull(),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", {
+      withTimezone: true,
+    }).notNull(),
+    refreshToken: text("refresh_token").notNull(),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", {
+      withTimezone: true,
+    }).notNull(),
+  },
+  () => [
+    // Which columns is up to the privileges in 0015_payment_rules.sql.
+    pgPolicy("shopify_tokens_owner_all", {
+      for: "all",
+      to: appUser,
+      using: sql`${inStore} and ${isOwner}`,
+      withCheck: sql`${inStore} and ${isOwner}`,
+    }),
+    pgPolicy("shopify_tokens_payments_read", {
+      for: "select",
+      to: appPayments,
+      using: inStore,
+    }),
+    pgPolicy("shopify_tokens_payments_refresh", {
+      for: "update",
+      to: appPayments,
+      using: inStore,
+      withCheck: inStore,
+    }),
+  ],
+);
+
 export const hosts = pgTable(
   "hosts",
   {
@@ -234,7 +343,11 @@ export const events = pgTable(
     summary: text("summary").notNull().default(""),
     description: text("description").notNull().default(""),
     location: text("location").notNull().default(""),
+    /** Ignored when it's sold in Shopify: the price is the variant's. */
     priceMinor: integer("price_minor").notNull().default(0),
+    /** What it's sold as in Shopify. Null if Doorlist sets the price. */
+    shopifyProductId: text("shopify_product_id"),
+    shopifyVariantId: text("shopify_variant_id"),
     status: eventStatus("status").notNull().default("draft"),
     createdAt,
     updatedAt: timestamp("updated_at", { withTimezone: true })
@@ -245,6 +358,10 @@ export const events = pgTable(
     unique("events_store_slug").on(t.storeId, t.slug),
     unique("events_store_id_id").on(t.storeId, t.id),
     check("events_price_not_negative", sql`${t.priceMinor} >= 0`),
+    check(
+      "events_shopify_both",
+      sql`(${t.shopifyProductId} is null) = (${t.shopifyVariantId} is null)`,
+    ),
     pgPolicy("events_public_read", {
       for: "select",
       to: appUser,
@@ -255,6 +372,11 @@ export const events = pgTable(
       for: "select",
       to: appScheduler,
       using: sql`status <> 'cancelled'`,
+    }),
+    pgPolicy("events_payments_read", {
+      for: "select",
+      to: appPayments,
+      using: inStore,
     }),
     // Postgres only locks a row for someone who may update it. This one may
     // lock it, but no change passes the check.
@@ -411,10 +533,98 @@ export const eventSessions = pgTable(
     check("event_sessions_ends_after_start", sql`${t.endsAt} > ${t.startsAt}`),
     visibleWithEvent("event_sessions"),
     staffManages("event_sessions"),
+    pgPolicy("event_sessions_payments_read", {
+      for: "select",
+      to: appPayments,
+      using: inStore,
+    }),
     pgPolicy("event_sessions_scheduler_add", {
       for: "insert",
       to: appScheduler,
       withCheck: sql`status = 'scheduled' and seats_taken = 0 and not detached and starts_at > now() and exists (select 1 from event_series s where s.id = series_id and s.endless)`,
+    }),
+  ],
+);
+
+/**
+ * One checkout in Shopify, for one booking or for several made together. The id is
+ * the transaction ID that Shopify's order carries.
+ *
+ * A customer opens one, and `payments_guard` fills it in. From then on only
+ * `withPayments` changes it, to what Shopify says.
+ */
+export const payments = pgTable(
+  "payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id").notNull(),
+    accountId: uuid("account_id").notNull(),
+    status: checkoutStatus("status").notNull().default("open"),
+    /** What Shopify charged. Null until it's paid. */
+    amountMinor: integer("amount_minor"),
+    currency: text("currency").notNull(),
+    /** Null while there's no draft order, also when it's being replaced. */
+    shopifyDraftOrderId: text("shopify_draft_order_id"),
+    shopifyOrderId: text("shopify_order_id"),
+    invoiceUrl: text("invoice_url"),
+    /**
+     * What its draft order sells. The event can be linked to something else before
+     * it's paid, and then this is still what they paid for.
+     */
+    shopifyVariantId: text("shopify_variant_id"),
+    /**
+     * It was paid after its seats were given to others, so all of it goes back.
+     * True until it has, so that a refund that failed is tried again.
+     */
+    refundDue: boolean("refund_due").notNull().default(false),
+    /** Until when its bookings keep their seats without being paid. */
+    expiresAt: timestamp("expires_at", { withTimezone: true })
+      .notNull()
+      .default(sql`now() + interval '30 minutes'`),
+    /** When Shopify was last asked about it. */
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    /** Someone is settling it until then, so others leave it alone. */
+    claimedUntil: timestamp("claimed_until", { withTimezone: true }),
+    createdAt,
+  },
+  (t) => [
+    unique("payments_store_id_id").on(t.storeId, t.id),
+    // One order can't pay for two of them.
+    unique("payments_draft_order").on(t.storeId, t.shopifyDraftOrderId),
+    unique("payments_order").on(t.storeId, t.shopifyOrderId),
+    foreignKey({
+      name: "payments_account_fk",
+      columns: [t.storeId, t.accountId],
+      foreignColumns: [storeAccounts.storeId, storeAccounts.id],
+    }).onDelete("cascade"),
+    index("payments_account").on(t.storeId, t.accountId),
+    index("payments_due").on(t.status, t.expiresAt),
+    check(
+      "payments_paid_in_full",
+      sql`case when ${t.status} in ('paid', 'refunded')
+        then ${t.amountMinor} is not null and ${t.amountMinor} >= 0 and ${t.shopifyOrderId} is not null
+        else ${t.amountMinor} is null and ${t.shopifyOrderId} is null end`,
+    ),
+    pgPolicy("payments_read", {
+      for: "select",
+      to: appUser,
+      using: sql`${inStore} and (account_id = ${currentAccount} or ${isStaff})`,
+    }),
+    pgPolicy("payments_open_own", {
+      for: "insert",
+      to: appUser,
+      withCheck: sql`${inStore} and account_id = ${currentAccount}`,
+    }),
+    pgPolicy("payments_payments_read", {
+      for: "select",
+      to: appPayments,
+      using: inStoreOrAny,
+    }),
+    pgPolicy("payments_payments_update", {
+      for: "update",
+      to: appPayments,
+      using: inStore,
+      withCheck: inStore,
     }),
   ],
 );
@@ -445,6 +655,12 @@ export const bookings = pgTable(
      * the id of someone else's group.
      */
     groupId: uuid("group_id"),
+    /** Its checkout in Shopify. Once it has one, it keeps it. */
+    paymentId: uuid("payment_id"),
+    /** Goes along with its refund in Shopify, so trying again can't refund twice. */
+    refundKey: uuid("refund_key"),
+    /** How much of the total Shopify gave back. The merchant can refund a part. */
+    refundedMinor: integer("refunded_minor").notNull().default(0),
     createdAt,
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
@@ -462,10 +678,20 @@ export const bookings = pgTable(
       columns: [t.storeId, t.accountId],
       foreignColumns: [storeAccounts.storeId, storeAccounts.id],
     }),
+    foreignKey({
+      name: "bookings_payment_fk",
+      columns: [t.storeId, t.paymentId],
+      foreignColumns: [payments.storeId, payments.id],
+    }),
+    index("bookings_payment").on(t.storeId, t.paymentId),
     index("bookings_account").on(t.storeId, t.accountId),
     index("bookings_session").on(t.storeId, t.sessionId),
     index("bookings_status").on(t.storeId, t.status, t.paymentStatus),
     check("bookings_seats_range", sql`${t.seats} between 1 and 20`),
+    check(
+      "bookings_refunded_at_most_total",
+      sql`${t.refundedMinor} between 0 and ${t.totalMinor}`,
+    ),
     pgPolicy("bookings_read", {
       for: "select",
       to: appUser,
@@ -481,6 +707,17 @@ export const bookings = pgTable(
       to: appUser,
       using: sql`${inStore} and (account_id = ${currentAccount} or ${isStaff})`,
       withCheck: sql`${inStore} and (account_id = ${currentAccount} or ${isStaff})`,
+    }),
+    pgPolicy("bookings_payments_read", {
+      for: "select",
+      to: appPayments,
+      using: sql`${inStore} and payment_id is not null`,
+    }),
+    pgPolicy("bookings_payments_update", {
+      for: "update",
+      to: appPayments,
+      using: sql`${inStore} and payment_id is not null`,
+      withCheck: sql`${inStore} and payment_id is not null`,
     }),
   ],
 );
@@ -671,6 +908,14 @@ export const bookingsRelations = relations(bookings, ({ one }) => ({
     fields: [bookings.accountId],
     references: [storeAccounts.id],
   }),
+  payment: one(payments, {
+    fields: [bookings.paymentId],
+    references: [payments.id],
+  }),
+}));
+
+export const paymentsRelations = relations(payments, ({ many }) => ({
+  bookings: many(bookings),
 }));
 
 export type Store = typeof stores.$inferSelect;
@@ -678,6 +923,9 @@ export type StoreAccount = typeof storeAccounts.$inferSelect;
 export type Role = (typeof accountRole.enumValues)[number];
 export type BookingStatus = (typeof bookingStatus.enumValues)[number];
 export type PaymentStatus = (typeof paymentStatus.enumValues)[number];
+export type Payment = typeof payments.$inferSelect;
+export type CheckoutStatus = (typeof checkoutStatus.enumValues)[number];
+export type ShopifyConnection = typeof shopifyConnections.$inferSelect;
 export type EventStatus = (typeof eventStatus.enumValues)[number];
 export type AgentName = (typeof agentName.enumValues)[number];
 export type AgentRunStatus = (typeof agentRunStatus.enumValues)[number];

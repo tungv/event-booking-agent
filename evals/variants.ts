@@ -7,8 +7,10 @@ import { asChange } from "@/agent/change";
 import { createEventAgent } from "@/agent/event-agent";
 import { defaultModel } from "@/agent/model";
 import { createSupportAgent } from "@/agent/support-agent";
+import { setShopifyFactory } from "@/shopify/client";
+import { fakeShopify } from "@/shopify/fake";
 import { scriptedModel } from "./scripted";
-import type { Suite } from "./types";
+import type { Scenario, Suite } from "./types";
 import type { World } from "./world";
 
 type Assistants = {
@@ -17,12 +19,14 @@ type Assistants = {
   createEventAgent?: typeof createEventAgent;
   /** Before this, the assistant got what they typed as it was. */
   asChange?: typeof asChange;
+  /** Commits from before Shopify can't book an event that's sold there. */
+  setShopifyFactory?: typeof setShopifyFactory;
 };
 
 /** One version of the assistants. */
 export type Version = {
   /** Which scenarios it can run. */
-  has: (suite: Suite) => boolean;
+  has: (scenario: Pick<Scenario, "suite" | "inShopify">) => boolean;
   /** Builds the assistant that a suite is about, for one request. */
   createAgent: (
     suite: Suite,
@@ -41,8 +45,9 @@ export type Version = {
 export type Variant = Version & { name: string; model: string };
 
 const version = (assistants: Assistants): Version => ({
-  has: (suite) =>
-    suite !== "events" || assistants.createEventAgent !== undefined,
+  has: ({ suite, inShopify }) =>
+    (suite !== "events" || assistants.createEventAgent !== undefined) &&
+    (!inShopify || assistants.setShopifyFactory !== undefined),
   createAgent(suite, { store, staff, customer }, chatId, sent, model) {
     if (suite !== "events") {
       const context = { ...customer, store, chatId, sent };
@@ -57,7 +62,12 @@ const version = (assistants: Assistants): Version => ({
 
 /** The assistants in the working tree. */
 export const workingTree = {
-  ...version({ createSupportAgent, createEventAgent, asChange }),
+  ...version({
+    createSupportAgent,
+    createEventAgent,
+    asChange,
+    setShopifyFactory,
+  }),
   defaultModel,
 };
 
@@ -79,20 +89,30 @@ export async function agentAt(ref: string) {
   const folder = await mkdtemp(resolve("evals/.agents", `${commit}-`));
   try {
     await $`git archive ${commit} src tsconfig.json | tar -x -C ${folder}`.quiet();
-    const read = async (name: string) => {
-      const file = `${folder}/src/agent/${name}.ts`;
+    const read = async (name: string, from = "agent") => {
+      const file = `${folder}/src/${from}/${name}.ts`;
       return existsSync(file) ? await import(file) : undefined;
     };
     const support = await read("support-agent");
     const events = await read("event-agent");
     const change = await read("change");
+    // It has its own copy of this, which would go to the real Shopify.
+    const shopify = await read("client", "shopify");
+    shopify?.setShopifyFactory(({ storeId }: { storeId: string }) =>
+      fakeShopify(storeId),
+    );
     // Before that file existed, the agent's own file said which model it is.
     const model = (await read("model")) ?? support;
     if (!support) throw new Error(`There's no assistant at ${commit}.`);
 
-    const old = version({ ...support, ...events, ...change });
+    const old = version({
+      ...support,
+      ...events,
+      ...change,
+      ...shopify,
+    });
     for (const suite of ["booking", "events"] as const) {
-      if (old.has(suite) && !(await takesModel(old, suite))) {
+      if (old.has({ suite }) && !(await takesModel(old, suite))) {
         throw new Error(
           `The assistants at ${commit} can't be compared: they don't run on the model the evals give them.`,
         );
@@ -128,17 +148,19 @@ export async function sameCode(a: string, b?: string): Promise<boolean> {
  * Old code can expect other arguments. Without this, it would run on its own
  * default model and the results would look fine.
  */
-async function takesModel(old: Version, suite: Suite): Promise<boolean> {
+export async function takesModel(old: Version, suite: Suite): Promise<boolean> {
   const model = scriptedModel([{ say: "Hello!" }]);
+  // An assistant looks up whether its store is connected to Shopify.
+  const id = crypto.randomUUID();
   const store = {
-    id: "",
+    id,
     slug: "",
     name: "",
     tagline: "",
     timezone: "UTC",
     currency: "USD",
   };
-  const tenant = { storeId: "", userId: "" };
+  const tenant = { storeId: id, userId: "" };
   const customer = { tenant, accountId: "", customerName: "" };
   const staff = { tenant, staffName: "" };
   try {

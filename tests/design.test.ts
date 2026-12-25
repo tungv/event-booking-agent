@@ -13,6 +13,7 @@ import { Pool } from "pg";
 import { readState, stateNames } from "../design/files";
 import { openDatabase } from "../design/postgres";
 import { startServer } from "../design/server";
+import { openShop } from "../design/shop";
 import { apply, expand, type State } from "../design/state";
 import nextConfig from "../next.config";
 
@@ -38,15 +39,63 @@ describe.serial("states", () => {
       const [stored] = await query(
         `select (select count(*)::int from stores) as stores,
                 (select count(*)::int from events) as events,
-                (select count(*)::int from bookings) as bookings`,
+                (select count(*)::int from bookings) as bookings,
+                (select count(*)::int from payments) as payments`,
       );
       expect(stored).toEqual({
         stores: rows.stores.length,
         events: rows.events.length,
         bookings: rows.bookings.length,
+        payments: rows.payments.length,
       });
     });
   }
+
+  test('"shopify" has a payment in every state, which the shop agrees with', async () => {
+    const { shops } = await use(await readState("shopify"));
+    const states = await query(
+      `select distinct case when p.status = 'open' and p.expires_at <= now()
+                then 'lapsed' else p.status::text end as checkout,
+              b.payment_status
+       from payments p join bookings b on b.payment_id = p.id`,
+    );
+    expect(
+      states.map((row) => Object.values(row as object).join(" ")).sort(),
+    ).toEqual(
+      expect.arrayContaining([
+        "expired unpaid",
+        "lapsed unpaid",
+        "open unpaid",
+        "paid paid",
+        "paid refund_requested",
+        "refunded refunded",
+      ]),
+    );
+
+    // A draft order that doesn't match its bookings would be replaced at once.
+    const stored = (await query(
+      `select p.store_id, p.shopify_draft_order_id as draft, p.shopify_variant_id as variant,
+              p.shopify_order_id as order_id, p.amount_minor,
+              b.reference, b.seats, b.total_minor, b.refunded_minor
+       from payments p join bookings b on b.payment_id = p.id
+       where p.status <> 'expired'
+         and (p.status <> 'open' or b.status in ('pending', 'confirmed'))`,
+    )) as Record<string, string | number | null>[];
+    expect(stored.length).toBeGreaterThan(0);
+    for (const row of stored) {
+      const shop = openShop(shops[row.store_id as string], (id) => id);
+      const state = await shop.getOrderState(row.draft as string);
+      expect(state?.orderId).toBe(row.order_id as string | null);
+      expect(
+        state?.lines.find((line) => line.bookingReference === row.reference),
+      ).toMatchObject({
+        variantId: row.variant,
+        quantity: row.seats,
+        paidMinor: row.total_minor,
+        refundedMinor: row.refunded_minor,
+      });
+    }
+  });
 
   test("any booking status goes with any payment, at any time", async () => {
     await use(await readState("everything"));
@@ -106,6 +155,7 @@ describe("descriptions", () => {
   });
 
   test.each([
+    [{ stores: [{ events: [{ shopify: {} }] }] }, 'has no "shopify"'],
     [{ stores: [{ events: [{ sesions: [] }] }] }, "sesions"],
     [
       { stores: [{ events: [{ sessions: [{ starts: "soon" }] }] }] },

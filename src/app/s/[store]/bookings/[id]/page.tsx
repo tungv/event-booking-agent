@@ -16,17 +16,20 @@ import { SessionPicker } from "@/components/session-picker";
 import { Blocks } from "@/components/skeleton";
 import { BookingBadges } from "@/components/status";
 import { type Booking, getMyBooking, listGroup } from "@/data/bookings";
+import { keptMoney } from "@/data/bookings-shared";
 import type { Availability } from "@/data/events";
+import { type BookingPayment, getBookingPayment } from "@/data/payments";
 import type { PublicStore } from "@/data/stores";
 import { toCalendarEntry } from "@/lib/booking-calendar";
 import { googleCalendarUrl, outlookCalendarUrl } from "@/lib/calendar";
-import { formatMoney, formatSession, seats } from "@/lib/format";
+import { formatMoney, formatSession, formatTime, seats } from "@/lib/format";
 import { getLiveSessions } from "@/lib/live";
 import { getStoreContext, requireUser } from "@/lib/session";
 import { id as idSchema } from "@/lib/validation";
 import {
   cancelBookingAction,
   changeBookingAction,
+  payAction,
   requestRefundAction,
 } from "../../actions";
 
@@ -52,12 +55,21 @@ const headline: Record<Booking["status"], string> = {
 const isOpen = ({ status }: Booking) =>
   status === "pending" || status === "confirmed";
 
+/** Its time to pay is over, so its seats are anyone's. */
+const isExpired = (booking: Booking, payment: BookingPayment | null) =>
+  payment?.status === "expired" &&
+  booking.paymentId === payment.paymentId &&
+  booking.paymentStatus === "unpaid" &&
+  isOpen(booking);
+
 async function BookingDetails({ params }: Pick<Props, "params">) {
   const { store: slug, id } = await params;
   const path = `/s/${slug}/bookings/${id}`;
   await requireUser(path);
   if (!idSchema.safeParse(id).success) notFound();
   const { store, tenant } = await getStoreContext(slug);
+  // Before the booking, because this can find that it has been paid.
+  const payment = await getBookingPayment(tenant, id);
   const booking = await getMyBooking(tenant, { id });
   if (!booking) notFound();
 
@@ -73,14 +85,15 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
   // A session leaves the live list once it starts, or when it's cancelled.
   const upcoming = sessions.some((s) => s.sessionId === booking.sessionId);
   const open = isOpen(booking);
+  const expired = isExpired(booking, payment);
 
   return (
     <div className="grid gap-8">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <h1 className="mr-auto font-display text-4xl font-bold tracking-tight">
-          {headline[booking.status]}
+          {expired ? "The time to pay is over" : headline[booking.status]}
         </h1>
-        {open && upcoming && (
+        {open && upcoming && !expired && (
           <AddToCalendar
             google={googleCalendarUrl(entry)}
             outlook={outlookCalendarUrl(entry)}
@@ -88,6 +101,15 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
           />
         )}
       </div>
+
+      {payment && (
+        <Checkout
+          store={store}
+          booking={booking}
+          payment={payment}
+          group={group}
+        />
+      )}
 
       <div className="ticket">
         <div className="ticket-body p-6">
@@ -102,7 +124,7 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
           <p className="mt-2">{formatSession(booking, store.timezone)}</p>
           <p className="text-soft">{booking.eventLocation}</p>
           <p className="mt-4">
-            <BookingBadges {...booking} />
+            <BookingBadges {...booking} expired={expired} />
           </p>
           {booking.cancelReason && (
             <p className="mt-4 max-w-prose text-soft">
@@ -124,19 +146,19 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
             <dt className="text-soft">Seats</dt>
             <dd className="font-medium">{booking.seats}</dd>
           </div>
-          <div>
-            <dt className="text-soft">Total</dt>
-            <dd className="font-medium">
-              {formatMoney(booking.totalMinor, store.currency)}
-            </dd>
-          </div>
+          <Amounts store={store} booking={booking} expired={expired} />
         </dl>
       </div>
 
       {group.length > 1 && (
-        <BookedTogether store={store} booking={booking} group={group} />
+        <BookedTogether
+          store={store}
+          booking={booking}
+          group={group}
+          payment={payment}
+        />
       )}
-      {open && upcoming && (
+      {open && upcoming && !expired && (
         <ChangeBooking
           store={store}
           booking={booking}
@@ -149,18 +171,123 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
       {booking.status === "cancelled" && booking.paymentStatus === "paid" && (
         <RefundOffer store={store} booking={booking} />
       )}
+      {keptMoney(booking) && (
+        <p className="panel p-6">
+          The order for this booking was cancelled, but{" "}
+          {formatMoney(
+            booking.totalMinor - booking.refundedMinor,
+            store.currency,
+          )}{" "}
+          of what you paid hasn’t been refunded. Ask the store about it.
+        </p>
+      )}
     </div>
   );
+}
+
+/** While it's to be paid, or after the time for that ran out. */
+function Checkout({
+  store,
+  booking,
+  payment,
+  group,
+}: {
+  store: PublicStore;
+  booking: Booking;
+  payment: BookingPayment;
+  group: Booking[];
+}) {
+  if (booking.paymentStatus !== "unpaid") return null;
+  if (payment.status === "expired") {
+    return (
+      <section className="panel p-6">
+        <p>
+          {isOpen(booking)
+            ? "Your seats were released, because they weren’t paid for in time. "
+            : "Nothing was paid for this booking. "}
+          <Link
+            href={`/s/${store.slug}/events/${booking.eventSlug}`}
+            className="link"
+          >
+            Book again
+          </Link>
+        </p>
+      </section>
+    );
+  }
+  if (payment.status !== "open" || !isOpen(booking)) return null;
+  const dates = group.filter(
+    (other) =>
+      isOpen(other) &&
+      other.paymentId === payment.paymentId &&
+      other.paymentStatus === "unpaid",
+  ).length;
+  return (
+    <section
+      aria-labelledby="pay"
+      className="panel flex flex-wrap items-center justify-between gap-4 border-curtain p-6"
+    >
+      <div className="max-w-prose">
+        <h2 id="pay" className="font-display text-xl font-semibold">
+          Pay by {formatTime(payment.expiresAt, store.timezone)}, or the seats
+          are released
+        </h2>
+        <p className="mt-1 text-soft">
+          {dates > 1 && `One payment covers all ${dates} dates. `}
+          The total is shown at checkout. Just paid? Reload this page in a
+          moment.
+        </p>
+      </div>
+      <ActionForm action={payAction.bind(null, store.slug, booking.id)}>
+        <SubmitButton pending="Opening checkout…">Pay</SubmitButton>
+      </ActionForm>
+    </section>
+  );
+}
+
+/** What the ticket says about money. */
+function Amounts({
+  store,
+  booking,
+  expired,
+}: {
+  store: PublicStore;
+  booking: Booking;
+  expired: boolean;
+}) {
+  // What's paid at checkout isn't known before that.
+  const inShopify = booking.paymentId !== null;
+  const unknown = inShopify && booking.paymentStatus === "unpaid";
+  if (unknown && (expired || !isOpen(booking))) return null;
+  const rows: [string, string][] = [
+    unknown
+      ? ["Total", "At checkout"]
+      : [
+          inShopify ? "Paid" : "Total",
+          formatMoney(booking.totalMinor, store.currency),
+        ],
+  ];
+  if (booking.refundedMinor > 0) {
+    rows.push(["Refunded", formatMoney(booking.refundedMinor, store.currency)]);
+  }
+  return rows.map(([term, value]) => (
+    <div key={term}>
+      <dt className="text-soft">{term}</dt>
+      <dd className="font-medium">{value}</dd>
+    </div>
+  ));
 }
 
 function BookedTogether({
   store,
   booking,
   group,
+  payment,
 }: {
   store: PublicStore;
   booking: Booking;
   group: Booking[];
+  payment: BookingPayment | null;
 }) {
   return (
     <section aria-labelledby="together">
@@ -180,7 +307,7 @@ function BookedTogether({
             >
               {formatSession(other, store.timezone)}
             </Link>
-            <BookingBadges {...other} />
+            <BookingBadges {...other} expired={isExpired(other, payment)} />
           </li>
         ))}
       </ul>
@@ -280,7 +407,7 @@ function ChangeBooking({
             <CheckField name="requestRefund" defaultChecked>
               {later.length > 0
                 ? "Ask for a refund of what’s paid"
-                : `Ask for a refund of ${formatMoney(booking.totalMinor, store.currency)}`}
+                : `Ask for a refund of ${formatMoney(booking.totalMinor - booking.refundedMinor, store.currency)}`}
             </CheckField>
           )}
         </ConfirmForm>
@@ -296,7 +423,10 @@ function RefundOffer({
   store: PublicStore;
   booking: Booking;
 }) {
-  const amount = formatMoney(booking.totalMinor, store.currency);
+  const amount = formatMoney(
+    booking.totalMinor - booking.refundedMinor,
+    store.currency,
+  );
   return (
     <section className="panel flex flex-wrap items-center justify-between gap-4 p-6">
       <p>

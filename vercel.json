@@ -11,6 +11,10 @@
     {
       "path": "/api/extend-series",
       "schedule": "0 18 * * *"
+    },
+    {
+      "path": "/api/settle-payments",
+      "schedule": "0 19 * * *"
     }
   ]
 }

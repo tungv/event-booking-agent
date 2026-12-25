@@ -7,6 +7,8 @@
  *   {}                                        one store, event and session
  *   { "stores": [] }                          nobody has opened a store yet
  *   { "stores": [{ "events": [{ "sessions": [{ "left": 0 }] }] }] }     sold out
+ *   { "stores": [{ "shopify": "connected", "events": [{ "shopify": {} }] }] }
+ *                                             an event that's sold in Shopify
  */
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -16,6 +18,7 @@ import {
   accountRole,
   bookingStatus,
   bookings,
+  checkoutStatus,
   eventHosts,
   eventMedia,
   eventSeries,
@@ -24,27 +27,31 @@ import {
   events,
   hosts,
   paymentStatus,
+  payments,
   seriesRepeat,
   sessionStatus,
+  shopifyConnections,
   storeAccounts,
   stores,
 } from "@/db/schema";
-import { slugify, toMinor } from "@/lib/format";
+import { formatSession, slugify, toMinor } from "@/lib/format";
 import { dateAt, toRule } from "@/lib/repeat";
 import { fromLocalInput, isTimeZone, toLocalInput } from "@/lib/time";
 import { currencies } from "@/lib/validation";
 import { demo } from "../scripts/demo-stores";
+import type { DraftOrder, ShopState } from "./shop";
 
 const personId = z
   .string()
   .regex(/^[\w-]+$/, "Use letters, numbers, dashes and underscores.")
   .refine((id) => id !== "nobody", '"nobody" means signed out.');
 
-const booking = z.strictObject({
+const booked = z.strictObject({
   /** Who booked. Someone who isn't in `people` joins as a customer. */
   by: personId.default("customer"),
   seats: z.int().default(2),
-  status: z.enum(bookingStatus.enumValues).default("pending"),
+  /** Usually "pending". "cancelled" if its checkout expired or was refunded. */
+  status: z.enum(bookingStatus.enumValues).optional(),
   /** Goes with any status. Usually "unpaid", or "not_required" if it's free. */
   payment: z.enum(paymentStatus.enumValues).optional(),
   /** In whole currency units, like 95.50. Usually the price times the seats. */
@@ -54,7 +61,24 @@ const booking = z.strictObject({
   refundReason: z.string().default(""),
   /** Any name. One person's bookings with the same one were made together. */
   group: z.string().optional(),
+  /**
+   * For an event that's sold in Shopify: what became of its payment there. "lapsed"
+   * is open, but out of time. "none" was booked before the event was linked.
+   * Usually follows from `status` and `payment`.
+   */
+  checkout: z.enum([...checkoutStatus.enumValues, "lapsed", "none"]).optional(),
+  /** How much of the total Shopify gave back, in whole currency units. */
+  refunded: z.number().optional(),
 });
+
+const booking = booked.transform((made) => ({
+  ...made,
+  status:
+    made.status ??
+    (made.checkout === "expired" || made.checkout === "refunded"
+      ? ("cancelled" as const)
+      : ("pending" as const)),
+}));
 
 const session = z.strictObject({
   /**
@@ -83,6 +107,17 @@ const event = z.strictObject({
   location: z.string().optional(),
   /** Per seat, in whole currency units. 0 is free. */
   price: z.number().optional(),
+  /**
+   * Sold in Shopify, as a product variant of this title and price. `gone` if the
+   * shop no longer has it. Only in a store that has `shopify`.
+   */
+  shopify: z
+    .strictObject({
+      title: z.string().optional(),
+      price: z.number().optional(),
+      gone: z.boolean().default(false),
+    })
+    .optional(),
   status: z.enum(eventStatus.enumValues).default("published"),
   /**
    * The first is the cover. A poster from scripts/posters.ts ("bowls"), a plain
@@ -113,6 +148,8 @@ const store = z.strictObject({
   tagline: z.string().optional(),
   timezone: z.string().refine(isTimeZone, "Not a time zone.").optional(),
   currency: z.enum(currencies).optional(),
+  /** Its Shopify shop. "disconnected" once Shopify no longer lets the app in. */
+  shopify: z.enum(["connected", "disconnected"]).optional(),
   /** Who has an account. The key is what goes in `?as=`. */
   people: z
     .record(
@@ -176,6 +213,21 @@ type Slot = { minutes: number; capacity: number };
 const usualPrice = (currency: string) =>
   ({ VND: 450_000, JPY: 4500 })[currency] ?? 45;
 
+/** A number that's the same for the same place, like Shopify's ids. */
+const numberFor = (...path: (string | number)[]) =>
+  Number.parseInt(idFor(...path).slice(0, 8), 16);
+const gid = (type: string, ...path: (string | number)[]) =>
+  `gid://shopify/${type}/${numberFor(...path)}`;
+
+/** A booking that goes into a payment, with what its draft order says of it. */
+type Charged = {
+  row: typeof bookings.$inferInsert;
+  checkout: "open" | "lapsed" | "expired" | "paid" | "refunded";
+  variantId: string;
+  priceMinor: number;
+  date: string;
+};
+
 const unit = { m: 60_000, h: 3_600_000, d: 86_400_000 };
 
 function parseTime(value: string, timeZone: string, now: number): Date {
@@ -206,10 +258,102 @@ function uniqueSlug(wanted: string, taken: Set<string>): string {
   return slug;
 }
 
-/** Works out the rows for a state. `imageUrl` says where named images are. */
+/** If not, its order was cancelled without refunding everything. */
+const isAllBack = (row: Charged["row"]) => row.refundedMinor === row.totalMinor;
+
+/** What a payment became, and its draft order, from the bookings in it. */
+function payFor(
+  members: Charged[],
+  now: number,
+  invoiceUrlFor: (draftOrderId: string) => string,
+) {
+  const [{ row, variantId }] = members;
+  const id = idFor(row.id as string, "payment");
+  const all = (checkout: Charged["checkout"]) =>
+    members.every((member) => member.checkout === checkout);
+  const any = (...checkouts: Charged["checkout"][]) =>
+    members.some((member) => checkouts.includes(member.checkout));
+  const status = all("refunded")
+    ? "refunded"
+    : any("paid", "refunded")
+      ? "paid"
+      : any("open", "lapsed")
+        ? "open"
+        : "expired";
+  const paid = status === "paid" || status === "refunded";
+  const draftOrderId = gid("DraftOrder", id);
+  const orderId = paid ? gid("Order", id) : null;
+  const invoiceUrl = status === "open" ? invoiceUrlFor(draftOrderId) : null;
+  // Half an hour from when it was opened.
+  const left = status === "open" && !any("lapsed") ? 25 : -5;
+  const expiresAt = new Date(now + left * unit.m);
+
+  const lines = members.filter(
+    ({ row, checkout }) =>
+      checkout === "paid" ||
+      checkout === "refunded" ||
+      ((checkout === "open" || checkout === "lapsed") &&
+        row.paymentStatus === "unpaid" &&
+        (row.status === "pending" || row.status === "confirmed")),
+  );
+  const draft: DraftOrder | null =
+    status === "expired"
+      ? null
+      : {
+          draftOrderId,
+          transactionId: id,
+          invoiceUrl: invoiceUrlFor(draftOrderId),
+          orderId,
+          cancelled: lines.some(
+            ({ row }) => row.paymentStatus === "refunded" && !isAllBack(row),
+          ),
+          lines: lines.map(({ row, priceMinor, date }) => ({
+            bookingReference: row.reference as string,
+            variantId,
+            quantity: row.seats,
+            date,
+            priceMinor,
+            paidMinor: paid ? (row.totalMinor as number) : 0,
+            refundedMinor: row.refundedMinor ?? 0,
+            refundedQuantity:
+              row.paymentStatus === "refunded" && isAllBack(row)
+                ? row.seats
+                : 0,
+            lineItemId: paid ? gid("LineItem", row.id as string) : null,
+          })),
+        };
+  return {
+    id,
+    row: {
+      id,
+      storeId: row.storeId,
+      accountId: row.accountId,
+      status,
+      amountMinor: paid
+        ? lines.reduce((sum, { row }) => sum + (row.totalMinor as number), 0)
+        : null,
+      shopifyDraftOrderId: draft ? draftOrderId : null,
+      shopifyOrderId: orderId,
+      shopifyVariantId: draft ? variantId : null,
+      invoiceUrl,
+      expiresAt,
+      createdAt: new Date(expiresAt.getTime() - 30 * unit.m),
+    } satisfies Omit<typeof payments.$inferInsert, "currency">,
+    draft,
+  };
+}
+
+/**
+ * Works out the rows for a state, and what's in its Shopify shops. `imageUrl` says
+ * where named images are, and `invoiceUrl` where draft orders are paid.
+ */
 export function expand(
   input: State,
-  { now = Date.now(), imageUrl = (name: string) => name } = {},
+  {
+    now = Date.now(),
+    imageUrl = (name: string) => name,
+    invoiceUrl = (draftOrderId: string) => draftOrderId,
+  } = {},
 ) {
   const result = schema.safeParse(input);
   if (!result.success) throw new Error(z.prettifyError(result.error));
@@ -224,7 +368,11 @@ export function expand(
     series: [] as (typeof eventSeries.$inferInsert)[],
     sessions: [] as (typeof eventSessions.$inferInsert)[],
     bookings: [] as (typeof bookings.$inferInsert)[],
+    connections: [] as (typeof shopifyConnections.$inferInsert)[],
+    payments: [] as (typeof payments.$inferInsert)[],
   };
+  /** By store id. */
+  const shops: Record<string, ShopState> = {};
   const pages: Page[] = [
     { path: "/", as: "owner", shows: "all stores" },
     { path: "/", as: "nobody", shows: "all stores, signed out" },
@@ -274,6 +422,27 @@ export function expand(
       currency,
       createdBy: staff ?? "owner",
     });
+    const shop: ShopState = { currency, variants: [], drafts: [] };
+    const charged = new Map<string, Charged[]>();
+    const addVariant = (key: string, title: string, priceMinor: number) => {
+      const variant = {
+        variantId: gid("ProductVariant", storeId, key),
+        productId: gid("Product", storeId, key),
+        title,
+        priceMinor,
+        currency,
+      };
+      shop.variants.push(variant);
+      return variant;
+    };
+    if (spec.shopify) {
+      shops[storeId] = shop;
+      rows.connections.push({
+        storeId,
+        shopDomain: `${slug.slice(0, 50)}.myshopify.com`,
+        status: spec.shopify === "connected" ? "active" : "disconnected",
+      });
+    }
     pages.push(
       { path: base, as: "customer", shows: "events" },
       { path: `${base}/bookings`, as: "customer", shows: "my bookings" },
@@ -297,11 +466,20 @@ export function expand(
 
     const owner = people.find(([, { role }]) => role === "owner")?.[0];
     if (owner) {
-      pages.push({
-        path: `${base}/admin/agent`,
-        as: owner,
-        shows: "back office, AgentOps; chat with the assistant to fill it",
-      });
+      pages.push(
+        {
+          path: `${base}/admin/agent`,
+          as: owner,
+          shows: "back office, AgentOps; chat with the assistant to fill it",
+        },
+        {
+          path: `${base}/admin/shopify`,
+          as: owner,
+          shows: spec.shopify
+            ? `back office, Shopify, ${spec.shopify}`
+            : "back office, Shopify, not connected",
+        },
+      );
     }
 
     const hostIds = new Map<string, string>();
@@ -326,6 +504,23 @@ export function expand(
         details.price === undefined && currency === sample.store.currency
           ? like.priceMinor
           : toMinor(details.price ?? usualPrice(currency), currency);
+      if (details.shopify && !spec.shopify) {
+        throw new Error(
+          `"${title}" is sold in Shopify, but its store has no "shopify".`,
+        );
+      }
+      const sold =
+        details.shopify &&
+        (() => {
+          const { title: named, price, gone } = details.shopify;
+          const variant = addVariant(
+            eventId,
+            named ?? title,
+            toMinor(price ?? usualPrice(currency), currency),
+          );
+          if (gone) shop.variants.pop();
+          return variant;
+        })();
       rows.events.push({
         id: eventId,
         storeId,
@@ -335,6 +530,8 @@ export function expand(
         description: details.description ?? like.description,
         location: details.location ?? like.location,
         priceMinor,
+        shopifyProductId: sold?.productId,
+        shopifyVariantId: sold?.variantId,
         status: details.status,
         // The back office lists the newest first. Keep them in this order.
         createdAt: new Date(now - (e + 1) * unit.m),
@@ -363,14 +560,14 @@ export function expand(
         pages.push({
           path: `${base}/events/${eventSlug}`,
           as: "customer",
-          shows: `${details.status} event`,
+          shows: `${details.status} event${sold ? ", sold in Shopify" : ""}`,
         });
       }
       if (staff) {
         pages.push({
           path: `${base}/admin/events/${eventId}`,
           as: staff,
-          shows: `back office, ${details.status} event`,
+          shows: `back office, ${details.status} event${sold ? ", sold in Shopify" : ""}`,
         });
       }
 
@@ -452,12 +649,42 @@ export function expand(
 
         for (const [b, made] of slot.bookings.entries()) {
           const id = idFor(sessionId, "booking", b);
+          const open = made.status === "pending" || made.status === "confirmed";
+          // What became of its payment in Shopify, if it has one there.
+          let checkout: Charged["checkout"] | undefined;
+          if (sold && made.checkout !== "none") {
+            checkout =
+              made.checkout ??
+              (made.payment === "refunded"
+                ? "refunded"
+                : made.payment === "not_required"
+                  ? undefined
+                  : made.payment && made.payment !== "unpaid"
+                    ? "paid"
+                    : open
+                      ? "open"
+                      : "expired");
+          }
+          const wasCharged = checkout === "paid" || checkout === "refunded";
+          const listed = (sold?.priceMinor ?? 0) * made.seats;
+          // Until Shopify says what it charged, the total is 0.
           const totalMinor =
-            made.total === undefined
-              ? priceMinor * made.seats
-              : toMinor(made.total, currency);
+            made.total !== undefined
+              ? toMinor(made.total, currency)
+              : checkout
+                ? wasCharged
+                  ? listed
+                  : 0
+                : priceMinor * made.seats;
           const payment =
-            made.payment ?? (totalMinor === 0 ? "not_required" : "unpaid");
+            made.payment ??
+            (checkout === "paid"
+              ? "paid"
+              : checkout === "refunded"
+                ? "refunded"
+                : checkout || totalMinor > 0
+                  ? "unpaid"
+                  : "not_required");
           rows.bookings.push({
             id,
             storeId,
@@ -467,25 +694,66 @@ export function expand(
             reference: id.replace("-", "").slice(0, 8).toUpperCase(),
             seats: made.seats,
             totalMinor,
+            refundedMinor:
+              made.refunded !== undefined
+                ? toMinor(made.refunded, currency)
+                : payment === "refunded"
+                  ? totalMinor
+                  : 0,
             status: made.status,
             paymentStatus: payment,
             note: made.note,
-            cancelReason: made.cancelReason,
+            cancelReason:
+              made.cancelReason ||
+              (checkout === "expired" && made.status === "cancelled"
+                ? "It wasn't paid for in time."
+                : ""),
             refundReason: made.refundReason,
             groupId: made.group && idFor(eventId, "group", made.by, made.group),
             // Lists show the newest first. Keep them in this order.
             createdAt: new Date(now - rows.bookings.length * 1000),
           });
+          if (sold && checkout) {
+            const row = rows.bookings[rows.bookings.length - 1];
+            // Booked together, so paid together.
+            const together = row.groupId
+              ? `${row.accountId}/${row.groupId}`
+              : id;
+            const members = charged.get(together) ?? [];
+            members.push({
+              row,
+              checkout,
+              variantId: sold.variantId,
+              priceMinor: listed,
+              date: formatSession({ startsAt, endsAt }, timeZone),
+            });
+            charged.set(together, members);
+          }
           pages.push({
             path: `${base}/bookings/${id}`,
             as: made.by,
-            shows: `booking, ${made.status}, ${payment}, ${when}`,
+            shows: `booking, ${made.status}, ${payment}, ${when}${checkout ? `, checkout ${checkout}` : ""}`,
           });
         }
       }
     }
+    for (const members of charged.values()) {
+      const made = payFor(members, now, invoiceUrl);
+      rows.payments.push({ ...made.row, currency });
+      for (const { row } of members) row.paymentId = made.id;
+      if (made.draft) shop.drafts.push(made.draft);
+    }
+    // Something else to link an event to.
+    if (spec.shopify) {
+      addVariant("gift", "Gift card", toMinor(usualPrice(currency), currency));
+      addVariant(
+        "early",
+        "Early bird ticket",
+        toMinor(usualPrice(currency), currency),
+      );
+    }
   }
-  return { rows, pages };
+  return { rows, pages, shops };
 }
 
 /**
@@ -507,12 +775,14 @@ export async function apply<T extends PgQueryResultHKT>(
     const tables = [
       [stores, rows.stores],
       [storeAccounts, rows.accounts],
+      [shopifyConnections, rows.connections],
       [hosts, rows.hosts],
       [events, rows.events],
       [eventMedia, rows.media],
       [eventHosts, rows.eventHosts],
       [eventSeries, rows.series],
       [eventSessions, rows.sessions],
+      [payments, rows.payments],
       [bookings, rows.bookings],
     ] as const;
     for (const [table, values] of tables) {

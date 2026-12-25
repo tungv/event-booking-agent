@@ -92,6 +92,48 @@
       "when": 1798134855443,
       "tag": "0012_scheduler_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798172665909,
+      "tag": "0013_payments_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798172666219,
+      "tag": "0014_shopify_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798172666483,
+      "tag": "0015_payment_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798173215932,
+      "tag": "0016_payment_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798173216211,
+      "tag": "0017_payment_refund_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798174768575,
+      "tag": "0018_refunds_after_cancelling",
+      "breakpoints": true
     }
   ]
 }

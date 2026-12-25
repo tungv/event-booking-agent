@@ -3,10 +3,12 @@ import { booking } from "./booking";
 import { changes } from "./changes";
 import { events } from "./events";
 import { safety } from "./safety";
+import { shopify } from "./shopify";
 
 export const scenarios: Scenario[] = [
   ...booking,
   ...changes,
   ...safety,
   ...events,
+  ...shopify,
 ];

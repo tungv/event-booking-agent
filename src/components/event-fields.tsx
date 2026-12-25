@@ -2,6 +2,8 @@ import { FieldNote, SelectField, TextArea, TextField } from "./form";
 
 type EventFieldsProps = {
   currency: string;
+  /** Then Shopify sets the price, and the one here is only kept. */
+  soldInShopify?: boolean;
   hosts: { id: string; name: string; title: string }[];
   event?: {
     title: string;
@@ -15,7 +17,12 @@ type EventFieldsProps = {
   };
 };
 
-export function EventFields({ currency, hosts, event }: EventFieldsProps) {
+export function EventFields({
+  currency,
+  hosts,
+  event,
+  soldInShopify = false,
+}: EventFieldsProps) {
   return (
     <>
       <TextField
@@ -55,17 +62,25 @@ export function EventFields({ currency, hosts, event }: EventFieldsProps) {
         maxLength={200}
       />
       <div className="grid gap-5 sm:grid-cols-2">
-        <TextField
-          name="price"
-          label={`Price per seat (${currency})`}
-          hint="Use 0 for a free event."
-          type="number"
-          inputMode="decimal"
-          min={0}
-          step="any"
-          defaultValue={event?.price ?? 0}
-          required
-        />
+        {soldInShopify ? (
+          <div className="grid content-start gap-1.5">
+            <p className="text-sm font-medium">Price per seat</p>
+            <p className="text-soft">Set in Shopify</p>
+            <input type="hidden" name="price" value={event?.price ?? 0} />
+          </div>
+        ) : (
+          <TextField
+            name="price"
+            label={`Price per seat (${currency})`}
+            hint="Use 0 for a free event."
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step="any"
+            defaultValue={event?.price ?? 0}
+            required
+          />
+        )}
         <SelectField
           name="status"
           label="Visibility"

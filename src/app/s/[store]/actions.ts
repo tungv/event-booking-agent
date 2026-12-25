@@ -9,6 +9,7 @@ import {
   createBookings,
   requestRefund,
 } from "@/data/bookings";
+import { payForBooking } from "@/data/payments";
 import {
   type ActionState,
   InvalidForm,
@@ -47,6 +48,25 @@ export async function bookAction(
       sessionIds: dates.data,
     });
     redirect(`/s/${encodeURIComponent(store)}/bookings/${booking.id}`);
+  });
+}
+
+/** Sends the customer to checkout, to pay for a booking of theirs. */
+export async function payAction(
+  store: string,
+  bookingId: string,
+  state: ActionState,
+  form: FormData,
+) {
+  return runAction(state, form, async () => {
+    const { tenant } = await requireAccount(store);
+    const url = await payForBooking(tenant, id.parse(bookingId)).catch(
+      (error) => {
+        refresh(); // The page may be behind, for example when time ran out.
+        throw error;
+      },
+    );
+    redirect(url);
   });
 }
 

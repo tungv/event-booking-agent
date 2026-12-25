@@ -36,7 +36,11 @@ export default function AdminLayout({ children, params }: Props) {
 async function OwnerLinks({ slug }: { slug: string }) {
   const { membership } = await getStoreContext(slug);
   if (membership?.role !== "owner") return null;
+  const base = `/s/${slug}/admin`;
   return (
-    <AdminNavLink base={`/s/${slug}/admin`} path="/agent" label="AgentOps" />
+    <>
+      <AdminNavLink base={base} path="/agent" label="AgentOps" />
+      <AdminNavLink base={base} path="/shopify" label="Shopify" />
+    </>
   );
 }

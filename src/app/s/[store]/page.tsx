@@ -2,11 +2,12 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { seatPrice } from "@/components/price";
 import { Blocks } from "@/components/skeleton";
 import { SeatsLeft } from "@/components/status";
 import { listPublishedEvents, type PublicEvent } from "@/data/events";
 import { getStoreBySlug, type PublicStore } from "@/data/stores";
-import { dateParts, formatMoney, formatTime } from "@/lib/format";
+import { dateParts, formatTime } from "@/lib/format";
 import { getLiveSessions } from "@/lib/live";
 
 export default function StorePage({ params }: PageProps<"/s/[store]">) {
@@ -84,7 +85,7 @@ function EventTicket({
           <p className="mt-1 text-soft">{event.summary}</p>
           <p className="mt-3 text-sm">
             <span className="font-medium">
-              {formatMoney(event.priceMinor, store.currency)}
+              <SeatPrice event={event} store={store} />
             </span>
             {event.location && (
               <span className="text-soft"> · {event.location}</span>
@@ -99,6 +100,17 @@ function EventTicket({
       </div>
     </article>
   );
+}
+
+// Cached too, so it's prerendered with the rest.
+async function SeatPrice({
+  event,
+  store,
+}: {
+  event: PublicEvent;
+  store: PublicStore;
+}) {
+  return (await seatPrice(store, event)).text;
 }
 
 function StubFallback() {

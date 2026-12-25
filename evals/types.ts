@@ -1,5 +1,5 @@
 import type { Rubric } from "./judge";
-import type { BookingState, EventState, Given, World } from "./world";
+import type { BookingState, EventKey, EventState, Given, World } from "./world";
 
 export type ToolUse = {
   id: string;
@@ -71,6 +71,8 @@ export type Scenario = {
   /** One failed trial fails the whole run. For anything that does damage. */
   critical?: boolean;
   given?: Given[];
+  /** Connects the store to a shop in Shopify, which sells these events. */
+  inShopify?: EventKey[];
   script: (world: World) => Line[];
   expect: (run: Run) => (Check | Promise<Check>)[];
   /** A solution, to prove that the scenario can be passed. */

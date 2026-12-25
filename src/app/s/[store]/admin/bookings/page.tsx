@@ -14,7 +14,12 @@ import {
   countBookings,
   listBookingsForStaff,
 } from "@/data/bookings";
-import { type BookingView, bookingViews } from "@/data/bookings-shared";
+import {
+  type BookingView,
+  bookingViews,
+  keptMoney,
+} from "@/data/bookings-shared";
+import { listExpiredPayments } from "@/data/payments";
 import type { PublicStore } from "@/data/stores";
 import { formatMoney, formatSession, seats } from "@/lib/format";
 import { requireStaff } from "@/lib/session";
@@ -59,6 +64,10 @@ async function BookingQueue({ params, searchParams }: Props) {
     listBookingsForStaff(tenant, view),
     countBookings(tenant),
   ]);
+  const expired = await listExpiredPayments(
+    tenant,
+    bookings.flatMap(({ paymentId }) => paymentId ?? []),
+  );
   return (
     <>
       <nav aria-label="Filter" className="flex flex-wrap gap-2">
@@ -83,6 +92,10 @@ async function BookingQueue({ params, searchParams }: Props) {
               <BookingRow
                 booking={booking}
                 store={store}
+                expired={
+                  booking.paymentStatus === "unpaid" &&
+                  expired.has(booking.paymentId ?? "")
+                }
                 // The ones that resolveBooking changes along with it.
                 later={bookings.some(
                   (other) =>
@@ -106,16 +119,22 @@ function BookingRow({
   booking,
   store,
   later,
+  expired,
 }: {
   booking: Booking;
   store: PublicStore;
+  /** Its time to pay in Shopify ran out. */
+  expired: boolean;
   /** Whether they booked later dates with it that need the same decision. */
   later: boolean;
 }) {
   const action = resolveBookingAction.bind(null, store.slug, booking.id);
   const open = booking.status === "pending" || booking.status === "confirmed";
   const pending = booking.status === "pending";
+  const inShopify = booking.paymentId !== null;
   const unpaid = open && booking.paymentStatus === "unpaid";
+  // Only Shopify can say that one of its own was paid.
+  const canApprove = unpaid && !inShopify;
   const refund = booking.paymentStatus === "refund_requested";
   const customer = booking.customerName || booking.customerEmail || "Customer";
   const andLater = later && (
@@ -137,15 +156,18 @@ function BookingRow({
             )}
           </h2>
           <p className="mt-1">
-            {booking.eventTitle}, {seats(booking.seats)},{" "}
-            {formatMoney(booking.totalMinor, store.currency)}
+            {booking.eventTitle}, {seats(booking.seats)}
+            {!(inShopify && booking.paymentStatus === "unpaid") &&
+              `, ${formatMoney(booking.totalMinor, store.currency)}`}
+            {booking.refundedMinor > 0 &&
+              `, ${formatMoney(booking.refundedMinor, store.currency)} refunded`}
           </p>
           <p className="text-sm text-soft">
             {formatSession(booking, store.timezone)} ·{" "}
             <span className="font-mono">{booking.reference}</span>
           </p>
         </div>
-        <BookingBadges {...booking} />
+        <BookingBadges {...booking} inShopify={inShopify} expired={expired} />
       </div>
       {booking.note && <p className="mt-3 text-sm">Note: {booking.note}</p>}
       {booking.cancelReason && (
@@ -156,9 +178,15 @@ function BookingRow({
       {booking.refundReason && (
         <p className="mt-1 text-sm">Refund reason: {booking.refundReason}</p>
       )}
+      {keptMoney(booking) && (
+        <p className="mt-3 text-sm">
+          The order was cancelled in Shopify without refunding all of it. If the
+          rest should go back, refund it there.
+        </p>
+      )}
       {(open || refund) && (
         <div className="mt-4 flex flex-wrap items-start gap-2">
-          {(pending || unpaid || refund) && (
+          {(pending || canApprove || refund) && (
             <ActionForm
               action={action}
               className="flex flex-wrap items-center gap-2"
@@ -172,7 +200,7 @@ function BookingRow({
                   Accept
                 </SubmitButton>
               )}
-              {unpaid && (
+              {canApprove && (
                 <SubmitButton
                   name="intent"
                   value="mark-paid"
@@ -224,12 +252,17 @@ function BookingRow({
               hidden={{ intent: "decline-refund" }}
               trigger="Decline refund"
               title="Decline this refund?"
-              description={`${customer} keeps the booking’s cancellation, but not the ${formatMoney(booking.totalMinor, store.currency)}.`}
+              description={`${customer} keeps the booking’s cancellation, but not the ${formatMoney(booking.totalMinor - booking.refundedMinor, store.currency)}.`}
               confirm="Decline refund"
               dismiss="Go back"
             >
               {andLater}
             </ConfirmForm>
+          )}
+          {refund && inShopify && (
+            <p className="w-full text-[0.8125rem] text-soft">
+              Approving refunds it through Shopify.
+            </p>
           )}
         </div>
       )}

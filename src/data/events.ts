@@ -413,6 +413,52 @@ export async function cancelEvent(
   return closed.length;
 }
 
+export async function addAppointments(
+  tenant: StoreTenant,
+  eventId: string,
+  first: SessionValues,
+  slots: number,
+) {
+  return withTenant(tenant, async (tx) => {
+    const [event] = await tx
+      .select({ id: events.id })
+      .from(events)
+      .where(
+        and(
+          eq(events.storeId, tenant.storeId),
+          eq(events.id, eventId),
+          ne(events.status, "cancelled"),
+        ),
+      )
+      .for("update");
+    if (!event) throw notFound();
+    const start = +first.startsAt;
+    const duration = +first.endsAt - start;
+    const conflict = await tx.query.eventSessions.findFirst({
+      where: and(
+        eq(eventSessions.eventId, eventId),
+        eq(eventSessions.status, "scheduled"),
+        lt(eventSessions.startsAt, new Date(start + duration * slots)),
+        gt(eventSessions.endsAt, first.startsAt),
+      ),
+    });
+    if (conflict)
+      throw new DomainError(
+        "SLOT_CONFLICT",
+        "These appointments overlap an existing session. Choose another time.",
+      );
+    await tx.insert(eventSessions).values(
+      Array.from({ length: slots }, (_, i) => ({
+        storeId: tenant.storeId,
+        eventId,
+        capacity: 1,
+        startsAt: new Date(start + i * duration),
+        endsAt: new Date(start + (i + 1) * duration),
+      })),
+    );
+  });
+}
+
 export async function addSessions(
   tenant: StoreTenant,
   eventId: string,

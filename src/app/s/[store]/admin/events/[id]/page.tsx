@@ -7,6 +7,7 @@ import { EventFields } from "@/components/event-fields";
 import {
   ActionForm,
   CheckField,
+  FieldNote,
   SubmitButton,
   TextArea,
 } from "@/components/form";
@@ -31,6 +32,7 @@ import { today, toLocalInput } from "@/lib/time";
 import { id as idSchema } from "@/lib/validation";
 import type { ShopifyVariant } from "@/shopify/client";
 import {
+  addAppointmentsAction,
   addSessionAction,
   cancelEventAction,
   cancelSessionAction,
@@ -477,6 +479,66 @@ function Sessions({
           <ul className="-mx-1 mt-2 grid max-h-160 gap-3 overflow-y-auto p-1">
             {past.toReversed().map(row)}
           </ul>
+        </details>
+      )}
+      {!locked && (
+        <details className="panel mt-3 p-4">
+          <summary className="cursor-pointer font-semibold">
+            Add appointment slots
+          </summary>
+          <ActionForm
+            action={addAppointmentsAction.bind(null, store.slug, event.id)}
+            className="mt-4 grid gap-4"
+          >
+            <p className="text-sm">
+              Each slot is a separate session for one person. Slots run back to
+              back and use the event price.
+            </p>
+            <label>
+              First start ({store.timezone})
+              <input
+                className="field"
+                name="startsAt"
+                type="datetime-local"
+                required
+              />
+              <FieldNote name="startsAt" />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label>
+                Minutes per slot
+                <input
+                  className="field"
+                  type="number"
+                  name="duration"
+                  min="5"
+                  max="20160"
+                  defaultValue="30"
+                  required
+                />
+                <FieldNote name="duration" />
+              </label>
+              <label>
+                Slots (1–48)
+                <input
+                  className="field"
+                  type="number"
+                  name="slots"
+                  min="1"
+                  max="48"
+                  defaultValue="4"
+                  required
+                />
+                <FieldNote name="slots" />
+              </label>
+            </div>
+            <SubmitButton
+              className="btn btn-small justify-self-start"
+              pending="Adding…"
+            >
+              Add slots
+            </SubmitButton>
+          </ActionForm>
         </details>
       )}
       {!locked && (

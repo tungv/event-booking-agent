@@ -91,6 +91,10 @@ export const newSessionForm = (timeZone: string) =>
     message: "Pick a time in the future.",
   });
 
+export const appointmentForm = z.object({
+  slots: z.coerce.number().int().min(1).max(48),
+});
+
 const repeat = z.enum(
   Object.keys(repeats) as Repeat[],
   "Pick how often it repeats.",

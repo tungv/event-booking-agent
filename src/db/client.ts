@@ -46,8 +46,9 @@ export function withTenant<T>(tenant: Tenant, run: (tx: Tx) => Promise<T>) {
 }
 
 /**
- * The way to reach it for the daily job, which works for all stores and for
- * nobody in particular. Its role can only add sessions to series without an end.
+ * The way to reach it for the daily jobs that work for all stores and for nobody
+ * in particular. Their role can only add sessions to series without an end, and
+ * delete chats that nobody wrote in for a long time.
  */
 export function withScheduler<T>(run: (tx: Tx) => Promise<T>) {
   return inRole("app_scheduler", { storeId: null, userId: null }, run);

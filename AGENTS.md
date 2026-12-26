@@ -19,7 +19,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 ## This project
 
 - Read README.md first. It explains the tenant and authorization model.
-- Query only through `withTenant` in `src/db/client.ts`, `withScheduler` in the daily job, or `withPayments` for the Shopify webhook and the payments job. Never export the Drizzle instance or connect some other way: Neon's default role bypasses row-level security.
+- Query only through `withTenant` in `src/db/client.ts`, `withScheduler` in the daily jobs for series and old chats, or `withPayments` for the Shopify webhook and the payments job. Never export the Drizzle instance or connect some other way: Neon's default role bypasses row-level security.
 - In a server action, take the store from `requireStaff(slug)` or `requireAccount(slug)`. Bound arguments are untrusted.
 - Rules about who may change what belong in Postgres. Add a migration with `bun run db:generate` (or `--custom` for triggers), then a test in `tests/authorization.test.ts`.
 - Vercel migrates before each build, while the old version is still live: add first, and remove in a later deployment. Don't run `bun run db:migrate` for a migration that isn't merged, because `.env.local` points at production. Tests migrate their own database.

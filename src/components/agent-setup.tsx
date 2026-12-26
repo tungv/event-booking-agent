@@ -4,10 +4,12 @@ import { useState } from "react";
 import { CopyEndpoint } from "@/components/copy-endpoint";
 
 export function AgentSetup({
+  openai,
   slug,
   personal,
   management,
 }: {
+  openai: boolean;
   slug: string;
   personal: string;
   management: string | null;
@@ -59,6 +61,7 @@ export function AgentSetup({
         </p>
       )}
       <SetupActions
+        openai={openai}
         key={url}
         url={url}
         name={`doorlist-${slug}${owner ? "" : "-bookings"}`}
@@ -69,53 +72,71 @@ export function AgentSetup({
 }
 
 function SetupActions({
+  openai,
   url,
   name,
   owner,
 }: {
+  openai: boolean;
   url: string;
   name: string;
   owner: boolean;
 }) {
   const [message, setMessage] = useState("");
   const [manual, setManual] = useState(false);
-  const command = `claude mcp add --transport http --scope user ${name} ${url} && claude mcp login ${name}`;
+  const app = openai ? "ChatGPT" : "Claude";
+  const cli = openai ? "Codex" : "Claude Code";
+  const destination = openai
+    ? "https://chatgpt.com/#settings/Connectors"
+    : "https://claude.ai/customize/connectors";
+  const command = openai
+    ? `codex mcp add ${name} --url ${url}`
+    : `claude mcp add --transport http --scope user ${name} ${url} && claude mcp login ${name}`;
   async function connect() {
     try {
       await navigator.clipboard.writeText(url);
     } catch {
       setManual(true);
-      setMessage("Copy the server URL below, then open Claude.");
+      setMessage(`Copy the server URL below, then open ${app}.`);
       return;
     }
-    setMessage(
-      "Server URL copied. Paste it into Claude’s custom connector form.",
-    );
-    window.open(
-      "https://claude.ai/customize/connectors",
-      "_blank",
-      "noopener,noreferrer",
-    );
+    setMessage(`Server URL copied. Paste it into ${app}.`);
+    window.open(destination, "_blank", "noopener,noreferrer");
   }
   return (
     <>
       <section className="panel mt-6 p-5 sm:p-6">
-        <h2 className="font-display text-xl font-semibold">Claude</h2>
-        <p className="mt-1 text-sm text-soft">Web, Desktop and Cowork</p>
+        <h2 className="font-display text-xl font-semibold">{app}</h2>
+        <p className="mt-1 text-sm text-soft">
+          {openai ? "ChatGPT on the web" : "Web, Desktop and Cowork"}
+        </p>
         <ol className="my-4 list-decimal space-y-2 pl-5">
           <li>
-            Open Claude with the button below. It copies the{" "}
+            Open {app} with the button below. It copies the{" "}
             {owner ? "owner" : "personal bookings"} URL.
           </li>
           <li>
-            Choose <strong>+ Add → Add custom connector</strong> and paste.
+            {openai ? (
+              <>
+                In <strong>Settings → Apps → Create</strong>, name the app
+                Doorlist and paste the MCP server URL.
+              </>
+            ) : (
+              <>
+                Choose <strong>+ Add → Add custom connector</strong>, paste the
+                URL and select <strong>Continue</strong>.
+              </>
+            )}
           </li>
           <li>
-            Continue with OAuth, then sign in to Doorlist and review access.
+            Choose OAuth{!openai && " and Automatic registration (DCR)"}.{" "}
+            {openai ? "Create the app" : "Add the connector"}, select Connect
+            and sign in with your own Doorlist account. Review the store and
+            permissions before allowing access.
           </li>
         </ol>
         <button type="button" className="btn btn-primary" onClick={connect}>
-          Copy URL and open Claude ↗
+          Copy URL and open {app} ↗
         </button>
         <output className="mt-2 block text-sm text-soft empty:hidden">
           {message}
@@ -123,23 +144,43 @@ function SetupActions({
         {message && (
           <a
             className="link text-sm"
-            href="https://claude.ai/customize/connectors"
+            href={destination}
             target="_blank"
             rel="noreferrer"
           >
-            Open Claude connectors ↗
+            Open {app} settings ↗
           </a>
         )}
+        <p className="mt-4 text-sm text-soft">
+          {openai
+            ? "If Create is missing, check developer mode and your workspace’s app permissions."
+            : "On Team or Enterprise, an administrator may need to add Doorlist first. Each person then connects their own account."}{" "}
+          <a
+            className="link"
+            href={
+              openai
+                ? "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"
+                : "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp"
+            }
+            target="_blank"
+            rel="noreferrer"
+          >
+            Setup help ↗
+          </a>
+        </p>
         {manual && <CopyEndpoint url={url} label="server URL" />}
       </section>
       <details className="panel mt-4 p-5">
-        <summary className="cursor-pointer font-semibold">Claude Code</summary>
+        <summary className="cursor-pointer font-semibold">{cli}</summary>
         <p className="mt-3 text-soft">
-          Run this in your terminal to add Doorlist across your projects and
-          sign in. If already installed, run{" "}
-          <code className="break-all">claude mcp login {name}</code>.
+          Run this command in your terminal and follow the browser prompts. To
+          sign in again, run{" "}
+          <code className="break-all">
+            {openai ? "codex" : "claude"} mcp login {name}
+          </code>
+          .
         </p>
-        <CopyEndpoint url={command} label="Claude Code command" command />
+        <CopyEndpoint url={command} label={`${cli} command`} command />
       </details>
       <details className="panel mt-4 p-5">
         <summary className="cursor-pointer font-semibold">

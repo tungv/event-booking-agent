@@ -1,7 +1,7 @@
 name: Clean up closed PR previews
 
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions:
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Run only this base-branch script. Never check out or execute PR code.
+      # Run only this inline script. Never check out or execute PR code.
       - name: Remove this branch's Vercel previews
         shell: python
         env:

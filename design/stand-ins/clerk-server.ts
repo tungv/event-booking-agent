@@ -68,3 +68,29 @@ export function clerkMiddleware(
     return (await handler(async () => session, request)) ?? NextResponse.next();
   };
 }
+
+// Disposable design identities only. Bind each simulated grant to its own URL.
+export async function clerkClient() {
+  return {
+    async authenticateRequest(
+      request: Request,
+      { audience }: { audience: string },
+    ) {
+      const header = request.headers.get("authorization");
+      const userId = ["owner", "customer", "newcomer"].find(
+        (person) =>
+          header === `Bearer design-${person}-${new URL(audience).pathname}`,
+      );
+      return { toAuth: () => ({ userId }) };
+    },
+    users: {
+      async getUser(id: string) {
+        return {
+          fullName: id,
+          username: id,
+          primaryEmailAddress: { emailAddress: `${id}@example.test` },
+        };
+      },
+    },
+  };
+}

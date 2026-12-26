@@ -403,3 +403,28 @@ This compares versions before they ship. It doesn't split real customers between
 - Images go through a server action, so an upload is limited to 4 MB.
 - An open chat doesn't notice that it went on in another window until it's reloaded, or until someone tries to answer a card that's already answered.
 - Traces are kept forever, with what customers and staff wrote. Decide how long you need them before real people use this.
+
+## Connect a personal agent over MCP
+
+### OAuth with Clerk
+
+Open `/api/mcp/<store-slug>/connect` to find the server URLs. Add one as a Streamable HTTP server in an OAuth-capable client, then sign in and approve access in the browser. The client handles the tokens.
+
+- `/api/mcp/<store-slug>/bookings` allows personal reservations only, even for owners. Connecting creates a customer account if needed.
+- `/api/mcp/<store-slug>/owner` also allows managing events. Doorlist checks the current owner role on each request.
+
+For deployment, set `MCP_PUBLIC_ORIGIN` to the public HTTPS origin of Doorlist and `MCP_CLERK_ISSUER` to the Clerk instance’s Frontend API origin. Use the same instance as the app’s Clerk keys. In Clerk, enable OAuth with audience claims and client registration (CIMD or dynamic registration). [Register each exact server URL](https://clerk.com/docs/guides/ai/mcp/register-with-cli) for each store, with distinct consent labels for bookings and owner access. Use the Clerk dashboard for localhost. The server advertises the issuer via protected resource metadata and verifies the audience against the configured URL. A client must send that resource during authorization. OAuth needs no manual token secret.
+
+### Consent screen
+
+In Clerk Dashboard → Configure → Paths, set the OAuth consent page to `/oauth-consent` after deploying the route. Development uses the fallback development host. In production use the full HTTPS URL. Keep consent enabled on the OAuth applications. The page shows Doorlist permissions for the exact requested store URL alongside Clerk’s client identity, profile scopes, warnings and approval controls. Check both URLs with a fresh grant after changing paths.
+
+### Anonymous browsing and optional manual tokens
+
+Use a Streamable HTTP client at `https://<host>/api/mcp/<store-slug>`. Without credentials it can list public events and live seat counts. This endpoint is separate from the developer-only trace server.
+
+1. Set a private server environment variable `MCP_TOKEN_SECRET` (generate it with `openssl rand -hex 32`) and restart the app. Use different secrets for development and production.
+2. Open `/api/mcp/<store-slug>/connect` in a browser and sign in. Choose booking access to list, create, change or cancel your own reservations. Owners can choose owner access to also list drafts, create draft or published events, add sessions and cancel events.
+3. Copy the endpoint and Authorization header into your client's secure connection settings. Keep the token out of prompts, URLs and source control. Reconnect after changing credentials to refresh the tool list.
+
+Manual tokens expire after 24 hours. Membership and owner privileges are checked on each request. Signing out does not revoke a token. Rotating the secret invalidates all tokens. Use HTTPS outside localhost. Use a client that prompts before writes. The required `confirmed` field is an agent assertion, not independent proof of consent. Complete Shopify payments through the returned checkout link or booking page before the deadline.

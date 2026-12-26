@@ -102,3 +102,31 @@ export function SignIn() {
 }
 
 export const SignUp = SignIn;
+
+export function OAuthConsent() {
+  return (
+    <section className="w-full max-w-sm rounded-2xl bg-card p-7 shadow-sm">
+      <h2 className="text-center text-xl font-semibold">Example agent</h2>
+      <p className="my-5 text-soft">
+        Clerk shows the requesting app, account and profile permissions here.
+        Consent is disabled in design mode.
+      </p>
+      <div className="flex gap-3">
+        <button
+          type="button"
+          disabled
+          className="flex-1 rounded-lg border border-line p-2"
+        >
+          Deny
+        </button>
+        <button
+          type="button"
+          disabled
+          className="flex-1 rounded-lg bg-curtain p-2 text-white"
+        >
+          Allow
+        </button>
+      </div>
+    </section>
+  );
+}

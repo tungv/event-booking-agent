@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { AdminTabs } from "@/components/admin-tabs";
 import { ConfirmForm } from "@/components/confirm-form";
 import { EventFields } from "@/components/event-fields";
 import {
@@ -97,40 +98,43 @@ async function EditEvent({ params, searchParams }: Props) {
           </p>
         )}
 
-      <div className="grid gap-x-8 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <section aria-labelledby="details">
-          <h2 id="details" className="font-display text-xl font-semibold">
-            Details
-          </h2>
-          <div className="panel mt-4 p-6">
-            {cancelled ? (
-              <p className="text-soft">
-                This event is cancelled, so it can’t be edited any more.
-              </p>
-            ) : (
-              <ActionForm
-                action={updateEventAction.bind(null, slug, event.id)}
-                className="grid gap-5"
-              >
-                <EventFields
-                  currency={store.currency}
-                  hosts={hosts}
-                  soldInShopify={event.shopifyVariantId !== null}
-                  event={{
-                    ...event,
-                    price: toMajor(event.priceMinor, store.currency),
-                    hostIds: event.hosts.map(({ hostId }) => hostId),
-                    booked: event.sessions.some((s) => s.seatsTaken > 0),
-                  }}
-                />
-                <SubmitButton pending="Saving…">Save event</SubmitButton>
-              </ActionForm>
-            )}
-          </div>
-        </section>
-
-        <div className="grid content-start gap-10">
-          {connection && (
+      <AdminTabs
+        label="Event settings"
+        initial={connection && q !== undefined ? "Shopify" : undefined}
+        panels={{
+          Details: (
+            <section aria-labelledby="details">
+              <h2 id="details" className="font-display text-xl font-semibold">
+                Details
+              </h2>
+              <div className="panel mt-4 p-6">
+                {cancelled ? (
+                  <p className="text-soft">
+                    This event is cancelled, so it can’t be edited any more.
+                  </p>
+                ) : (
+                  <ActionForm
+                    action={updateEventAction.bind(null, slug, event.id)}
+                    className="grid gap-5"
+                  >
+                    <EventFields
+                      currency={store.currency}
+                      hosts={hosts}
+                      soldInShopify={event.shopifyVariantId !== null}
+                      event={{
+                        ...event,
+                        price: toMajor(event.priceMinor, store.currency),
+                        hostIds: event.hosts.map(({ hostId }) => hostId),
+                        booked: event.sessions.some((s) => s.seatsTaken > 0),
+                      }}
+                    />
+                    <SubmitButton pending="Saving…">Save event</SubmitButton>
+                  </ActionForm>
+                )}
+              </div>
+            </section>
+          ),
+          Shopify: connection && (
             <ShopifyProduct
               slug={slug}
               tenant={tenant}
@@ -138,48 +142,51 @@ async function EditEvent({ params, searchParams }: Props) {
               connection={connection}
               query={typeof q === "string" ? q.trim().slice(0, 100) : ""}
             />
-          )}
-          <Sessions event={event} store={store} locked={cancelled} />
-          <Media event={event} slug={slug} />
-          <section aria-labelledby="end">
-            <h2 id="end" className="font-display text-xl font-semibold">
-              Cancel or delete
-            </h2>
-            <p className="mt-1 text-soft">
-              Cancelling closes every open booking and queues refunds for the
-              paid ones. An event can only be deleted if nobody ever booked it.
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {!cancelled && (
+          ),
+          Sessions: <Sessions event={event} store={store} locked={cancelled} />,
+          Images: <Media event={event} slug={slug} />,
+          "Cancel or delete": (
+            <section aria-labelledby="end">
+              <h2 id="end" className="font-display text-xl font-semibold">
+                Cancel or delete
+              </h2>
+              <p className="mt-1 text-soft">
+                Cancelling closes every open booking and queues refunds for the
+                paid ones. An event can only be deleted if nobody ever booked
+                it.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {!cancelled && (
+                  <ConfirmForm
+                    action={cancelEventAction.bind(null, slug, event.id)}
+                    trigger="Cancel event"
+                    title={`Cancel ${event.title}?`}
+                    description="Every open booking is cancelled too. This can’t be undone."
+                    confirm="Cancel the event"
+                    dismiss="Keep the event"
+                  >
+                    <TextArea
+                      name="reason"
+                      label="Reason"
+                      hint="Shown on every cancelled booking."
+                      maxLength={300}
+                      rows={2}
+                    />
+                  </ConfirmForm>
+                )}
                 <ConfirmForm
-                  action={cancelEventAction.bind(null, slug, event.id)}
-                  trigger="Cancel event"
-                  title={`Cancel ${event.title}?`}
-                  description="Every open booking is cancelled too. This can’t be undone."
-                  confirm="Cancel the event"
+                  action={deleteEventAction.bind(null, slug, event.id)}
+                  trigger="Delete event"
+                  title={`Delete ${event.title}?`}
+                  description="Its sessions and images are deleted as well. This can’t be undone."
+                  confirm="Delete the event"
                   dismiss="Keep the event"
-                >
-                  <TextArea
-                    name="reason"
-                    label="Reason"
-                    hint="Shown on every cancelled booking."
-                    maxLength={300}
-                    rows={2}
-                  />
-                </ConfirmForm>
-              )}
-              <ConfirmForm
-                action={deleteEventAction.bind(null, slug, event.id)}
-                trigger="Delete event"
-                title={`Delete ${event.title}?`}
-                description="Its sessions and images are deleted as well. This can’t be undone."
-                confirm="Delete the event"
-                dismiss="Keep the event"
-              />
-            </div>
-          </section>
-        </div>
-      </div>
+                />
+              </div>
+            </section>
+          ),
+        }}
+      />
     </div>
   );
 }

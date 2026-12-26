@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { AdminTabs } from "@/components/admin-tabs";
 import { ConfirmForm } from "@/components/confirm-form";
 import {
   ActionForm,
@@ -71,64 +72,73 @@ async function Hosts({ params }: Pick<Props, "params">) {
   const { tenant } = await requireStaff(slug);
   const hosts = await listHosts(tenant);
   return (
-    <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_22rem]">
-      <ul className="grid content-start gap-3">
-        {hosts.length === 0 && (
-          <li className="panel p-6 text-soft">
-            Nobody yet. Add your first host.
-          </li>
-        )}
-        {hosts.map((host) => (
-          <li key={host.id} className="panel">
-            <details>
-              <summary className="flex flex-wrap items-baseline gap-x-3 px-5 py-4">
-                <span className="font-medium">{host.name}</span>
-                <span className="mr-auto text-sm text-soft">{host.title}</span>
-                <span className="text-sm text-soft">
-                  {host.events} {host.events === 1 ? "event" : "events"}
-                </span>
-              </summary>
-              <div className="grid gap-4 border-t border-line p-5">
-                <ActionForm
-                  action={updateHostAction.bind(null, slug, host.id)}
-                  className="grid gap-4"
-                >
-                  <HostFields host={host} />
-                  <SubmitButton
-                    className="btn btn-small justify-self-start"
-                    pending="Saving…"
-                  >
-                    Save host
-                  </SubmitButton>
-                </ActionForm>
-                <div>
-                  <ConfirmForm
-                    small
-                    action={deleteHostAction.bind(null, slug, host.id)}
-                    trigger="Remove host"
-                    title={`Remove ${host.name}?`}
-                    description={
-                      host.events > 0
-                        ? `They’ll be taken off ${host.events} ${host.events === 1 ? "event" : "events"}.`
-                        : "They aren’t assigned to any event."
-                    }
-                    confirm="Remove"
-                    dismiss="Keep"
-                  />
-                </div>
-              </div>
-            </details>
-          </li>
-        ))}
-      </ul>
-      <ActionForm
-        action={createHostAction.bind(null, slug)}
-        className="panel grid content-start gap-4 self-start p-5"
-      >
-        <h2 className="font-display text-lg font-semibold">Add a host</h2>
-        <HostFields />
-        <SubmitButton pending="Adding…">Add host</SubmitButton>
-      </ActionForm>
-    </div>
+    <AdminTabs
+      label="Hosts"
+      panels={{
+        Hosts: (
+          <ul className="grid content-start gap-3">
+            {hosts.length === 0 && (
+              <li className="panel p-6 text-soft">
+                Nobody yet. Add your first host.
+              </li>
+            )}
+            {hosts.map((host) => (
+              <li key={host.id} className="panel">
+                <details>
+                  <summary className="flex flex-wrap items-baseline gap-x-3 px-5 py-4">
+                    <span className="font-medium">{host.name}</span>
+                    <span className="mr-auto text-sm text-soft">
+                      {host.title}
+                    </span>
+                    <span className="text-sm text-soft">
+                      {host.events} {host.events === 1 ? "event" : "events"}
+                    </span>
+                  </summary>
+                  <div className="grid gap-4 border-t border-line p-5">
+                    <ActionForm
+                      action={updateHostAction.bind(null, slug, host.id)}
+                      className="grid gap-4"
+                    >
+                      <HostFields host={host} />
+                      <SubmitButton
+                        className="btn btn-small justify-self-start"
+                        pending="Saving…"
+                      >
+                        Save host
+                      </SubmitButton>
+                    </ActionForm>
+                    <div>
+                      <ConfirmForm
+                        small
+                        action={deleteHostAction.bind(null, slug, host.id)}
+                        trigger="Remove host"
+                        title={`Remove ${host.name}?`}
+                        description={
+                          host.events > 0
+                            ? `They’ll be taken off ${host.events} ${host.events === 1 ? "event" : "events"}.`
+                            : "They aren’t assigned to any event."
+                        }
+                        confirm="Remove"
+                        dismiss="Keep"
+                      />
+                    </div>
+                  </div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        ),
+        "Add a host": (
+          <ActionForm
+            action={createHostAction.bind(null, slug)}
+            className="panel grid content-start gap-4 self-start p-5"
+          >
+            <h2 className="font-display text-lg font-semibold">Add a host</h2>
+            <HostFields />
+            <SubmitButton pending="Adding…">Add host</SubmitButton>
+          </ActionForm>
+        ),
+      }}
+    />
   );
 }

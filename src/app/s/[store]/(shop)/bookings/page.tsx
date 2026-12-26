@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { AgentLink } from "@/components/agent-link";
 import { Blocks } from "@/components/skeleton";
 import { BookingBadges } from "@/components/status";
 import { type Booking, listMyBookings } from "@/data/bookings";
@@ -16,9 +17,14 @@ export const metadata: Metadata = { title: "My bookings" };
 export default function BookingsPage({ params }: Props) {
   return (
     <>
-      <h1 className="font-display text-4xl font-bold tracking-tight">
-        My bookings
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-4xl font-bold tracking-tight">
+          My bookings
+        </h1>
+        <Suspense>
+          <AgentLink params={params} />
+        </Suspense>
+      </div>
       <div className="mt-8">
         <Suspense fallback={<Blocks count={3} height="h-24" />}>
           <Bookings params={params} />

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { AgentLink } from "@/components/agent-link";
 import { Blocks } from "@/components/skeleton";
 import { SeatsLeft } from "@/components/status";
 import { countBookings } from "@/data/bookings";
@@ -12,9 +13,14 @@ type Props = PageProps<"/s/[store]/admin">;
 export default function OverviewPage({ params }: Props) {
   return (
     <>
-      <h1 className="font-display text-3xl font-bold tracking-tight">
-        Overview
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-3xl font-bold tracking-tight">
+          Overview
+        </h1>
+        <Suspense>
+          <AgentLink params={params} admin />
+        </Suspense>
+      </div>
       <div className="mt-6">
         <Suspense fallback={<Blocks count={2} height="h-32" />}>
           <Overview params={params} />

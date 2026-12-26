@@ -119,7 +119,7 @@ One Clerk user can have an account in many stores. Each is a separate row in `st
 
 The proxy only sees the URL. The store a server action works on is one of its arguments, so the owner of store A could pass the proxy and name store B. Server actions look the role up again, and so does Postgres.
 
-`withTenant` is the only way to query for a person. The daily job for series has `withScheduler`, and Shopify's webhook and the payments job have `withPayments`. `withTenant` opens a transaction, switches to a role that can't bypass row-level security, and tells Postgres who is asking and in which store. It never says what they may do: policies look the role up themselves. The switch matters because Neon's default role ignores row-level security.
+`withTenant` is the only way to query for a person. The daily jobs for series and old chats have `withScheduler`, and Shopify's webhook and the payments job have `withPayments`. `withTenant` opens a transaction, switches to a role that can't bypass row-level security, and tells Postgres who is asking and in which store. It never says what they may do: policies look the role up themselves. The switch matters because Neon's default role ignores row-level security.
 
 Policies decide which rows someone can touch. Triggers decide which changes they can make: a customer can cancel a booking, but not confirm it or mark it as paid. A `CHECK` constraint on the seat count makes overselling impossible.
 
@@ -137,7 +137,7 @@ An upcoming session is always where its series says, unless it was cancelled or 
 
 **A series can go on without an end** (`endless`). It then has the sessions of the next 3 months, and those are the ones customers can book. Every day, Vercel calls [/api/extend-series](src/app/api/extend-series/route.ts), which adds what's missing by then ([src/data/endless-series.ts](src/data/endless-series.ts)). Cancelling a session with the later ones ends the series too, or they would come back.
 
-Nobody is signed in when that runs. So it has a database role of its own, `app_scheduler`, which can only add upcoming sessions to series without an end (`withScheduler` in [src/db/client.ts](src/db/client.ts)).
+Nobody is signed in when that runs. So it has a database role of its own, `app_scheduler`. That can only add upcoming sessions to series without an end, and delete [old chats](#saved-chats) (`withScheduler` in [src/db/client.ts](src/db/client.ts)).
 
 Whoever changes the sessions of an event locks the event first (`takeSession`), as every new booking does. That's what keeps them from waiting for each other forever.
 
@@ -200,7 +200,7 @@ The owner of each store does this for their own shop. The store's Shopify page h
 3. Give it the scopes `write_draft_orders`, `read_orders`, `write_orders` and `read_products`.
 4. On the store's Shopify page, enter the shop's address and the app's client ID and client secret, and approve the app. Use the domain in step 2: Doorlist subscribes to the shop's webhooks at the address it was connected from.
 
-The deployment itself needs no Shopify settings. `CRON_SECRET` has to be set, as for the other daily job. It guards `/api/settle-payments` too.
+The deployment itself needs no Shopify settings. `CRON_SECRET` has to be set, as for the other daily jobs. It guards `/api/settle-payments` too.
 
 To replace the client secret, make a new one in Shopify, enter it here and connect again, and only then revoke the old one. After replacing the app, uninstall the old one from the shop, or it keeps sending webhooks that are refused.
 
@@ -246,7 +246,7 @@ So a migration runs on a copy of the real data in the preview, and on production
 
 **One database on main.** Neon copies all of main's databases into a preview's branch, and may connect the preview to the wrong one. So don't create a second one on main. The tests have a branch called `tests`, with only `doorlist_test` on it. To make it again: create a branch from main that's never deleted, drop `neondb` on it, create `doorlist_test`, and save its connection string in Vercel as `TEST_DATABASE_URL` for Development.
 
-**The daily jobs** in `crons` only run in production. They need `CRON_SECRET` there, a long random text that Vercel sends along. Without it they fail: series without an end get no new dates, and unpaid bookings in Shopify are only released when someone wants their seats. Vercel shows that under Cron Jobs.
+**The daily jobs** in `crons` only run in production. They need `CRON_SECRET` there, a long random text that Vercel sends along. Without it they fail: series without an end get no new dates, unpaid bookings in Shopify are only released when someone wants their seats, and old chats are never deleted. Vercel shows that under Cron Jobs.
 
 When you add a migration:
 
@@ -300,6 +300,8 @@ A chat is still there after a reload, on another device, or a week later. Everyo
 - **After 80 messages**, or a change to a tool that its old calls don't fit, a chat can't go on and they have to start over.
 
 **Only the person in it can read a chat.** It has their name, their notes and their links to pay, and Postgres keeps everyone else out, the owner too. Owners read the trace, where those were taken out. Someone who is no longer staff can't read what they asked as staff.
+
+**It's deleted 90 days after the last message** in it. Every day, Vercel calls [/api/forget-chats](src/app/api/forget-chats/route.ts), so it can take a day longer. Postgres checks the 90 days itself: the job's role can't delete a newer chat, or read what any of them say. To change how long it is, change `daysChatsAreKept` in [src/db/schema.ts](src/db/schema.ts) and run `bun run db:generate`. The trace stays.
 
 ### Traces
 
@@ -400,4 +402,4 @@ This compares versions before they ship. It doesn't split real customers between
 - When a customer cancels a booking at the moment staff cancel its session, one of them can be refused and has to try again.
 - Images go through a server action, so an upload is limited to 4 MB.
 - An open chat doesn't notice that it went on in another window until it's reloaded, or until someone tries to answer a card that's already answered.
-- Traces are kept forever, with what customers and staff wrote, and chats until someone starts over. Decide how long you need them before real people use this.
+- Traces are kept forever, with what customers and staff wrote. Decide how long you need them before real people use this.

@@ -33,8 +33,9 @@ import {
 
 // Created in 0000_authorization.sql. It cannot log in and cannot bypass RLS.
 export const appUser = pgRole("app_user").existing();
-// Created in 0010_scheduler_role.sql, for the daily job. It can add sessions to
-// series without an end, and nothing else.
+// Created in 0010_scheduler_role.sql, for the daily jobs that work for all stores.
+// It can add sessions to series without an end and delete old chats, and nothing
+// else.
 export const appScheduler = pgRole("app_scheduler").existing();
 // Created in 0015_payments_role.sql, for what Shopify tells about payments. What
 // it may do to a booking is in 0020_refunds_after_cancelling.sql.
@@ -827,6 +828,9 @@ const inOwnChat = sql`exists (
     and (c.agent = 'support' or ${isStaff})
 )`;
 
+/** How long a chat is kept after its last message. Changing it takes a migration. */
+export const daysChatsAreKept = 90;
+
 /**
  * The chats themselves, so that they're still there after a reload. The traces
  * can't stand in for them: what's private was taken out of those. It wasn't here,
@@ -861,6 +865,23 @@ export const agentMessages = pgTable(
       to: appUser,
       using: sql`${inStore} and ${inOwnChat}`,
       withCheck: sql`${inStore} and ${inOwnChat}`,
+    }),
+    // For the job that deletes old chats. It sees when something was said and in
+    // which chat, but has no right to the other columns.
+    pgPolicy("agent_messages_scheduler_age", {
+      for: "select",
+      to: appScheduler,
+      using: sql`true`,
+    }),
+    // By the last message, so a chat never loses only its beginning.
+    pgPolicy("agent_messages_scheduler_forget", {
+      for: "delete",
+      to: appScheduler,
+      using: sql`not exists (
+  select 1 from agent_messages later
+  where later.conversation_id = agent_messages.conversation_id
+    and later.saved_at >= now() - interval '${sql.raw(String(daysChatsAreKept))} days'
+)`,
     }),
   ],
 );

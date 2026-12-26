@@ -169,6 +169,20 @@
       "when": 1798179872691,
       "tag": "0023_shopify_app_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798260342319,
+      "tag": "0024_agent_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798260342482,
+      "tag": "0025_agent_message_rules",
+      "breakpoints": true
     }
   ]
 }

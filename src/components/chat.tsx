@@ -2,6 +2,15 @@
 
 import { useChat } from "@ai-sdk/react";
 import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@ui-sdk/react/alert-dialog";
+import {
   Drawer,
   DrawerBackdrop,
   DrawerClose,
@@ -27,6 +36,14 @@ import {
 } from "react";
 import { tooBusy } from "@/agent/busy";
 import { asChange } from "@/agent/change";
+import type { RestoredChat } from "@/agent/chat";
+import {
+  isCutOff,
+  longestMessage,
+  outcomeOf,
+  type Problem,
+  toRequest,
+} from "@/lib/chat";
 
 /** The button in the corner of the page that opens a chat. */
 export function ChatTrigger({ children }: { children: ReactNode }) {
@@ -51,11 +68,17 @@ export function ChatSheet({
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  // Most people never open it, so it isn't loaded with every page.
+  const [wasOpened, setWasOpened] = useState(false);
+  function change(next: boolean) {
+    setOpen(next);
+    if (next) setWasOpened(true);
+  }
   return (
-    <Drawer side="end" open={open} onOpenChange={setOpen}>
+    <Drawer side="end" open={open} onOpenChange={change}>
       {trigger}
       <DrawerBackdrop className="bg-ink/40" />
-      {/* Stays mounted, so closing the sheet doesn't lose the conversation. */}
+      {/* Stays mounted, so closing the sheet doesn't interrupt an answer. */}
       <DrawerContent keepMounted className="chat-sheet">
         <div className="flex items-start gap-4 border-b border-line px-5 py-4">
           <div className="mr-auto">
@@ -68,7 +91,7 @@ export function ChatSheet({
           </div>
           <DrawerClose className="btn btn-small">Close</DrawerClose>
         </div>
-        {children(() => setOpen(false))}
+        {wasOpened && children(() => setOpen(false))}
       </DrawerContent>
     </Drawer>
   );
@@ -81,31 +104,96 @@ export type Answer = (
   reason?: string,
 ) => void;
 
-export function Conversation<Message extends UIMessage>({
-  api,
-  greeting,
-  suggestions,
-  failure,
-  writes,
-  revisable = false,
-  renderPart,
-}: {
+type ConversationProps<Message extends UIMessage> = {
   api: string;
   greeting: string;
   suggestions: string[];
   failure: string;
-  /** Tools that change what the page behind the chat may be showing. */
-  writes: Message["parts"][number]["type"][];
+  /** Said when nobody knows whether what they confirmed was done. */
+  unsure: string;
   /** Lets people answer a card with a message, to have something changed. */
   revisable?: boolean;
   /** Everything but text. */
   renderPart: (part: Message["parts"][number], answer: Answer) => ReactNode;
+};
+
+/** The chat with an assistant, from where they left it. */
+export function Conversation<Message extends UIMessage>(
+  props: ConversationProps<Message>,
+) {
+  const { api } = props;
+  const [chat, setChat] = useState<RestoredChat | "loading" | "failed">(
+    "loading",
+  );
+  const [attempt, setAttempt] = useState(0);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loads it once more for each attempt
+  useEffect(() => {
+    const left = new AbortController();
+    fetch(api, { signal: left.signal, cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`It answered ${response.status}.`);
+        setChat(await response.json());
+      })
+      .catch(() => {
+        if (!left.signal.aborted) setChat("failed");
+      });
+    return () => left.abort();
+  }, [api, attempt]);
+
+  function load() {
+    setChat("loading");
+    setAttempt((count) => count + 1);
+  }
+
+  if (chat === "loading") {
+    return <p className="p-5 text-soft">Opening your chat…</p>;
+  }
+  if (chat === "failed") {
+    return (
+      <div role="alert" className="grid justify-items-start gap-2 p-5">
+        <p>Your chat couldn’t be opened.</p>
+        <button type="button" className="btn btn-small" onClick={load}>
+          Try again
+        </button>
+      </div>
+    );
+  }
+  return (
+    <OpenConversation<Message>
+      // Another chat, or a newer state of the same one.
+      key={`${api} ${attempt}`}
+      {...props}
+      restored={chat}
+      onReload={load}
+    />
+  );
+}
+
+function OpenConversation<Message extends UIMessage>({
+  api,
+  greeting,
+  suggestions,
+  failure,
+  unsure,
+  revisable = false,
+  renderPart,
+  restored,
+  onReload,
+}: ConversationProps<Message> & {
+  restored: RestoredChat;
+  /** Shows what the server has. */
+  onReload: () => void;
 }) {
   const router = useRouter();
   const [input, setInput] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const [transport] = useState(
-    () => new DefaultChatTransport<Message>({ api }),
+    () =>
+      new DefaultChatTransport<Message>({
+        api,
+        prepareSendMessagesRequest: toRequest,
+      }),
   );
   const {
     messages,
@@ -115,29 +203,23 @@ export function Conversation<Message extends UIMessage>({
     error,
     regenerate,
   } = useChat<Message>({
+    id: restored.id,
+    messages: restored.messages as Message[],
     transport,
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onFinish: ({ message }) => {
-      if (hasChanged(message)) router.refresh();
+      // The page behind may be showing what was changed.
+      if (outcomeOf(message) !== "nothing") router.refresh();
     },
   });
-
-  /** Whether something was saved, which the page behind may be showing. */
-  function hasChanged(message?: Message) {
-    return message?.parts.some(
-      (part) =>
-        writes.includes(part.type) &&
-        isToolUIPart(part) &&
-        part.state === "output-available" &&
-        !(part.output as { error?: string }).error,
-    );
-  }
 
   const busy = status === "submitted" || status === "streaming";
   const cards = (messages.at(-1)?.parts ?? [])
     .filter(isToolUIPart)
     .filter((part) => part.state === "approval-requested");
-  const blocked = busy || (cards.length > 0 && !revisable);
+  const problem = error && problemIn(error);
+  const blocked =
+    busy || problem !== undefined || (cards.length > 0 && !revisable);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when they change
   useEffect(() => {
@@ -188,11 +270,14 @@ export function Conversation<Message extends UIMessage>({
         )}
         {messages.map((message) =>
           message.role === "user" ? (
-            <Said key={message.id}>
-              {message.parts.map((part) =>
-                part.type === "text" ? part.text : null,
-              )}
-            </Said>
+            <Fragment key={message.id}>
+              <When metadata={message.metadata} />
+              <Said>
+                {message.parts.map((part) =>
+                  part.type === "text" ? part.text : null,
+                )}
+              </Said>
+            </Fragment>
           ) : (
             <div key={message.id} className="grid gap-3">
               {message.parts.map((part, index) => (
@@ -201,6 +286,8 @@ export function Conversation<Message extends UIMessage>({
                 <Fragment key={index}>
                   {part.type === "text" ? (
                     <p className="whitespace-pre-wrap">{part.text}</p>
+                  ) : isUnsure(part) ? (
+                    <p>{unsure}</p>
                   ) : (
                     renderPart(part, answer)
                   )}
@@ -210,24 +297,27 @@ export function Conversation<Message extends UIMessage>({
           ),
         )}
         {status === "submitted" && <p className="text-soft">Thinking…</p>}
-        {error &&
-          // Trying again starts the answer over, and would do it twice.
-          (hasChanged(messages.at(-1)) ? (
-            <p role="alert">
-              That’s saved. The assistant couldn’t say anything about it.
-            </p>
-          ) : (
-            <div role="alert" className="grid justify-items-start gap-2">
-              <p>{error.message === tooBusy ? tooBusy : failure}</p>
-              <button
-                type="button"
-                className="btn btn-small"
-                onClick={() => regenerate()}
-              >
-                Try again
-              </button>
-            </div>
-          ))}
+        {error && (
+          <div role="alert" className="grid justify-items-start gap-2">
+            <Trouble
+              {...{ error, problem, failure, unsure, onReload }}
+              outcome={outcomeOf(messages.at(-1))}
+              onRetry={() => regenerate()}
+            />
+          </div>
+        )}
+        {status === "ready" && isCutOff(messages) && (
+          <div className="grid justify-items-start gap-2">
+            <p className="text-soft">The answer to this was cut off.</p>
+            <button
+              type="button"
+              className="btn btn-small"
+              onClick={() => regenerate()}
+            >
+              Ask again
+            </button>
+          </div>
+        )}
         <div ref={end} />
       </div>
       <form onSubmit={submit} className="flex gap-2 border-t border-line p-4">
@@ -243,7 +333,7 @@ export function Conversation<Message extends UIMessage>({
                 ? "Or say what to change"
                 : "Answer the question above first"
           }
-          maxLength={2000}
+          maxLength={longestMessage}
           autoComplete="off"
         />
         <button
@@ -254,8 +344,127 @@ export function Conversation<Message extends UIMessage>({
           Send
         </button>
       </form>
+      {messages.length > 0 && (
+        <StartOver api={api} disabled={busy} onDone={onReload} />
+      )}
     </>
   );
+}
+
+/** Clears the chat, after asking. */
+function StartOver({
+  api,
+  disabled,
+  onDone,
+}: {
+  api: string;
+  disabled: boolean;
+  onDone: () => void;
+}) {
+  async function clear() {
+    const response = await fetch(api, { method: "DELETE" });
+    if (!response.ok) throw new Error("The chat couldn’t be cleared.");
+    onDone();
+  }
+  return (
+    <AlertDialog pendingAnnouncement="Clearing the chat">
+      <AlertDialogTrigger
+        disabled={disabled}
+        className="mx-4 -mt-1 mb-3 h-auto self-start border-0 bg-transparent p-0 text-sm font-normal text-soft underline underline-offset-3 hover:text-ink disabled:opacity-55"
+      >
+        Start over
+      </AlertDialogTrigger>
+      <AlertDialogBackdrop />
+      <AlertDialogContent className="w-[min(28rem,calc(100vw-2rem))] p-6">
+        <AlertDialogTitle className="font-display text-xl font-semibold">
+          Start over?
+        </AlertDialogTitle>
+        <AlertDialogDescription className="text-[0.9375rem] text-soft">
+          This clears your chat. What you did in it stays as it is, and the
+          store’s owner can still read their record of it.
+        </AlertDialogDescription>
+        <AlertDialogClose
+          action={clear}
+          render={(props, state) => (
+            <div className="grid gap-3">
+              <p role="alert" className="text-sm text-curtain empty:hidden">
+                {state.error instanceof Error && state.error.message}
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <AlertDialogClose className="btn">Keep it</AlertDialogClose>
+                <button {...props} className="btn btn-primary">
+                  {state.pending ? "Clearing…" : "Clear the chat"}
+                </button>
+              </div>
+            </div>
+          )}
+        />
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** What the server said, if it's something they can do something about. */
+function problemIn({ message }: Error) {
+  try {
+    const { code, error } = JSON.parse(message);
+    const known: Problem[] = ["START_OVER", "MOVED_ON"];
+    if (known.includes(code)) return { code: code as Problem, text: error };
+  } catch {
+    // Not from us.
+  }
+  return undefined;
+}
+
+/** What went wrong, and what they can do now. */
+function Trouble({
+  error,
+  problem,
+  outcome,
+  failure,
+  unsure,
+  onRetry,
+  onReload,
+}: {
+  error: Error;
+  problem: ReturnType<typeof problemIn>;
+  outcome: ReturnType<typeof outcomeOf>;
+  failure: string;
+  unsure: string;
+  onRetry: () => void;
+  onReload: () => void;
+}) {
+  // The button for this one is always there.
+  if (problem?.code === "START_OVER") return <p>{problem.text}</p>;
+  // Trying again starts the answer over, and would do it twice.
+  if (!problem && outcome === "done") {
+    return <p>That’s saved. The assistant couldn’t say anything about it.</p>;
+  }
+  const [text, label, act] = problem
+    ? [problem.text, "Show the latest", onReload]
+    : outcome === "unknown"
+      ? [unsure, "Show the latest", onReload]
+      : [error.message === tooBusy ? tooBusy : failure, "Try again", onRetry];
+  return (
+    <>
+      <p>{text}</p>
+      <button type="button" className="btn btn-small" onClick={act}>
+        {label}
+      </button>
+    </>
+  );
+}
+
+/** They said yes to it, and the connection was lost before it could say more. */
+const isUnsure = (part: UIMessage["parts"][number]) =>
+  isToolUIPart(part) &&
+  part.state === "output-error" &&
+  part.approval?.approved === true;
+
+/** When they went on, after a while. Only messages from before have it. */
+function When({ metadata }: { metadata: unknown }) {
+  const { when } = (metadata ?? {}) as { when?: string };
+  return when && <p className="self-center text-xs! text-soft">{when}</p>;
 }
 
 /** Something the person wrote. */

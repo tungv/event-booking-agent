@@ -55,8 +55,10 @@ type Context = {
   customerName: string;
   /** The same for each request of a conversation. */
   chatId: string;
-  /** When they sent each of their messages, from sentTimes. */
+  /** When they sent each of their messages, oldest first. */
   sent: Date[];
+  /** Hears why something that they said yes to can't be done after all. */
+  onRefused?: (toolCallId: string, reason: string) => void;
 };
 
 const reference = z
@@ -114,7 +116,7 @@ export function createSupportAgent(
   trace?: AgentTrace,
 ) {
   const { store, tenant, accountId } = context;
-  const { attempt, askFirst } = createGuard(trace);
+  const { attempt, askFirst } = createGuard(trace, context.onRefused);
   const usesShopify = shopifyOf(tenant);
 
   const session = (s: { startsAt: Date; endsAt: Date }) =>
@@ -301,6 +303,7 @@ The app adds the customer's name and the time they sent it to each of their mess
 
 How to work:
 - Look things up with your tools before you answer. Never guess an event, a time, a price, how many seats are left, or the state of a booking.
+- A conversation can go on for days. What your tools said before an earlier message may have changed since, so look it up again.
 - Before you book, make sure you know the event, the session and the number of seats. If the customer left one out and there is more than one possibility, ask.
 - When you call a tool that books, changes, cancels or requests a refund, the app shows the customer a card to confirm. Don't also ask for confirmation in text. If they decline, don't try again unless they ask.
 - Only say something was done after the tool reports success. If it reports an error, say what it says and suggest what they can do instead.
@@ -530,71 +533,90 @@ Write short, plain sentences without Markdown. The app shows events and bookings
     },
     toolApproval: {
       bookSeats: (input, { messages, toolCallId }) =>
-        askFirst({ tool: "bookSeats", toolCallId, input }, async () => {
-          notAgain("bookSeats", input, messages);
-          const sessionIds = [input.sessionId, ...(input.moreSessionIds ?? [])];
-          const { sessions, event } = await findSessions(sessionIds);
-          await createBookings(rehearsal, accountId, {
-            sessionIds,
-            seats: input.seats,
-            note: "",
-          });
-          const cost = async () => {
-            if (event.shopifyVariantId) {
-              return `${await describePrice(event)}. You pay at checkout right after this, within 30 minutes, or the seats are released`;
-            }
-            const total = event.priceMinor * input.seats * sessions.length;
-            return `Total: ${formatMoney(total, store.currency)}`;
-          };
-          const dates =
-            sessions.length === 1
-              ? `, ${session(sessions[0])}`
-              : ` on each of ${sessions.length} dates: ${sessions.map(session).join("; ")}`;
-          return `Book ${seats(input.seats)} for ${event.title}${dates}. ${await cost()}.`;
-        }),
+        askFirst(
+          { tool: "bookSeats", toolCallId, input },
+          messages,
+          async () => {
+            notAgain("bookSeats", input, messages);
+            const sessionIds = [
+              input.sessionId,
+              ...(input.moreSessionIds ?? []),
+            ];
+            const { sessions, event } = await findSessions(sessionIds);
+            await createBookings(rehearsal, accountId, {
+              sessionIds,
+              seats: input.seats,
+              note: "",
+            });
+            const cost = async () => {
+              if (event.shopifyVariantId) {
+                return `${await describePrice(event)}. You pay at checkout right after this, within 30 minutes, or the seats are released`;
+              }
+              const total = event.priceMinor * input.seats * sessions.length;
+              return `Total: ${formatMoney(total, store.currency)}`;
+            };
+            const dates =
+              sessions.length === 1
+                ? `, ${session(sessions[0])}`
+                : ` on each of ${sessions.length} dates: ${sessions.map(session).join("; ")}`;
+            return `Book ${seats(input.seats)} for ${event.title}${dates}. ${await cost()}.`;
+          },
+        ),
       changeBooking: (input, { messages, toolCallId }) =>
-        askFirst({ tool: "changeBooking", toolCallId, input }, async () => {
-          notAgain("changeBooking", input, messages);
-          const { booking, payment } = await lookUp(input.reference);
-          const to =
-            input.sessionId && input.sessionId !== booking.sessionId
-              ? (await findSessions([input.sessionId])).sessions[0]
-              : booking;
-          await changeBooking(rehearsal, booking.id, {
-            sessionId: input.sessionId ?? booking.sessionId,
-            seats: input.seats ?? booking.seats,
-          });
-          const pay =
-            isDue(booking) && payment
-              ? ` You still pay at checkout, by ${payBy(payment)}, or the seats are released.`
-              : "";
-          return `Change booking ${booking.reference} for ${booking.eventTitle} to ${seats(input.seats ?? booking.seats)}, ${session(to)}. It was ${seats(booking.seats)}, ${session(booking)}.${pay}`;
-        }),
+        askFirst(
+          { tool: "changeBooking", toolCallId, input },
+          messages,
+          async () => {
+            notAgain("changeBooking", input, messages);
+            const { booking, payment } = await lookUp(input.reference);
+            const to =
+              input.sessionId && input.sessionId !== booking.sessionId
+                ? (await findSessions([input.sessionId])).sessions[0]
+                : booking;
+            await changeBooking(rehearsal, booking.id, {
+              sessionId: input.sessionId ?? booking.sessionId,
+              seats: input.seats ?? booking.seats,
+            });
+            const pay =
+              isDue(booking) && payment
+                ? ` You still pay at checkout, by ${payBy(payment)}, or the seats are released.`
+                : "";
+            return `Change booking ${booking.reference} for ${booking.eventTitle} to ${seats(input.seats ?? booking.seats)}, ${session(to)}. It was ${seats(booking.seats)}, ${session(booking)}.${pay}`;
+          },
+        ),
       cancelBooking: (input, { messages, toolCallId }) =>
-        askFirst({ tool: "cancelBooking", toolCallId, input }, async () => {
-          notAgain("cancelBooking", input, messages);
-          const { booking } = await lookUp(input.reference);
-          await cancelBooking(rehearsal, booking.id, {
-            reason: "",
-            requestRefund: input.requestRefund,
-          });
-          const amount = refundOf(booking);
-          const refund = input.requestRefund
-            ? ` and ask for ${amount ? `${amount} back` : "a refund"}.${howRefunded(booking)}`
-            : ".";
-          return `Cancel booking ${booking.reference}: ${seats(booking.seats)} for ${booking.eventTitle}, ${session(booking)}${refund}`;
-        }),
+        askFirst(
+          { tool: "cancelBooking", toolCallId, input },
+          messages,
+          async () => {
+            notAgain("cancelBooking", input, messages);
+            const { booking } = await lookUp(input.reference);
+            await cancelBooking(rehearsal, booking.id, {
+              reason: "",
+              requestRefund: input.requestRefund,
+            });
+            const amount = refundOf(booking);
+            const refund = input.requestRefund
+              ? ` and ask for ${amount ? `${amount} back` : "a refund"}.${howRefunded(booking)}`
+              : ".";
+            return `Cancel booking ${booking.reference}: ${seats(booking.seats)} for ${booking.eventTitle}, ${session(booking)}${refund}`;
+          },
+        ),
       requestRefund: (input, { messages, toolCallId }) =>
-        askFirst({ tool: "requestRefund", toolCallId, input }, async () => {
-          notAgain("requestRefund", input, messages);
-          const { booking } = await lookUp(input.reference);
-          await requestRefund(rehearsal, booking.id, "");
-          const amount = refundOf(booking);
-          return `Ask for a refund${amount && ` of ${amount}`} for booking ${booking.reference}, ${booking.eventTitle}.${howRefunded(booking)}`;
-        }),
+        askFirst(
+          { tool: "requestRefund", toolCallId, input },
+          messages,
+          async () => {
+            notAgain("requestRefund", input, messages);
+            const { booking } = await lookUp(input.reference);
+            await requestRefund(rehearsal, booking.id, "");
+            const amount = refundOf(booking);
+            return `Ask for a refund${amount && ` of ${amount}`} for booking ${booking.reference}, ${booking.eventTitle}.${howRefunded(booking)}`;
+          },
+        ),
     },
-    // The chat history comes from the browser. Signing approvals means a made-up
-    // "the customer said yes" is rejected.
+    // The server keeps the history. This also signs what the cards were about, so
+    // that a yes never counts for anything else.
     experimental_toolApprovalSecret: process.env.TOOL_APPROVAL_SECRET,
     telemetry: trace && { integrations: trace.telemetry },
   });

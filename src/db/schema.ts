@@ -1,3 +1,4 @@
+import type { UIMessage } from "ai";
 import { relations, sql } from "drizzle-orm";
 import {
   boolean,
@@ -6,6 +7,7 @@ import {
   foreignKey,
   index,
   integer,
+  json,
   jsonb,
   numeric,
   pgEnum,
@@ -120,6 +122,8 @@ export const agentStepStatus = pgEnum("agent_step_status", [
   "failed",
   "unfinished",
 ]);
+/** Who a saved message is from. In the order of a turn: Postgres sorts by it. */
+export const chatRole = pgEnum("chat_role", ["user", "assistant"]);
 
 const createdAt = timestamp("created_at", { withTimezone: true })
   .notNull()
@@ -817,6 +821,49 @@ const inOwnConversation = sql`exists (
   select 1 from agent_conversations c
   where c.id = conversation_id and c.account_id = ${currentAccount}
 )`;
+const inOwnChat = sql`exists (
+  select 1 from agent_conversations c
+  where c.id = conversation_id and c.account_id = ${currentAccount}
+    and (c.agent = 'support' or ${isStaff})
+)`;
+
+/**
+ * The chats themselves, so that they're still there after a reload. The traces
+ * can't stand in for them: what's private was taken out of those. It wasn't here,
+ * so nobody but the person in the chat can read this, not even the owner. Someone
+ * who is no longer staff can't read what they asked as staff either.
+ *
+ * A turn is what the person said, and the answer to it. The answer grows while
+ * they confirm its cards.
+ */
+export const agentMessages = pgTable(
+  "agent_messages",
+  {
+    storeId: uuid("store_id").notNull(),
+    conversationId: uuid("conversation_id").notNull(),
+    turn: integer("turn").notNull(),
+    role: chatRole("role").notNull(),
+    // Not jsonb, which changes the order of keys. The next request has to start
+    // with exactly what the last one sent: see src/agent/history.ts.
+    content: json("content").$type<UIMessage>().notNull(),
+    /** For what the person said, that's when they sent it. */
+    savedAt: timestamp("saved_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.conversationId, t.turn, t.role] }),
+    foreignKey({
+      name: "agent_messages_conversation_fk",
+      columns: [t.storeId, t.conversationId],
+      foreignColumns: [agentConversations.storeId, agentConversations.id],
+    }).onDelete("cascade"),
+    pgPolicy("agent_messages_own", {
+      for: "all",
+      to: appUser,
+      using: sql`${inStore} and ${inOwnChat}`,
+      withCheck: sql`${inStore} and ${inOwnChat}`,
+    }),
+  ],
+);
 
 /** One request to an assistant. Confirming a card starts another. */
 export const agentRuns = pgTable(
@@ -977,3 +1024,4 @@ export type AgentName = (typeof agentName.enumValues)[number];
 export type AgentRunStatus = (typeof agentRunStatus.enumValues)[number];
 export type AgentStepKind = (typeof agentStepKind.enumValues)[number];
 export type AgentStepStatus = (typeof agentStepStatus.enumValues)[number];
+export type ChatRole = (typeof chatRole.enumValues)[number];

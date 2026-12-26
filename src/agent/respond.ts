@@ -1,77 +1,95 @@
 import "server-only";
-import { type Agent, createAgentUIStreamResponse, type ToolSet } from "ai";
+import {
+  type Agent,
+  consumeStream,
+  createAgentUIStreamResponse,
+  type ToolSet,
+  TypeValidationError,
+} from "ai";
 import { z } from "zod";
 import { tooBusy } from "@/agent/busy";
-import { type Stamp, sentTimes } from "@/agent/history";
-import { type AgentTrace, confirms } from "@/agent/trace";
+import { type Chat, type Incoming, incoming, receive } from "@/agent/chat";
+import type { AgentTrace } from "@/agent/trace";
+import type { ChatOwner } from "@/data/chats";
 import { DomainError } from "@/db/errors";
+import type { Problem } from "@/lib/chat";
 
-const maxBytes = 200_000;
-const maxMessages = 80;
 const body = z.object({
-  messages: z.array(z.unknown()).min(1),
-  // These only label the trace, so a strange one is no reason to turn it away.
-  id: z
-    .string()
-    .regex(/^[\w-]{1,64}$/)
-    .catch(() => crypto.randomUUID()),
+  id: z.string().regex(/^[\w-]{1,64}$/),
+  message: incoming,
+  // This only labels the trace, so a strange one is no reason to turn it away.
   trigger: z.string().catch(""),
 });
 
 /** What the browser says about this request. Nothing in it can be trusted. */
-export type Chat = z.output<typeof body> & {
-  /** When each of the person's messages was sent. */
-  sent: Date[];
+export type ChatRequest = z.output<typeof body>;
+
+/** Who is asking, and how to answer them. */
+export type Started<TOOLS extends ToolSet> = {
+  owner: ChatOwner;
+  trace?: AgentTrace;
+  createAgent: (chat: Pick<Chat, "sent" | "refused">) => Agent<never, TOOLS>;
 };
 
 /**
  * Answers one request of a chat. `start` finds out who is asking, and returns an
  * agent that acts as them, with the trace that records it if there is one.
+ * `later` is Next.js' `after`: it runs when the response has ended, whichever way
+ * it did, and also when it never starts.
  */
 export async function respond<TOOLS extends ToolSet>(
   request: Request,
-  start: (
-    chat: Chat,
-  ) => Promise<{ agent: Agent<never, TOOLS>; trace?: AgentTrace }>,
+  later: (task: () => Promise<void>) => void,
+  start: (chat: ChatRequest) => Promise<Started<TOOLS>>,
 ): Promise<Response> {
-  const text = await request.text();
-  const parsed = body.safeParse(safeJson(text));
+  const parsed = body.safeParse(await request.json().catch(() => undefined));
   if (!parsed.success) {
     return Response.json(
       { error: "That isn't a conversation." },
       { status: 400 },
     );
   }
-  const { messages } = parsed.data;
-  const sent = sentTimes(messages.slice(-maxMessages));
+  const { id, message } = parsed.data;
   let trace: AgentTrace | undefined;
+  let running: Promise<void> | undefined;
+  later(async () => {
+    await running;
+    await trace?.close();
+  });
+  const report = (error: unknown) => {
+    trace?.error(error);
+    console.error(error);
+  };
+
   try {
-    const started = await start({ ...parsed.data, sent });
+    const { owner, createAgent, ...started } = await start(parsed.data);
     trace = started.trace;
-    // Only now, or nobody would find out that these conversations got stuck.
-    if (text.length > maxBytes || messages.length > maxMessages) {
-      throw new DomainError(
-        "TOO_LONG",
-        "This conversation is too long. Start a new one.",
-      );
-    }
     if (!process.env.TOOL_APPROVAL_SECRET) {
       throw new Error("TOOL_APPROVAL_SECRET is not set");
     }
+    const chat = await receive(owner, id, message);
+    const confirmed = hasYes(message);
     return await createAgentUIStreamResponse({
-      agent: started.agent,
-      uiMessages: messages,
+      agent: createAgent(chat),
+      uiMessages: chat.messages,
+      generateMessageId: () => chat.answerId,
       // Stops when the person has left, except for what they just confirmed.
-      // Pressing Confirm and closing the page has to do what the card said.
-      abortSignal: confirms(messages.at(-1)) ? undefined : request.signal,
-      // Comes back with the history, so that it's still the same next time.
-      messageMetadata: ({ part }): Stamp | undefined =>
-        part.type === "start"
-          ? { sent: (sent.at(-1) ?? new Date()).toISOString() }
-          : undefined,
+      // Pressing Confirm and closing the page has to do what the card said, and
+      // the answer has to be there when they come back.
+      abortSignal: confirmed ? undefined : request.signal,
+      ...(confirmed && {
+        consumeSseStream({ stream }) {
+          running = consumeStream({ stream, onError: report });
+        },
+      }),
+      onUIMessageStepEnd: ({ responseMessage }) =>
+        chat.saveStep(responseMessage),
+      async onEnd({ responseMessage, outcome }) {
+        if (outcome.status === "completed") return;
+        await chat.saveRest(responseMessage).catch(report);
+      },
       onError: (error) => {
-        trace?.error(error);
-        console.error(error);
+        report(error);
         return error instanceof Error && error.message === tooBusy
           ? tooBusy
           : "The assistant isn't available right now. Try again in a minute.";
@@ -79,18 +97,27 @@ export async function respond<TOOLS extends ToolSet>(
     });
   } catch (error) {
     trace?.error(error);
-    if (error instanceof DomainError) {
-      const status = error.code === "TOO_LONG" ? 400 : 401;
-      return Response.json({ error: error.message }, { status });
+    // One of its tools has changed since, in a way that old calls don't fit.
+    if (TypeValidationError.isInstance(error)) {
+      console.error(error);
+      return refuse(
+        "START_OVER",
+        "This chat is from before an update, and can't go on. Start over to ask something new.",
+      );
     }
+    if (error instanceof DomainError) return refuse(error.code, error.message);
     throw error;
   }
 }
 
-function safeJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
+const statuses: Record<Problem, number> = { START_OVER: 400, MOVED_ON: 409 };
+
+function refuse(code: string, error: string) {
+  const status = statuses[code as Problem] ?? 401;
+  return Response.json({ code, error }, { status });
 }
+
+/** Whether this is a yes to a card, so that something will be done. */
+const hasYes = (message: Incoming) =>
+  message.role === "assistant" &&
+  message.parts.some(({ approval }) => approval.approved);

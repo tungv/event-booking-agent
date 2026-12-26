@@ -36,8 +36,24 @@ export function declined(messages: ModelMessage[]) {
     .filter(({ toolCallId }) => refused.has(toolCallId));
 }
 
-/** What every tool of an assistant runs in. */
-export function createGuard(trace?: AgentTrace) {
+/** What the card for this call said, once they've answered it. */
+function shownFor(toolCallId: string, messages: ModelMessage[]) {
+  return messages
+    .flatMap(({ role, content }) =>
+      role === "assistant" && typeof content !== "string" ? content : [],
+    )
+    .filter((part) => part.type === "tool-approval-request")
+    .find((part) => part.toolCallId === toolCallId && !part.isAutomatic);
+}
+
+/**
+ * What every tool of an assistant runs in. `onRefused` hears why something can't
+ * be done after all, when they had already said yes to it.
+ */
+export function createGuard(
+  trace?: AgentTrace,
+  onRefused?: (toolCallId: string, reason: string) => void,
+) {
   return {
     /**
      * Turns expected refusals into something the model can explain. To the AI
@@ -63,19 +79,33 @@ export function createGuard(trace?: AgentTrace) {
      * `summarize` also has the database rehearse it. What that would refuse,
      * like more seats than are left, goes back to the model instead of asking
      * for a yes it can't honor.
+     *
+     * The AI SDK asks again after a yes, which can be days later. By then the
+     * price can be another one, so what they said yes to has to be what the card
+     * would say now.
      */
     async askFirst(
       call: { tool: string; toolCallId: string; input: unknown },
+      messages: ModelMessage[],
       summarize: () => Promise<string>,
     ) {
       const startedAt = new Date();
+      const shown = shownFor(call.toolCallId, messages);
       try {
         const summary = await summarize();
+        if (shown?.reason !== undefined && shown.reason !== summary) {
+          throw new DomainError(
+            "CARD_OUTDATED",
+            "Nothing was done yet. Something has changed since they saw the card, so what they said yes to isn't right anymore. Call this tool again with the same input, and they get a new card. Don't ask in text.",
+          );
+        }
         trace?.card(call, startedAt, { summary });
         return { type: "user-approval" as const, reason: summary };
       } catch (error) {
         trace?.card(call, startedAt, { error });
-        return { type: "denied" as const, reason: explain(error) };
+        const reason = explain(error);
+        if (shown) onRefused?.(call.toolCallId, reason);
+        return { type: "denied" as const, reason };
       }
     },
   };

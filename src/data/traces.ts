@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, gte, type SQL, sql } from "drizzle-orm";
+import { openConversation } from "@/data/chats";
 import { type Tenant, type Tx, withTenant } from "@/db/client";
 import {
   type AgentName,
@@ -27,21 +28,8 @@ export async function startRun(
 ) {
   const { storeId } = tenant;
   await withTenant(tenant, async (tx) => {
-    await tx
-      .insert(agentConversations)
-      .values({ storeId, ...conversation })
-      .onConflictDoNothing();
-    const [{ id }] = await tx
-      .select({ id: agentConversations.id })
-      .from(agentConversations)
-      .where(
-        and(
-          eq(agentConversations.storeId, storeId),
-          eq(agentConversations.accountId, conversation.accountId),
-          eq(agentConversations.agent, conversation.agent),
-          eq(agentConversations.chatId, conversation.chatId),
-        ),
-      );
+    const { chatId, ...whose } = conversation;
+    const id = await openConversation(tx, { tenant, ...whose }, chatId);
     await tx.insert(agentRuns).values({ ...run, storeId, conversationId: id });
     await insertSteps(tx, storeId, run.id, steps);
   });

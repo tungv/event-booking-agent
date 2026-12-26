@@ -37,7 +37,7 @@ export function EventAssistant({ slug }: { slug: string }) {
           greeting="Ask about your sessions, seats and money. Or plan an event: say what it is, when, for how many people and, unless you sell it through Shopify, what a seat costs."
           suggestions={suggestions}
           failure="The assistant couldn’t answer. Check your events before you try again."
-          writes={["tool-createEvent"]}
+          unsure="The connection was lost, so check your events to see whether it was created."
           revisable
           renderPart={(part, onAnswer) => (
             <Part {...{ part, slug, onAnswer }} onNavigate={close} />

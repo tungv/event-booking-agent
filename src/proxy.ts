@@ -31,7 +31,9 @@ export default clerkMiddleware(
     if (area.kind === "admin") {
       const membership = await findMembership(area.store, userId);
       if (!mayEnter(area, membership?.role)) {
-        return request.method === "GET"
+        // The assistant's chat is fetched, so it needs an answer it can read.
+        return request.method === "GET" &&
+          !isAssistant(request.nextUrl.pathname)
           ? NextResponse.rewrite(new URL("/no-access", request.url))
           : NextResponse.json({ error: "No access." }, { status: 403 });
       }

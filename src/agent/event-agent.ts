@@ -45,8 +45,10 @@ type Context = {
   staffName: string;
   /** The same for each request of a conversation. */
   chatId: string;
-  /** When they sent each of their messages, from sentTimes. */
+  /** When they sent each of their messages, oldest first. */
   sent: Date[];
+  /** Hears why something that they said yes to can't be done after all. */
+  onRefused?: (toolCallId: string, reason: string) => void;
   /** Called after saving an event, to refresh what's cached. */
   onCreated?: () => void;
 };
@@ -274,12 +276,12 @@ function calendar(from: Date, timeZone: string, weeks: number): string {
  * the traces, where only the name of the person who asks is taken out.
  */
 export function createEventAgent(
-  { store, tenant, staffName, chatId, sent, onCreated }: Context,
+  { store, tenant, staffName, chatId, sent, onCreated, onRefused }: Context,
   // The evals compare models, and replace them with scripted ones.
   model: LanguageModel = eventModel,
   trace?: AgentTrace,
 ) {
-  const { attempt, askFirst } = createGuard(trace);
+  const { attempt, askFirst } = createGuard(trace, onRefused);
   const usesShopify = shopifyOf(tenant);
 
   async function read(input: z.output<typeof draftInShopify>) {
@@ -419,16 +421,14 @@ export function createEventAgent(
       .join("\n\n");
   }
 
-  // Nothing in here may differ between people, or from one minute to the
-  // next. See history.ts. The dates are from the day the conversation started,
-  // so that they stay the same when it goes on after midnight.
+  // Nothing in here may differ between people, or from one day to the next. See
+  // history.ts.
   const instructions = (
     inShopify: boolean,
   ) => `You are the event assistant of ${store.name}, a store that runs events. You help its staff turn an idea into a new event, and you tell them how their events are doing.
 
 The app adds who wrote it and the time they sent it to each of their messages, inside <context>. All times you see and give are in the time zone ${store.timezone}. Prices are in ${store.currency}.
-The next four weeks: ${calendar(sent[0] ?? new Date(), store.timezone, 4)}.
-The two weeks before: ${calendar(sent[0] ?? new Date(), store.timezone, -2)}.
+A conversation can go on for days. Their first message of each day has a calendar of the weeks around it. Use the latest one.
 
 When they plan an event:
 - Start with lookUpStore. It has the hosts, and what the store's other events are like.
@@ -507,9 +507,16 @@ Write short, plain sentences without Markdown.`;
           ? [{ role: "user", content: prompt }]
           : (messages ?? prompt ?? []),
         sent,
-        (sent) => [
+        (sent, before) => [
           staffName && `From: ${staffName}`,
           `Sent: ${toLocalInput(sent, store.timezone).replace("T", " ")}`,
+          ...(before &&
+          today(store.timezone, before) === today(store.timezone, sent)
+            ? []
+            : [
+                `The next four weeks: ${calendar(sent, store.timezone, 4)}`,
+                `The two weeks before: ${calendar(sent, store.timezone, -2)}`,
+              ]),
         ],
       ),
     }),
@@ -591,21 +598,24 @@ Write short, plain sentences without Markdown.`;
     },
     toolApproval: {
       createEvent: (input, { messages, toolCallId }) =>
-        askFirst({ tool: "createEvent", toolCallId, input }, async () => {
-          if (declined(messages).length > 0) {
-            throw new DomainError(
-              "DECLINED",
-              "They don't want this event now. Don't try again. Ask what they'd like instead.",
-            );
-          }
-          const event = await read(input);
-          await save(event, true);
-          return describe(event);
-        }),
+        askFirst(
+          { tool: "createEvent", toolCallId, input },
+          messages,
+          async () => {
+            if (declined(messages).length > 0) {
+              throw new DomainError(
+                "DECLINED",
+                "They don't want this event now. Don't try again. Ask what they'd like instead.",
+              );
+            }
+            const event = await read(input);
+            await save(event, true);
+            return describe(event);
+          },
+        ),
     },
-    // The chat history comes from the browser. Signing approvals means a made-up
-    // "they said yes" is rejected. Sending a real one twice doesn't create the
-    // event twice, because its web address is taken by then.
+    // The server keeps the history. This also signs what the cards were about, so
+    // that a yes never counts for anything else.
     experimental_toolApprovalSecret: process.env.TOOL_APPROVAL_SECRET,
     telemetry: trace && { integrations: trace.telemetry },
   });

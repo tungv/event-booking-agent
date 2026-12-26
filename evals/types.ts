@@ -47,6 +47,12 @@ export type Check = {
 
 export type Line = {
   say: string;
+  /** How long after the line before this one they say it. */
+  hoursLater?: number;
+  /** What has happened in the store before they say it. */
+  meanwhile?: (world: World) => Promise<void>;
+  /** What happens between seeing the first card and answering it. */
+  beforeAnswer?: (world: World) => Promise<void>;
   /** What the customer does with a confirmation card. Confirms by default. */
   card?: Card["answer"];
   /** What the customer types when the first card comes, to change something. */

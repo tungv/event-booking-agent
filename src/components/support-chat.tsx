@@ -41,12 +41,7 @@ export function SupportChat({
               greeting="What can I help you with?"
               suggestions={suggestions}
               failure="The assistant couldn’t answer. Your bookings are unchanged."
-              writes={[
-                "tool-bookSeats",
-                "tool-changeBooking",
-                "tool-cancelBooking",
-                "tool-requestRefund",
-              ]}
+              unsure="The connection was lost, so check My bookings to see whether that was done."
               renderPart={(part, onAnswer) => (
                 <Part {...{ part, slug, onAnswer }} onNavigate={close} />
               )}
@@ -234,7 +229,7 @@ function BookingCard({
         </span>
       </Link>
       {payLink && (
-        // In a new tab, because leaving this one ends the conversation.
+        // In a new tab, so that they can go on here once it's paid.
         <a
           href={payLink}
           target="_blank"

@@ -22,6 +22,7 @@ import {
 import { inChat, latestChat } from "@/data/chats";
 import { extendEndlessSeries } from "@/data/endless-series";
 import {
+  addAppointments,
   addSessions,
   cancelEvent,
   cancelSession,
@@ -1159,6 +1160,26 @@ describe("sessions that repeat", () => {
     expect(
       (await listMyBookings(mallory)).every((b) => b.status === "pending"),
     ).toBe(true);
+  });
+
+  test("appointment batches reject overlaps and allow adjacent slots", async () => {
+    const { eventId } = await a.newSeries("appointments", 2, 5);
+    const first = {
+      startsAt: inHours(1000),
+      endsAt: inHours(1001),
+      capacity: 1,
+    };
+    await addAppointments(a.staff, eventId, first, 2);
+    expect(
+      await code(
+        addAppointments(
+          a.staff,
+          eventId,
+          { ...first, startsAt: first.endsAt, endsAt: inHours(1002) },
+          1,
+        ),
+      ),
+    ).toBe("SLOT_CONFLICT");
   });
 
   test("staff cancel a session and the later ones, with their bookings", async () => {

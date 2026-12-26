@@ -8,6 +8,7 @@ import { setAccountRole } from "@/data/accounts";
 import { resolveBooking } from "@/data/bookings";
 import type { StaffIntent } from "@/data/bookings-shared";
 import {
+  addAppointments,
   addMedia,
   addSessions,
   cancelEvent,
@@ -36,6 +37,7 @@ import { toRule } from "@/lib/repeat";
 import { requireStaff } from "@/lib/session";
 import { toLocalInput } from "@/lib/time";
 import {
+  appointmentForm,
   cancelSessionForm,
   eventForm,
   hostForm,
@@ -148,6 +150,23 @@ function readNewSessions(form: FormData, timeZone: string) {
   return form.get("repeat")
     ? readSeries(form, timeZone, parseForm(repeatForm, form))
     : parseForm(newSessionForm(timeZone), form);
+}
+
+export async function addAppointmentsAction(
+  slug: string,
+  eventId: string,
+  state: ActionState,
+  form: FormData,
+) {
+  return runAction(state, form, async () => {
+    const { store, tenant } = await requireStaff(slug);
+    const { slots } = parseForm(appointmentForm, form);
+    form.set("capacity", "1");
+    const first = parseForm(newSessionForm(store.timezone), form);
+    await addAppointments(tenant, id.parse(eventId), first, slots);
+    updateTag(tags.storeEvents(store.id));
+    return `${counted("appointment", slots)} added.`;
+  });
 }
 
 export async function addSessionAction(

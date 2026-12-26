@@ -1,0 +1,70 @@
+name: Clean up closed PR previews
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  cleanup:
+    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Run only this base-branch script. Never check out or execute PR code.
+      - name: Remove this branch's Vercel previews
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_PREVIEW_CLEANUP_TOKEN }}
+        run: |
+          import datetime, json, os, urllib.parse, urllib.request
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as f:
+              event = json.load(f)
+          repo = event["repository"]
+          pr = event["pull_request"]
+          ref = pr["head"]["ref"]
+          if (repo["id"] != 1508006271 or pr["head"]["repo"]["id"] != repo["id"]
+                  or ref in ("main", "tests", repo["default_branch"])):
+              raise SystemExit(0)
+
+          project = "prj_cwaOfe9O0knsAyysKv3oRYn4Wzt3"
+          team = "team_tLp0NhN0Mh09gaBcAJ4WiTC9"
+          closed = datetime.datetime.fromisoformat(pr["closed_at"].replace("Z", "+00:00"))
+          cutoff = int(closed.timestamp() * 1000)
+          if not os.environ.get("VERCEL_TOKEN"):
+              raise SystemExit("Missing VERCEL_PREVIEW_CLEANUP_TOKEN")
+
+          def request(url, params, token, method="GET"):
+              req = urllib.request.Request(url + "?" + urllib.parse.urlencode(params),
+                  headers={"Authorization": "Bearer " + os.environ[token]}, method=method)
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  return json.load(response) if method == "GET" else None
+
+          def in_use():
+              return request("https://api.github.com/repos/" + repo["full_name"] + "/pulls",
+                  {"state": "open", "head": repo["owner"]["login"] + ":" + ref}, "GH_TOKEN")
+
+          api = "https://api.vercel.com"
+          params = {"teamId": team, "projectId": project, "limit": 100,
+                    "meta-githubCommitRef": ref, "until": cutoff}
+          while True:
+              page = request(api + "/v6/deployments", params, "VERCEL_TOKEN")
+              for d in page["deployments"]:
+                  meta = d.get("meta") or {}
+                  if (d["projectId"] != project or d["target"] is not None
+                          or d["created"] > cutoff or meta.get("githubCommitRef") != ref
+                          or meta.get("githubRepoId") != str(repo["id"])
+                          or meta.get("githubPrId") not in (None, str(pr["number"]))):
+                      continue
+                  if in_use():
+                      raise SystemExit(0)
+                  print("Removing preview", d["uid"])
+                  request(api + "/v13/deployments/" + d["uid"], {"teamId": team},
+                          "VERCEL_TOKEN", "DELETE")
+              if not page["pagination"]["next"]:
+                  break
+              params["until"] = page["pagination"]["next"]

@@ -396,7 +396,8 @@ This compares versions before they ship. It doesn't split real customers between
 - Nothing has been tried against a real Shopify shop yet. Tests, evals and design mode use a fake one.
 - Races between the webhook, page views and the daily job are only tested against `TEST_DATABASE_URL`. The in-memory Postgres can't catch one.
 - Cancelling a session or an event withdraws its open checkouts right after, for up to 20 seconds. What's left is withdrawn when that payment is next looked at, and whatever is paid in between waits for staff to refund it.
-- Neon deletes a preview's branch when its last deployment in Vercel is deleted, not when the pull request is merged. The Free plan has room for 10 branches, including `main` and `tests`, so delete old ones by hand.
+- Neon releases a preview branch when Vercel deletes its last deployment. The [cleanup workflow](.github/workflows/cleanup-previews.yml) removes matching previews when a same-repository PR closes or merges. It skips the default branch, `main`, `tests`, and branches with another open PR. Keep the GitHub Actions secret `VERCEL_PREVIEW_CLEANUP_TOKEN` current with access to list and delete this project's deployments.
+- Vercel retention makes previews eligible for cleanup after seven days and failed or cancelled deployments after one day. Production stays at 30 days. Retention exemptions can keep deployments longer.
 - Clerk runs on development keys. Production keys need a domain of your own.
 - Nothing sends email. People see changes to their bookings in the app, also when staff move a whole series.
 - When a customer cancels a booking at the moment staff cancel its session, one of them can be refused and has to try again.

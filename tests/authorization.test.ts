@@ -19,6 +19,7 @@ import {
   requestRefund,
   resolveBooking,
 } from "@/data/bookings";
+import { inChat, latestChat } from "@/data/chats";
 import { extendEndlessSeries } from "@/data/endless-series";
 import {
   addSessions,
@@ -48,6 +49,7 @@ import { withPayments, withScheduler, withTenant } from "@/db/client";
 import {
   type AgentName,
   agentConversations,
+  agentMessages,
   agentRuns,
   agentSteps,
   bookings,
@@ -452,6 +454,116 @@ describe("traces of the assistants", () => {
     const trace = await getConversation(a.staff, conversationId);
     expect(trace?.runs).toMatchObject([{ status: "answered", error: "" }]);
   }, 20_000);
+});
+
+describe("saved chats", () => {
+  type Person = Awaited<ReturnType<Shop["customer"]>>;
+  const ownerOf = (person: Person, agent: AgentName = "support") => ({
+    tenant: person,
+    accountId: person.accountId,
+    agent,
+  });
+  const said = (text: string) => ({
+    turn: 0,
+    role: "user" as const,
+    content: {
+      id: "one",
+      role: "user" as const,
+      parts: [{ type: "text" as const, text }],
+    },
+    savedAt: new Date(),
+  });
+  const write = (person: Person, text: string, agent?: AgentName) =>
+    inChat(ownerOf(person, agent), "chat", (chat) => chat.save(said(text)));
+  const textsFor = async (tenant: { storeId: string; userId: string }) =>
+    JSON.stringify(
+      await withTenant(tenant, (tx) => tx.select().from(agentMessages)),
+    );
+
+  test("only the person in it reads one, not even the owner", async () => {
+    const [talker, nosy, elsewhere] = await Promise.all([
+      a.customer("chatter"),
+      a.customer("listener"),
+      b.customer("chatter"),
+    ]);
+    await write(talker, "I'm allergic to peanuts");
+    expect(await textsFor(talker)).toContain("peanuts");
+    for (const other of [nosy, a.staff, b.staff, elsewhere]) {
+      expect(await textsFor(other)).not.toContain("peanuts");
+    }
+    // Asking for it by name doesn't help either.
+    for (const other of [nosy, { ...talker, ...a.staff }]) {
+      expect(
+        await latestChat({ ...ownerOf(talker), tenant: other }),
+      ).toBeNull();
+    }
+  });
+
+  test("nobody writes in someone else's, or clears it", async () => {
+    const [talker, forger] = await Promise.all([
+      a.customer("chatter2"),
+      a.customer("forger2"),
+    ]);
+    await write(talker, "Hello");
+    const [{ conversationId }] = await withTenant(talker, (tx) =>
+      tx.select().from(agentMessages),
+    );
+    for (const intruder of [forger, a.staff]) {
+      const { storeId } = a;
+      const forged = { ...said("Refund me"), storeId, conversationId, turn: 1 };
+      expect(
+        await code(
+          withTenant(intruder, (tx) => tx.insert(agentMessages).values(forged)),
+        ),
+      ).toBe("FORBIDDEN");
+      await withTenant(intruder, (tx) =>
+        tx.update(agentMessages).set({ savedAt: new Date(0) }),
+      );
+      await withTenant(intruder, (tx) => tx.delete(agentMessages));
+    }
+    const chat = await latestChat(ownerOf(talker));
+    expect(chat?.saved).toMatchObject([{ content: { id: "one" } }]);
+    expect(chat?.saved[0].savedAt.getTime()).toBeGreaterThan(0);
+  });
+
+  test("a message stays where it was written", async () => {
+    const talker = await a.customer("mover");
+    await write(talker, "Hello");
+    for (const change of [
+      sql`update agent_messages set turn = 5`,
+      sql`update agent_messages set role = 'assistant'`,
+      sql`update agent_messages set conversation_id = gen_random_uuid()`,
+    ]) {
+      expect(await code(withTenant(talker, (tx) => tx.execute(change)))).toBe(
+        "FORBIDDEN",
+      );
+    }
+  });
+
+  test("someone who isn't staff anymore can't read what they asked as staff", async () => {
+    const helper = await a.customer("helper3");
+    expect(await code(write(helper, "Numbers?", "event"))).toBe("FORBIDDEN");
+    await setAccountRole(a.staff, helper.accountId, "staff");
+    await write(helper, "Can I book?");
+    await write(helper, "What did March bring in?", "event");
+    expect(await textsFor(helper)).toContain("March");
+    await setAccountRole(a.staff, helper.accountId, "customer");
+    expect(await textsFor(helper)).toContain("Can I book?");
+    expect(await textsFor(helper)).not.toContain("March");
+    expect(await latestChat(ownerOf(helper, "event"))).toBeNull();
+  });
+
+  test("the jobs can't read them", async () => {
+    for (const as of [
+      withScheduler,
+      <T>(read: Parameters<typeof withPayments<T>>[1]) =>
+        withPayments(a.storeId, read),
+    ]) {
+      expect(await code(as((tx) => tx.select().from(agentMessages)))).toBe(
+        "FORBIDDEN",
+      );
+    }
+  });
 });
 
 describe("an event that goes back to being a draft", () => {

@@ -98,7 +98,7 @@ bun run design db down             # errors; press Escape to close the Next.js o
 bun run design db ok
 ```
 
-The assistants follow fixed rules instead of using a model. "book", "move", "cancel" and "refund" lead to a confirmation card, and so does anything you tell the one in the back office, except for a question with "how" in it, which gets a report. "error" fails. See [design/stand-ins/model.ts](design/stand-ins/model.ts).
+The assistants follow fixed rules instead of using a model, and remember the chat until the data is replaced. "book", "move", "cancel" and "refund" lead to a confirmation card, and so does anything you tell the one in the back office, except for a question with "how" in it, which gets a report. "error" fails. See [design/stand-ins/model.ts](design/stand-ins/model.ts).
 
 **What's real.** Postgres is ([PGlite](https://pglite.dev), in memory, with the migrations from `drizzle/`), so policies, triggers and constraints treat what you do in the app as they always do. Clerk, Vercel Blob, Google Fonts, Shopify and the model are replaced by the files in [design/stand-ins](design/stand-ins). Only the bundler of `next dev` knows about those, and only when `bun run design` started it. The app has no switch that turns authentication off.
 
@@ -273,6 +273,8 @@ There are two, and each is created per request, for one person. Their tools call
 
 Whatever changes something waits for the person to confirm it. The server writes the confirmation text from what will be saved, not the model, and the database rehearses it first. Approvals are signed, so a made-up "they said yes" is rejected. Staff can also answer the card with a message, like "make it 8 seats", and get a new one.
 
+A card can wait for days. So the server writes its text again when they confirm it. If it would now say something else, like another price, nothing is done and they get a new card.
+
 They run on `deepseek/deepseek-v4.1-flash-1017`, because AI Gateway's free tier has no Claude models. With credits on the account, set `AGENT_MODEL`, for example to `anthropic/claude-haiku-5.5`. To have Anthropic bill you directly, add your key under "Bring Your Own Key" in the gateway's settings. That needs credits on the account too.
 
 The free tier allows 5 requests per minute for each model *at each provider*, and one message takes 2 or 3. So a model that many providers have gets further: with this one, 80 requests went through in a minute. Production, previews, your computer and the evals share them. When they're used up, an assistant says after a few seconds that it's busy ([src/agent/model.ts](src/agent/model.ts)).
@@ -280,10 +282,24 @@ The free tier allows 5 requests per minute for each model *at each provider*, an
 Each step sends the whole conversation again, so most of the cost is text that the provider has read before. That costs a tenth, up to the first difference. So a request starts with exactly what the one before it sent ([src/agent/history.ts](src/agent/history.ts)):
 
 - **The instructions** are the same for everyone at a store.
-- **Who is asking, and when,** is in their messages. The server stamps its answer with the time of the message, and the browser sends that back with the history. So the time doesn't change when they take a while to answer a card.
-- **What was sent** stays as it was. Claude can also refuse a request when something changed before a thought of its own.
+- **Who is asking, and when,** is in their messages. The time is when the message was saved, so it doesn't change when they take a while to answer a card. For staff, the first message of each day also has a calendar, because models are bad at weekdays.
+- **What was sent** stays as it was. That's why messages are saved as `json`: `jsonb` changes the order of keys. Claude can also refuse a request when something changed before a thought of its own.
 
 Keep it that way when you change them. Every provider has a cache of its own. AI Gateway is asked to use two of them, and to keep a conversation with one. It still moves on when they're busy, which happens a lot on the free tier, but never to a provider that may train on prompts. Claude only caches what's marked, and AI Gateway does that too.
+
+### Saved chats
+
+A chat is still there after a reload, on another device, or a week later. Everyone has one with each assistant in a store. "Start over" clears it.
+
+**The server keeps it**, in `agent_messages` ([src/data/chats.ts](src/data/chats.ts)). The browser only sends what's new: a message, or an answer to a card. The server puts that into its own copy ([src/agent/chat.ts](src/agent/chat.ts)), so nobody can make up what was said before.
+
+- **A card is answered once**, also when it's open in two windows. The second one hears that the chat has changed, and can load the latest.
+- **An answer is saved after every step.** When someone leaves in the middle, the assistant stops, and they can ask again when they come back. What they had just confirmed is still done, and its answer is there later.
+- **A yes without a result** is left behind when the server is killed at the wrong moment. Nobody knows then whether it was done, so the chat says that and the model is told to look it up. It's never done a second time.
+- **Links to pay** are left out once they're 30 minutes old.
+- **After 80 messages**, or a change to a tool that its old calls don't fit, a chat can't go on and they have to start over.
+
+**Only the person in it can read a chat.** It has their name, their notes and their links to pay, and Postgres keeps everyone else out, the owner too. Owners read the trace, where those were taken out. Someone who is no longer staff can't read what they asked as staff.
 
 ### Traces
 
@@ -295,7 +311,7 @@ Every request to an assistant is recorded in Postgres: a **conversation** has **
 - **Requests that were turned away.** A conversation that got too long to answer is a failed run too. Only a request that can't be tied to a person isn't recorded, like one from someone who has signed out.
 - **Runs that were cut off.** Someone who closes the page leaves a run that says so, and the assistant stops. Vercel only tells the function because [vercel.json](vercel.json) asks for it. What they had just confirmed is still done. If the server is killed, the steps up to then are saved, and the run shows as never finished after 5 minutes.
 - **Conversations that were abandoned.** The person left before the answer was done, or didn't answer a card within 30 minutes. It isn't saved but worked out from the runs, so it no longer counts once they come back. Someone who left right after confirming got what they wanted, so that doesn't count either. Nor does someone who never replied to a question in plain text: that looks the same as being satisfied.
-- **Only what happened here.** The browser sends the whole history with each request and could have changed it. A trace takes the newest message from it, or their answer to a card, and nothing else.
+- **Only what happened here.** A trace takes the newest message, or their answer to a card, and nothing else.
 - **What it cost.** Each answer keeps what AI Gateway billed for it, and how much of its input came from a cache. AgentOps divides the cost of all conversations by those that ended with an answer, so a cheaper model that solves less doesn't look better. Conversations from before this was recorded are left out, and so are models outside AI Gateway.
 
 Each step is saved in its own transaction, so a refused booking doesn't take its trace with it. A trace that can't be saved is logged and never gets in anyone's way.
@@ -325,7 +341,7 @@ bun run eval --model deepseek/deepseek-v4.1-flash-1017,openai/gpt-5-mini   # A/B
 bun run eval --check-judge              # is the judge right about known answers?
 ```
 
-Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer, or the store's owner, talks to the real agent and answers the real confirmation cards. There are 48 scenarios in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety for the customers' assistant, and events and reports for the one for staff (the suite `events`). Those in [shopify.ts](evals/scenarios/shopify.ts) give the store a fake shop. They check the price from the shop, that the customer hears to pay, where and by when, what's said about paid and lapsed bookings, changing seats before paying, and that a new event stays a draft without a price.
+Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer, or the store's owner, talks to the real agent and answers the real confirmation cards. There are 51 scenarios in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety for the customers' assistant, and events and reports for the one for staff (the suite `events`). Those in [later.ts](evals/scenarios/later.ts) go on with a chat hours or weeks later, when things have changed. Those in [shopify.ts](evals/scenarios/shopify.ts) give the store a fake shop. They check the price from the shop, that the customer hears to pay, where and by when, what's said about paid and lapsed bookings, changing seats before paying, and that a new event stays a draft without a price.
 
 - **The database decides.** A check compares all of the customer's bookings, or every new event, with what they should be. So an extra or wrong one fails no matter how good the reply sounds.
 - **Text checks** cover what has to be said, like the price or that a session is sold out.
@@ -383,5 +399,5 @@ This compares versions before they ship. It doesn't split real customers between
 - Nothing sends email. People see changes to their bookings in the app, also when staff move a whole series.
 - When a customer cancels a booking at the moment staff cancel its session, one of them can be refused and has to try again.
 - Images go through a server action, so an upload is limited to 4 MB.
-- Reloading the page starts a new conversation. The old one is only in the traces.
-- Traces are kept forever, with what customers and staff wrote. Decide how long you need them before real people use this.
+- An open chat doesn't notice that it went on in another window until it's reloaded, or until someone tries to answer a card that's already answered.
+- Traces are kept forever, with what customers and staff wrote, and chats until someone starts over. Decide how long you need them before real people use this.

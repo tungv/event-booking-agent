@@ -8,7 +8,6 @@
  * and when is in their messages. Once sent, a message never changes.
  */
 import type { ModelMessage } from "ai";
-import { z } from "zod";
 
 /** Asks AI Gateway to make the most of the providers' caches. */
 export const cached = (chatId: string) => ({
@@ -24,31 +23,7 @@ export const cached = (chatId: string) => ({
   },
 });
 
-/** What an answer carries, so that the browser sends it back with the history. */
-export type Stamp = { sent: string };
-
-const stamped = z.object({
-  role: z.literal("assistant"),
-  metadata: z.object({ sent: z.iso.datetime() }),
-});
-const theirs = z.object({ role: z.literal("user") });
-
-/**
- * When each of the person's messages was sent, oldest first. Every answer says
- * it about the message before it. The newest one doesn't have an answer yet, or
- * only a card that they've just answered. The browser could have changed these,
- * so nothing but the prompt may rely on them.
- */
-export function sentTimes(messages: unknown[], now = new Date()): Date[] {
-  const times: Date[] = [];
-  let sent = now;
-  for (const message of messages.toReversed()) {
-    const answer = stamped.safeParse(message);
-    if (answer.success) sent = new Date(answer.data.metadata.sent);
-    else if (theirs.safeParse(message).success) times.unshift(sent);
-  }
-  return times;
-}
+const isTheirs = ({ role }: ModelMessage) => role === "user";
 
 /**
  * Puts a declined card back to how the model saw it at first. When it's sent
@@ -79,16 +54,23 @@ function restoreDeclined(messages: ModelMessage[]): ModelMessage[] {
   });
 }
 
-/** Adds to each of the person's messages what the model has to know about it. */
+/**
+ * Adds to each of the person's messages what the model has to know about it.
+ * That's when they sent it, and when they sent the one before it, if there is one.
+ * `sent` is oldest first.
+ */
 export function withContext(
   messages: ModelMessage[],
   sent: Date[],
-  describe: (sent: Date) => string[],
+  describe: (sent: Date, before?: Date) => string[],
 ): ModelMessage[] {
-  let index = -messages.filter(({ role }) => role === "user").length;
+  let index = sent.length - messages.filter(isTheirs).length;
   return restoreDeclined(messages).map((message): ModelMessage => {
     if (message.role !== "user") return message;
-    const lines = describe(sent.at(index++) ?? sent[0]).filter(Boolean);
+    const lines = describe(sent[index] ?? sent[0], sent[index - 1]).filter(
+      Boolean,
+    );
+    index++;
     const text = `<context>\n${lines.join("\n")}\n</context>`;
     const { content } = message;
     const said =

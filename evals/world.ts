@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { Client } from "pg";
 import { joinStore } from "@/data/accounts";
 import {
@@ -167,6 +168,9 @@ export type World = {
   bookings: () => Promise<BookingState[]>;
   neighbours: () => Promise<BookingState[]>;
   created: () => Promise<EventState[]>;
+  /** Someone else books these seats. */
+  takeSeats: (event: EventKey, session: number, seats: number) => Promise<void>;
+  setPrice: (event: EventKey, priceMinor: number) => Promise<void>;
 };
 
 const prefix = "eval-";
@@ -405,6 +409,21 @@ export async function createWorld(
     neighbour: neighbourBooking.reference,
     bookings: () => read("customer"),
     neighbours: () => read("neighbour"),
+    async takeSeats(event, session, seats) {
+      const profile = { name: "Minh Đỗ", email: "minh@example.com" };
+      const account = await joinStore(as("stranger"), profile);
+      const sessionId = sessions[event][session].id;
+      await createBooking(as("stranger"), account, {
+        sessionId,
+        seats,
+        note: "",
+      });
+    },
+    async setPrice(event, priceMinor) {
+      await withTenant(staff, (tx) =>
+        tx.update(events).set({ priceMinor }).where(eq(events.slug, event)),
+      );
+    },
     created: async () =>
       (await listEventsForStaff(staff))
         .filter(({ slug }) => !keys.includes(slug as EventKey))

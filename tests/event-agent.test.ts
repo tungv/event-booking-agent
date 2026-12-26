@@ -442,11 +442,9 @@ test("staff share the instructions, and the prompt asks for caching", async () =
     return model.doGenerateCalls[0];
   };
   const robin = await promptFor("Robin", "2027-01-08T02:00Z");
-  const sam = await promptFor("Sam", "2027-01-08T03:30Z");
+  const sam = await promptFor("Sam", "2027-02-10T03:30Z");
+  // Also on another day.
   expect(robin.prompt[0]).toEqual(sam.prompt[0]);
-  expect(JSON.stringify(robin.prompt[0])).toContain(
-    "The next four weeks: Fri 2027-01-08, Sat 2027-01-09",
-  );
   expect(robin.providerOptions?.gateway).toMatchObject({
     caching: "auto",
     disallowPromptTraining: true,
@@ -454,7 +452,11 @@ test("staff share the instructions, and the prompt asks for caching", async () =
   expect(sam.prompt[1]).toMatchObject({
     role: "user",
     content: [
-      { text: "<context>\nFrom: Sam\nSent: 2027-01-08 10:30\n</context>" },
+      {
+        text: expect.stringMatching(
+          /^<context>\nFrom: Sam\nSent: 2027-02-10 10:30\nThe next four weeks: Wed 2027-02-10, Thu 2027-02-11, .+\nThe two weeks before: Wed 2027-01-27, .+, Tue 2027-02-09\n<\/context>$/,
+        ),
+      },
       { text: "Hi" },
     ],
   });

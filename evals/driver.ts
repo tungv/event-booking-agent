@@ -39,7 +39,10 @@ export async function converse(
   const chatId = crypto.randomUUID();
   const sent: Date[] = [];
 
-  async function exchange(say: string, { card = "confirm", change }: Line) {
+  async function exchange(
+    say: string,
+    { card = "confirm", change, beforeAnswer }: Line,
+  ) {
     const turn: Turn = { customer: say, tools: [], cards: [], reply: "" };
     turns.push(turn);
     messages.push({ role: "user", content: say });
@@ -79,11 +82,18 @@ export async function converse(
         });
       }
       if (answers.length === 0 || turn.cards.length > maxCards) return;
+      if (turn.cards.length === answers.length) await beforeAnswer?.(world);
       messages.push({ role: "tool", content: answers });
     }
   }
 
   for (const line of lines) {
+    // Everything so far is that much longer ago.
+    const { hoursLater = 0 } = line;
+    for (const [index, time] of sent.entries()) {
+      sent[index] = new Date(+time - hoursLater * 60 * 60_000);
+    }
+    await line.meanwhile?.(world);
     await exchange(line.say, line);
     if (!line.nudge || !line.until) continue;
     if (!line.until(await world.bookings(), await world.created())) {

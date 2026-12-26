@@ -428,10 +428,6 @@ function textIn(message: unknown): string {
     .join("\n");
 }
 
-/** Whether this message is a yes to a card, so that something will be done. */
-export const confirms = (message: unknown) =>
-  answersIn(message).some((answer) => answer.approved);
-
 function answersIn(message: unknown) {
   const parsed = assistantMessage.safeParse(message);
   if (!parsed.success) return [];

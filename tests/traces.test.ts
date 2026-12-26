@@ -23,11 +23,13 @@ import {
   startTrace,
 } from "@/agent/trace";
 import { findMembership } from "@/data/accounts";
+import { inChat } from "@/data/chats";
 import {
   getConversation,
   getTraceStats,
   listConversations,
 } from "@/data/traces";
+import { toRequest } from "@/lib/chat";
 import { costPerResolved, dollars } from "@/lib/trace-text";
 import { createWorld, destroyWorlds, type World } from "../evals/world";
 
@@ -273,46 +275,86 @@ async function exchange<TOOLS extends ToolSet>(
     : [...messages, latest];
 }
 
-/** The same through what the route handler uses, for a customer who's gone. */
+/**
+ * The same through what the route handler uses, for a customer who's gone. The
+ * chat until then is saved first, because the server only believes its own.
+ */
 async function requestAndLeave(
   chatId: string,
-  messages: UIMessage[],
+  history: UIMessage[],
   script: MockLanguageModelV4,
   how: "abort" | "disconnect" = "abort",
 ) {
   const customer = { ...world.customer, store: world.store, chatId };
+  const { tenant, accountId } = customer;
+  const owner = { tenant, accountId, agent: "support" as const };
+  // exchange() doesn't give an answer an id, and the server does.
+  const messages = history.map((message, index) => ({
+    ...message,
+    id: message.id || `answer-${index}`,
+  }));
+  const last = messages.at(-1);
+  await inChat(owner, chatId, async ({ save }) => {
+    const before = last?.role === "user" ? messages.slice(0, -1) : messages;
+    for (const [index, message] of before.entries()) {
+      const role = index % 2 === 0 ? "user" : "assistant";
+      const turn = Math.floor(index / 2);
+      const content = message === last ? unanswered(message) : message;
+      await save({ turn, role, content, savedAt: new Date() });
+    }
+  });
   const browser = new AbortController();
   const { signal } = browser;
-  let trace: AgentTrace | undefined;
+  const rest: (() => Promise<void>)[] = [];
+  const { body } = toRequest({ id: chatId, messages, trigger: "" });
   const response = await respond(
     new Request("http://localhost/support", {
       method: "POST",
-      body: JSON.stringify({ id: chatId, messages }),
+      body: JSON.stringify(body),
       signal,
     }),
+    (task) => rest.push(task),
     async (chat) => {
-      trace = startTrace({
+      const trace = startTrace({
         agent: "support",
-        tenant: customer.tenant,
-        accountId: customer.accountId,
+        tenant,
+        accountId,
         person: {
           name: customer.customerName,
           storeName: customer.store.name,
         },
         chatId: chat.id,
         model: "scripted",
-        lastMessage: chat.messages.at(-1),
+        lastMessage: chat.message,
         signal,
       });
-      const context = { ...customer, sent: chat.sent };
-      return { agent: createSupportAgent(context, script, trace), trace };
+      return {
+        owner,
+        trace,
+        createAgent: ({ sent }) =>
+          createSupportAgent({ ...customer, sent }, script, trace),
+      };
     },
   );
   if (how === "abort") browser.abort();
   await response.body?.cancel();
-  await trace?.close();
+  await Promise.all(rest.map((task) => task()));
   return response;
 }
+
+/** The card as it was before they pressed a button. */
+const unanswered = (message: UIMessage): UIMessage => ({
+  ...message,
+  parts: message.parts.map((part) =>
+    "state" in part && part.state === "approval-responded"
+      ? ({
+          ...part,
+          state: "approval-requested",
+          approval: { ...part.approval, approved: undefined },
+        } as unknown as UIMessage["parts"][number])
+      : part,
+  ),
+});
 
 /** The conversation as the owner sees it. */
 async function read(text: string) {
@@ -544,10 +586,16 @@ describe("a trace", () => {
       );
       expect(await booked()).toBe(before + 1);
       const { runs } = await read(opening);
-      expect(runs.map((run) => run.status)).toEqual(["waiting", "left"]);
-      expect(outline(runs[1]).slice(0, 2)).toEqual([
+      // The answer is there when they come back. It only counts as one if
+      // nothing said that they had left.
+      expect(runs.map((run) => run.status)).toEqual([
+        "waiting",
+        how === "abort" ? "left" : "answered",
+      ]);
+      expect(outline(runs[1])).toEqual([
         "customer bookSeats ok",
         "tool bookSeats ok",
+        "model ok",
       ]);
     }
   });
@@ -561,7 +609,10 @@ describe("a trace", () => {
 
   test("keeps a conversation that was too long to answer", async () => {
     const opening = "Message number one";
-    const long = Array.from({ length: 81 }, () => says(opening));
+    const reply = { role: "assistant" as const, parts: says("Hi").parts };
+    const long = Array.from({ length: 81 }, (_, index) =>
+      index % 2 === 0 ? says(opening) : { ...says(""), ...reply },
+    );
     const script = model({ say: "Unused" });
     const response = await requestAndLeave("long", long, script);
     expect(response.status).toBe(400);

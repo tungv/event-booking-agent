@@ -1,44 +1,74 @@
 import { after } from "next/server";
+import { restore } from "@/agent/chat";
 import { supportModel } from "@/agent/model";
 import { respond } from "@/agent/respond";
 import { createSupportAgent } from "@/agent/support-agent";
 import { startTrace } from "@/agent/trace";
-import { currentProfile, requireAccount } from "@/lib/session";
+import { forgetChats } from "@/data/chats";
+import { currentProfile, getStoreContext, requireAccount } from "@/lib/session";
 
 export const maxDuration = 60;
 
-export async function POST(
-  request: Request,
-  { params }: RouteContext<"/s/[store]/support">,
-) {
+type Context = RouteContext<"/s/[store]/support">;
+
+export async function POST(request: Request, { params }: Context) {
   const { store: slug } = await params;
-  return respond(request, async ({ messages, id, trigger, sent }) => {
+  return respond(request, after, async ({ id, message, trigger }) => {
     // The proxy has checked for a session, but this decides whose it is.
     const [context, user] = await Promise.all([
       requireAccount(slug),
       currentProfile(),
     ]);
+    const { store, tenant, accountId } = context;
     const customerName = user?.profile.name ?? "";
     const trace = startTrace({
       agent: "support",
-      tenant: context.tenant,
-      accountId: context.accountId,
-      person: { name: customerName, storeName: context.store.name },
+      tenant,
+      accountId,
+      person: { name: customerName, storeName: store.name },
       chatId: id,
       model: supportModel,
-      lastMessage: messages.at(-1),
+      lastMessage: message,
       retry: trigger === "regenerate-message",
       signal: request.signal,
     });
-    // Runs when the response ends, and also when it's cut off or never starts.
-    after(() => trace.close());
     return {
-      agent: createSupportAgent(
-        { ...context, customerName, chatId: id, sent },
-        supportModel,
-        trace,
-      ),
+      owner: { tenant, accountId, agent: "support" },
       trace,
+      createAgent: ({ sent, refused }) =>
+        createSupportAgent(
+          { ...context, customerName, chatId: id, sent, onRefused: refused },
+          supportModel,
+          trace,
+        ),
     };
   });
+}
+
+/** Looking at the chat is no reason to open an account, so this doesn't. */
+async function find({ params }: Context) {
+  const { store, membership, tenant } = await getStoreContext(
+    (await params).store,
+  );
+  const owner = membership && {
+    tenant,
+    accountId: membership.accountId,
+    agent: "support" as const,
+  };
+  return { store, owner };
+}
+
+/** Their chat, for when they come back to it. */
+export async function GET(_: Request, context: Context) {
+  const { store, owner } = await find(context);
+  return Response.json(
+    owner ? await restore(owner, store.timezone) : { messages: [] },
+  );
+}
+
+/** Starts over. */
+export async function DELETE(_: Request, context: Context) {
+  const { owner } = await find(context);
+  if (owner) await forgetChats(owner);
+  return new Response(null, { status: 204 });
 }

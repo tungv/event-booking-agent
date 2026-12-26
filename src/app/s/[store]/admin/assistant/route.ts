@@ -1,21 +1,22 @@
 import { revalidateTag } from "next/cache";
 import { after } from "next/server";
+import { restore } from "@/agent/chat";
 import { createEventAgent } from "@/agent/event-agent";
 import { eventModel } from "@/agent/model";
 import { respond } from "@/agent/respond";
 import { startTrace } from "@/agent/trace";
+import { forgetChats } from "@/data/chats";
 import { tags } from "@/lib/cache-tags";
 import { currentProfile, requireStaff } from "@/lib/session";
 
 // Writing an event can take a model most of a minute.
 export const maxDuration = 120;
 
-export async function POST(
-  request: Request,
-  { params }: RouteContext<"/s/[store]/admin/assistant">,
-) {
+type Context = RouteContext<"/s/[store]/admin/assistant">;
+
+export async function POST(request: Request, { params }: Context) {
   const { store: slug } = await params;
-  return respond(request, async ({ messages, id, trigger, sent }) => {
+  return respond(request, after, async ({ id, message, trigger }) => {
     const [{ store, tenant, accountId }, user] = await Promise.all([
       requireStaff(slug),
       currentProfile(),
@@ -28,27 +29,48 @@ export async function POST(
       person: { name: staffName, storeName: store.name },
       chatId: id,
       model: eventModel,
-      lastMessage: messages.at(-1),
+      lastMessage: message,
       retry: trigger === "regenerate-message",
       signal: request.signal,
     });
-    // Runs when the response ends, and also when it's cut off or never starts.
-    after(() => trace.close());
-    const agent = createEventAgent(
-      {
-        store,
-        tenant,
-        staffName,
-        chatId: id,
-        sent,
-        // updateTag() only works in server actions. This is the same for the
-        // next visitor, and takes effect when the response has been sent.
-        onCreated: () =>
-          revalidateTag(tags.storeEvents(store.id), { expire: 0 }),
-      },
-      eventModel,
+    return {
+      owner: { tenant, accountId, agent: "event" },
       trace,
-    );
-    return { agent, trace };
+      createAgent: ({ sent, refused }) =>
+        createEventAgent(
+          {
+            store,
+            tenant,
+            staffName,
+            chatId: id,
+            sent,
+            // updateTag() only works in server actions. This is the same for the
+            // next visitor, and takes effect when the response has been sent.
+            onCreated: () =>
+              revalidateTag(tags.storeEvents(store.id), { expire: 0 }),
+            onRefused: refused,
+          },
+          eventModel,
+          trace,
+        ),
+    };
   });
+}
+
+async function find({ params }: Context) {
+  const { store, tenant, accountId } = await requireStaff((await params).store);
+  return { store, owner: { tenant, accountId, agent: "event" as const } };
+}
+
+/** Their chat, for when they come back to it. */
+export async function GET(_: Request, context: Context) {
+  const { store, owner } = await find(context);
+  return Response.json(await restore(owner, store.timezone));
+}
+
+/** Starts over. */
+export async function DELETE(_: Request, context: Context) {
+  const { owner } = await find(context);
+  await forgetChats(owner);
+  return new Response(null, { status: 204 });
 }

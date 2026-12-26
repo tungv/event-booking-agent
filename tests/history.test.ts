@@ -1,103 +1,23 @@
 /** Whether a request starts with exactly what the one before it sent. */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Chat } from "@ai-sdk/react";
-import {
-  DefaultChatTransport,
-  isToolUIPart,
-  simulateStreamingMiddleware,
-  type ToolLoopAgent,
-  type UIMessage,
-  wrapLanguageModel,
-} from "ai";
+import { afterAll, describe, expect, test } from "bun:test";
 import { asChange, changeIn } from "@/agent/change";
-import { createEventAgent } from "@/agent/event-agent";
-import { sentTimes } from "@/agent/history";
-import { type Chat as ChatRequest, respond } from "@/agent/respond";
-import { createSupportAgent } from "@/agent/support-agent";
-import { scriptedModel } from "../evals/scripted";
+import type { AgentName } from "@/db/schema";
 import type { Step } from "../evals/types";
 import { createWorld, destroyWorlds, type World } from "../evals/world";
+import { age, openWindow } from "./chat-window";
 
 process.env.TOOL_APPROVAL_SECRET ??= "a secret for the tests";
 
-let world: World;
-beforeAll(async () => {
-  world = await createWorld();
-});
-afterAll(() => destroyWorlds([world.store.id]));
+const worlds: string[] = [];
+afterAll(() => destroyWorlds(worlds));
 
-const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60_000);
-
-/** The chat window, talking to the real route code and a scripted model. */
-function open(
-  steps: Step[],
-  agentFor: (chat: ChatRequest, model: never) => unknown,
-) {
-  const script = scriptedModel(steps);
-  const model = wrapLanguageModel({
-    model: script,
-    middleware: simulateStreamingMiddleware(),
-  });
-  const chat = new Chat<UIMessage>({
-    transport: new DefaultChatTransport({
-      api: "http://localhost/chat",
-      fetch: (async (url: string, init: RequestInit) =>
-        respond(new Request(url, init), async (chat) => ({
-          agent: agentFor(chat, model as never) as ToolLoopAgent,
-        }))) as unknown as typeof fetch,
-    }),
-  });
-  return {
-    say: (text: string) => chat.sendMessage({ text }),
-    /** Answers the card, long after it came. */
-    async answer(approved: boolean, reason?: string) {
-      const last = chat.messages.at(-1);
-      const card = last?.parts
-        .filter(isToolUIPart)
-        .find(({ state }) => state === "approval-requested");
-      if (!last || !card?.approval) throw new Error("There's no card.");
-      await chat.addToolApprovalResponse({
-        id: card.approval.id,
-        approved,
-        reason,
-      });
-      await chat.sendMessage();
-    },
-    /** As if everything so far had happened two hours ago. */
-    age() {
-      chat.messages = chat.messages.map((message) =>
-        message.metadata
-          ? { ...message, metadata: { sent: twoHoursAgo.toISOString() } }
-          : message,
-      );
-    },
-    messages: () => chat.messages,
-    prompts: () => script.doGenerateCalls.map(({ prompt }) => prompt),
-  };
+/** A chat in a store of its own, so that turning back its clock bothers nobody. */
+async function open(agent: AgentName, steps: (world: World) => Step[]) {
+  const world = await createWorld();
+  worlds.push(world.store.id);
+  const chat = await openWindow(world, agent, { steps: steps(world) });
+  return { ...chat, world, twoHoursPass: () => age(world, 120) };
 }
-
-const customers = (chat: ChatRequest, model: never) =>
-  createSupportAgent(
-    {
-      ...world.customer,
-      store: world.store,
-      customerName: "Casey",
-      chatId: chat.id,
-      sent: chat.sent,
-    },
-    model,
-  );
-const staffs = (chat: ChatRequest, model: never) =>
-  createEventAgent(
-    {
-      ...world.staff,
-      store: world.store,
-      staffName: "Robin",
-      chatId: chat.id,
-      sent: chat.sent,
-    },
-    model,
-  );
 
 function expectOnlyAdditions(prompts: object[][]) {
   for (const [index, prompt] of prompts.entries()) {
@@ -108,20 +28,17 @@ function expectOnlyAdditions(prompts: object[][]) {
 
 describe("a request starts with what the last one sent", () => {
   test("after a card and a new message, however long they take", async () => {
-    const chat = open(
-      [
-        { tool: "searchEvents", input: { query: "coffee" } },
-        {
-          tool: "bookSeats",
-          input: { sessionId: world.sessionId("coffee", 1), seats: 2 },
-        },
-        { say: "Booked." },
-        { say: "You're welcome." },
-      ],
-      customers,
-    );
+    const chat = await open("support", (world) => [
+      { tool: "searchEvents", input: { query: "coffee" } },
+      {
+        tool: "bookSeats",
+        input: { sessionId: world.sessionId("coffee", 1), seats: 2 },
+      },
+      { say: "Booked." },
+      { say: "You're welcome." },
+    ]);
     await chat.say("Two seats for coffee");
-    chat.age();
+    await chat.twoHoursPass();
     await chat.answer(true);
     await chat.say("Thanks");
     const prompts = chat.prompts();
@@ -129,18 +46,39 @@ describe("a request starts with what the last one sent", () => {
     // The first two were sent before the clock was turned back.
     expectOnlyAdditions(prompts.slice(0, 2));
     expectOnlyAdditions(prompts.slice(2));
+    expect(prompts[2].slice(2)).toEqual(
+      expect.arrayContaining(prompts[1].slice(2)),
+    );
 
     const [first, second] = (prompts.at(-1) ?? [])
       .filter(({ role }) => role === "user")
       .map((message) => JSON.stringify(message));
-    expect(first).toContain("Sent: ");
-    expect(second).toContain("Sent: ");
     const time = (text: string) => text.match(/Sent: ([^\\]+)/)?.[1];
+    expect(time(first)).toBeString();
+    expect(time(second)).toBeString();
     expect(time(first)).not.toBe(time(second));
-    // Still the same after the answer was added to it.
-    expect(chat.messages()[1].metadata).toEqual({
-      sent: twoHoursAgo.toISOString(),
+  });
+
+  test("when what they confirmed can't be done as the card said", async () => {
+    const book = (world: World) => ({
+      tool: "bookSeats",
+      input: { sessionId: world.sessionId("coffee", 1), seats: 2 },
     });
+    const chat = await open("support", (world) => [
+      book(world),
+      book(world),
+      { say: "Booked." },
+    ]);
+    await chat.say("Two seats for coffee");
+    const { world } = chat;
+    await world.setPrice("coffee", 500_000);
+    await chat.answer(true);
+    await chat.answer(true);
+    expect(await world.bookings()).toHaveLength(1);
+    const prompts = chat.prompts();
+    expect(prompts).toHaveLength(3);
+    expect(JSON.stringify(prompts[1])).toContain("Something has changed since");
+    expectOnlyAdditions(prompts);
   });
 
   test("when staff answer a card with a change", async () => {
@@ -151,17 +89,14 @@ describe("a request starts with what the last one sent", () => {
       price: 20,
       sessions: [{ startsAt: "2083-01-08T19:00", minutes: 90, seats: 8 }],
     };
-    const chat = open(
-      [
-        { tool: "lookUpStore", input: {} },
-        { tool: "createEvent", input: event },
-        { tool: "createEvent", input: { ...event, price: 25 } },
-        { say: "Done." },
-      ],
-      staffs,
-    );
+    const chat = await open("event", () => [
+      { tool: "lookUpStore", input: {} },
+      { tool: "createEvent", input: event },
+      { tool: "createEvent", input: { ...event, price: 25 } },
+      { say: "Done." },
+    ]);
     await chat.say("A glazing class");
-    chat.age();
+    await chat.twoHoursPass();
     await chat.answer(false, asChange("Make it 25"));
     await chat.answer(true);
     await chat.say("Thanks");
@@ -178,38 +113,32 @@ describe("a request starts with what the last one sent", () => {
   });
 });
 
-describe("when a message was sent", () => {
-  const now = new Date("2027-01-08T12:00:00.000Z");
-  const said = { role: "user", parts: [] };
-  const answered = (sent: unknown) => ({
-    role: "assistant",
-    metadata: { sent },
-  });
-  const early = "2027-01-08T09:00:00.000Z";
-  const later = "2027-01-08T10:00:00.000Z";
-  const times = (messages: unknown[]) =>
-    sentTimes(messages, now).map((time) => time.toISOString());
-
-  test("is in the answer to it, and now if there's none", () => {
-    expect(times([said, answered(early), said, answered(later), said])).toEqual(
-      [early, later, now.toISOString()],
+test("staff get a calendar of the weeks around each day they write on", async () => {
+  const chat = await open("event", () => [{ say: "Hello." }]);
+  await chat.say("Hi");
+  await chat.say("Hi again");
+  await age(chat.world, 21 * 24 * 60);
+  await chat.say("Good morning");
+  await chat.say("Still there?");
+  const prompts = chat.prompts();
+  const [instructions, ...others] = prompts.at(-1) ?? [];
+  // It would be out of date there, or change what every request starts with.
+  expect(JSON.stringify(instructions)).not.toMatch(/\d{4}-\d{2}-\d{2},/);
+  const calendars = others
+    .filter(({ role }) => role === "user")
+    .map(
+      (message) =>
+        JSON.stringify(message).match(/The next four weeks: \w+ ([\d-]+)/)?.[1],
     );
-  });
-
-  test("doesn't change when they answer its card", () => {
-    expect(times([said, answered(early)])).toEqual([early]);
-  });
-
-  test("is the same for messages that got one answer", () => {
-    expect(times([said, said, answered(early)])).toEqual([early, early]);
-  });
-
-  test("is now if the browser sends nonsense", () => {
-    for (const sent of [undefined, "yesterday", 5, {}]) {
-      expect(times([said, answered(sent)])).toEqual([now.toISOString()]);
-    }
-    expect(times([null, "user", said])).toEqual([now.toISOString()]);
-  });
+  expect(calendars).toEqual([
+    expect.any(String),
+    undefined,
+    expect.any(String),
+    undefined,
+  ]);
+  const [first, , third] = calendars.map((date) => Date.parse(date ?? ""));
+  expect((third - first) / 86_400_000).toBe(21);
+  expectOnlyAdditions(prompts.slice(2));
 });
 
 test("what staff typed on a card is shown without the note for the model", () => {

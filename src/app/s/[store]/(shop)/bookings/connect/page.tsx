@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { CopyEndpoint } from "@/components/copy-endpoint";
+import { AgentSetup } from "@/components/agent-setup";
 import { oauthResource } from "@/lib/mcp-oauth";
 import { getStoreContext, requireUser } from "@/lib/session";
 
@@ -34,49 +34,14 @@ async function Connections({ params }: Pick<Props, "params">) {
       {personal ? (
         <>
           <p className="mt-3 text-soft">
-            In your agent’s settings, add a remote MCP server using Streamable
-            HTTP. Paste a URL below, then sign in to Doorlist and review access
-            for <strong className="text-ink">{store.name}</strong>.
+            Connect to <strong className="text-ink">{store.name}</strong> with
+            your Doorlist account. No API key needed.
           </p>
-          <section className="panel mt-7 p-5 sm:p-6">
-            <h2 className="font-display text-xl font-semibold">
-              Personal bookings
-            </h2>
-            <p className="mt-2 text-soft">
-              Check availability, view your reservations, book or change seats,
-              cancel bookings and request refunds. You complete checkout
-              yourself.
-            </p>
-            <CopyEndpoint
-              url={personal.resource}
-              label="personal bookings URL"
-            />
-          </section>
-          {management && (
-            <section
-              id="owner"
-              className="panel mt-4 scroll-mt-5 p-5 target:border-curtain sm:p-6"
-            >
-              <h2 className="font-display text-xl font-semibold">
-                Owner access
-              </h2>
-              <p className="mt-2 text-soft">
-                Includes personal bookings, plus viewing drafts, creating and
-                publishing events, and adding sessions.
-              </p>
-              <p className="mt-3 font-medium text-curtain-deep">
-                Your agent can also cancel entire events and affected
-                reservations.
-              </p>
-              <CopyEndpoint url={management.resource} label="owner URL" />
-              <Link
-                className="link mt-4 inline-block text-sm"
-                href={`/s/${slug}/admin`}
-              >
-                Back to overview
-              </Link>
-            </section>
-          )}
+          <AgentSetup
+            slug={slug}
+            personal={personal.resource}
+            management={management ? management.resource : null}
+          />
           <p className="mt-5 text-sm text-soft">
             Connect only agents you trust. They can act after you leave. Turn on
             approval for changes in your agent’s settings.

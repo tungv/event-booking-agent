@@ -1,12 +1,13 @@
 import "server-only";
 import type { UIMessage } from "ai";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { type Tenant, type Tx, withTenant } from "@/db/client";
+import { and, asc, desc, eq, inArray, max, sql } from "drizzle-orm";
+import { type Tenant, type Tx, withScheduler, withTenant } from "@/db/client";
 import {
   type AgentName,
   agentConversations,
   agentMessages,
   type ChatRole,
+  daysChatsAreKept,
 } from "@/db/schema";
 
 /** Whose chat it is, and with which assistant. */
@@ -185,4 +186,46 @@ export async function forgetChats(owner: ChatOwner): Promise<void> {
       ),
     );
   });
+}
+
+/**
+ * Deletes the chats that nobody wrote in for 90 days, in every store. The traces
+ * stay. Running it twice, or not for a few days, does no harm.
+ */
+export async function forgetOldChats({
+  conversationId: only,
+}: {
+  /** For tests, which share a database: leaves out all other chats. */
+  conversationId?: string;
+} = {}) {
+  const old = await withScheduler((tx) =>
+    tx
+      .select({ id: agentMessages.conversationId })
+      .from(agentMessages)
+      .where(only ? eq(agentMessages.conversationId, only) : undefined)
+      .groupBy(agentMessages.conversationId)
+      .having(
+        sql`${max(agentMessages.savedAt)} < now() - make_interval(days => ${daysChatsAreKept})`,
+      ),
+  );
+  let forgotten = 0;
+  let failed = 0;
+  // Each on its own, so that one that fails doesn't stop the others.
+  for (const { id } of old) {
+    try {
+      const deleted = await withScheduler(async (tx) => {
+        await lock(tx, id);
+        // They may just have come back to it. Postgres then deletes nothing.
+        return tx
+          .delete(agentMessages)
+          .where(eq(agentMessages.conversationId, id))
+          .returning({ id: agentMessages.conversationId });
+      });
+      if (deleted.length > 0) forgotten++;
+    } catch (error) {
+      console.error(`Chat ${id} wasn't deleted.`, error);
+      failed++;
+    }
+  }
+  return { forgotten, failed };
 }

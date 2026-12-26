@@ -15,6 +15,10 @@
     {
       "path": "/api/settle-payments",
       "schedule": "0 19 * * *"
+    },
+    {
+      "path": "/api/forget-chats",
+      "schedule": "0 20 * * *"
     }
   ]
 }

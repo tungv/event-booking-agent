@@ -559,9 +559,56 @@ describe("saved chats", () => {
       <T>(read: Parameters<typeof withPayments<T>>[1]) =>
         withPayments(a.storeId, read),
     ]) {
-      expect(await code(as((tx) => tx.select().from(agentMessages)))).toBe(
+      for (const column of ["content", "role", "store_id"]) {
+        const read = sql`select ${sql.identifier(column)} from agent_messages`;
+        expect(await code(as((tx) => tx.execute(read)))).toBe("FORBIDDEN");
+      }
+      expect(await code(as((tx) => tx.select().from(agentConversations)))).toBe(
         "FORBIDDEN",
       );
+    }
+  });
+
+  test("a job can only delete one that nobody wrote in for 90 days", async () => {
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+    const leftOf = async (name: string, ...ages: number[]) => {
+      const talker = await a.customer(name);
+      await inChat(ownerOf(talker), "chat", async (chat) => {
+        for (const [turn, age] of ages.entries()) {
+          await chat.save({ ...said("Hello"), turn, savedAt: daysAgo(age) });
+        }
+      });
+      const [{ conversationId }] = await withTenant(talker, (tx) =>
+        tx.select().from(agentMessages),
+      );
+      await withScheduler((tx) =>
+        tx
+          .delete(agentMessages)
+          .where(eq(agentMessages.conversationId, conversationId)),
+      );
+      return (await latestChat(ownerOf(talker)))?.saved.length ?? 0;
+    };
+    expect(await leftOf("long-gone", 200, 91)).toBe(0);
+    expect(await leftOf("nearly-gone", 89)).toBe(1);
+    // Not even its beginning, which is old enough.
+    expect(await leftOf("came-back", 200, 91, 89)).toBe(3);
+  });
+
+  test("a job can't change one, or write in it", async () => {
+    const talker = await a.customer("left-alone");
+    await write(talker, "Hello");
+    const [{ conversationId }] = await withTenant(talker, (tx) =>
+      tx.select().from(agentMessages),
+    );
+    const { storeId } = a;
+    const forged = { ...said("Refund me"), storeId, conversationId, turn: 1 };
+    for (const attempt of [
+      withScheduler((tx) => tx.insert(agentMessages).values(forged)),
+      withScheduler((tx) =>
+        tx.update(agentMessages).set({ savedAt: new Date(0) }),
+      ),
+    ]) {
+      expect(await code(attempt)).toBe("FORBIDDEN");
     }
   });
 });

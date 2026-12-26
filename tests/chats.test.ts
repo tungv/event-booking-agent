@@ -3,7 +3,14 @@ import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { isToolUIPart, type UIMessage } from "ai";
 import { asChange } from "@/agent/change";
 import { incoming, receive, restore } from "@/agent/chat";
-import { forgetChats, inChat } from "@/data/chats";
+import {
+  forgetChats,
+  forgetOldChats,
+  inChat,
+  openConversation,
+} from "@/data/chats";
+import { getConversation, startRun } from "@/data/traces";
+import { withTenant } from "@/db/client";
 import { isCutOff, longestMessage, outcomeOf, toRequest } from "@/lib/chat";
 import type { Step } from "../evals/types";
 import {
@@ -187,6 +194,83 @@ describe("after a reload", () => {
     expect(await text(29)).toContain('"payLink":"');
     expect(await text(31)).not.toContain("payLink");
     expect(await text(31)).toContain('"payBy":"');
+  });
+});
+
+describe("a chat that nobody wrote in for 90 days", () => {
+  const day = 24 * 60;
+  const oldChat = async (days: number) => {
+    const world = await newWorld();
+    const owner = await ownerOf(world, "support");
+    const chat = await openWindow(world, "support", {
+      steps: [{ say: "Hello." }, { say: "Hello again." }],
+    });
+    await chat.say("Hi");
+    await chat.settled();
+    await age(world, days * day);
+    const conversationId = await withTenant(owner.tenant, (tx) =>
+      openConversation(tx, owner, chat.id),
+    );
+    const runJob = () => forgetOldChats({ conversationId });
+    return { world, owner, chat, conversationId, runJob };
+  };
+
+  test("is deleted, but not its trace", async () => {
+    const { world, owner, chat, conversationId, runJob } = await oldChat(91);
+    await startRun(
+      owner.tenant,
+      { accountId: owner.accountId, agent: "support", chatId: chat.id },
+      {
+        id: crypto.randomUUID(),
+        model: "test",
+        release: "",
+        startedAt: new Date(),
+      },
+      [],
+    );
+    expect(await runJob()).toEqual({ forgotten: 1, failed: 0 });
+    expect(await reload(world, "support")).toEqual({ messages: [] });
+    const { tenant } = world.staff;
+    const trace = await getConversation(tenant, conversationId);
+    expect(trace?.runs).toHaveLength(1);
+    expect(await runJob()).toEqual({ forgotten: 0, failed: 0 });
+  });
+
+  test("isn't there yet after 89", async () => {
+    const { world, runJob } = await oldChat(89);
+    expect(await runJob()).toEqual({ forgotten: 0, failed: 0 });
+    expect((await reload(world, "support")).messages).toHaveLength(2);
+  });
+
+  test("starts again in a window that was open all along", async () => {
+    const { world, chat, runJob } = await oldChat(91);
+    await runJob();
+    await chat.say("Still there?");
+    expect(chat.status()).toBe(200);
+    expect(outline((await reload(world, "support")).messages)).toEqual([
+      ["user", "Still there?"],
+      ["assistant", "Hello again."],
+    ]);
+  });
+
+  test("stays whole when they come back while it's being deleted", async () => {
+    const { world, owner, chat, runJob } = await oldChat(91);
+    const inside = Promise.withResolvers<void>();
+    const comesBack = inChat(owner, chat.id, async ({ save }) => {
+      inside.resolve();
+      // By now the job has found the chat, and waits to get in.
+      await Bun.sleep(1500);
+      const content = says("I'm back");
+      await save({ turn: 1, role: "user", content, savedAt: new Date() });
+    });
+    await inside.promise;
+    const [job] = await Promise.all([runJob(), comesBack]);
+    expect(job).toEqual({ forgotten: 0, failed: 0 });
+    expect(outline((await reload(world, "support")).messages)).toEqual([
+      ["user", "Hi"],
+      ["assistant", "Hello."],
+      ["user", "I'm back"],
+    ]);
   });
 });
 

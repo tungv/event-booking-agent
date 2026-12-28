@@ -254,7 +254,7 @@ export async function investigate(
       }),
       inspect: tool({
         description:
-          "Read ordered run outcomes and tool steps for selected candidate numbers.",
+          "Read ordered outcomes, release identifiers and failed step durations for selected candidates. Shared releases alone do not establish causality.",
         inputSchema: z.object({
           numbers: z.array(z.number().int().positive()).min(1).max(3),
         }),
@@ -289,7 +289,13 @@ export async function investigate(
                   )
                   .slice(-10);
                 return [
-                  ...steps.map((s) => `${s.kind} ${s.tool} ${s.status}`),
+                  ...(/^[0-9a-f]{7,40}$/i.test(r.release)
+                    ? [`release ${r.release.slice(0, 7)}`]
+                    : []),
+                  ...steps.map(
+                    (s) =>
+                      `${s.kind} ${s.tool} ${s.status}${s.status === "failed" && s.durationMs > 0 ? ` (${s.durationMs} ms)` : ""}`,
+                  ),
                   r.status,
                 ].join(" → ");
               });

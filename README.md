@@ -87,6 +87,14 @@ bun run design use everything      # start over from a file in design/states, or
 
 Saving the file replaces all data, including what you did in the app since. The app never writes to it. The address of a page stays the same when only its data changes.
 
+### AgentOps incident demo
+
+Run `bun run design use incident` and start `bun run design` if it isn't running. Open [Saigon Supper Club in AgentOps](http://localhost:3000/agentops?as=operator&store=saigon-supper-club), choose **Compare weeks**, then **Investigate**. Follow the second trace to see a booking timeout followed by a lookup and a cautious reply. Repeat for Harbour Clay Studio to check whether the issue is widespread.
+
+The fixture creates 280 synthetic support conversations over 14 rolling days. Each shop has 70 conversations per week, including one catalogue failure, seven sold-out refusals and seven unanswered confirmation cards. Four days ago, Saigon alone switched from fictional release `a31c809` to `b72d4ef`. Twelve booking calls then timed out after five seconds. Eight runs failed and four still answered after checking existing bookings. All twelve count as faults. Saigon moves from 1/70 to 13/70 while Harbour stays at 1/70. The timing suggests a release to investigate. It cannot prove the cause.
+
+Design mode uses a scripted model with real trace queries. These traces do not create bookings or contact Shopify. Reapply the state before a demo to reset the rolling dates. Run `bun run design use demo` to restore the normal examples.
+
 **Shopify.** `bun run design use shopify` shows it. In the state file, a store says `"shopify": "connected"`, `"disconnected"`, or `"saved"` when its app was entered but not approved in Shopify yet, and an event that's sold there has `"shopify": { "title": "Supper ticket", "price": 95 }`, or `"gone": true` if the shop no longer has the product. A booking of such an event can name its `checkout` (`open`, `lapsed`, `expired`, `paid`, `refunded`, or `none` for one from before the event was linked), and how much was `refunded`. A fake shop in memory stands in for Shopify, and a page that says so stands in for its checkout and for approving an app. Nothing can be paid or approved there: to see a booking once it's paid, set its `checkout` to `paid`.
 
 For anything else there's SQL, which skips the rules about what may change into what:

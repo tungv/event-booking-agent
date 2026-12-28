@@ -259,7 +259,12 @@ export const investigatorModel = follow(({ results, wants }) => {
   if (wants(/which tools/) && !results.has("toolPerformance"))
     return { tool: "toolPerformance", input: { days: "7", rankBy: "failed" } };
   const scan = results.get("scan") as
-    | { conversations: number; withProblems: number; abandoned: number }
+    | {
+        conversations: number;
+        withProblems: number;
+        abandoned: number;
+        candidates: { number: number }[];
+      }
     | undefined;
   if (!scan)
     return {
@@ -273,8 +278,30 @@ export const investigatorModel = follow(({ results, wants }) => {
         days: wants(/30/) ? "30" : "7",
       },
     };
-  if (!results.has("inspect"))
-    return { tool: "inspect", input: { numbers: [1] } };
+  const numbers = scan.candidates.slice(0, 3).map((c) => c.number);
+  if (!results.has("inspect")) return { tool: "inspect", input: { numbers } };
+  const inspected = results.get("inspect") as { events: string[] }[];
+  const failures = inspected.filter((trace) =>
+    trace.events.some((event) => event.includes("bookSeats failed")),
+  );
+  const recovered = failures.filter((trace) =>
+    trace.events.at(-1)?.endsWith("answered"),
+  ).length;
+  const comparison = results.get("comparePeriods") as
+    | {
+        current: { faultPercent: number | null };
+        previous: { faultPercent: number | null };
+      }
+    | undefined;
+  const change =
+    comparison && comparison.previous.faultPercent !== null
+      ? `Faults affected ${comparison.current.faultPercent}% of conversations this week and ${comparison.previous.faultPercent}% the previous week. `
+      : "";
+  const observation = failures.length
+    ? `Of ${inspected.length} traces inspected, ${failures.length} had a failed booking call. The assistant still answered in ${recovered} of those cases.`
+    : wants(/abandon/)
+      ? "Check the last recorded action in each trace. The reason for leaving is unknown."
+      : "The most recent matching traces are shown below.";
   const { conversations, withProblems, abandoned } = scan;
   return {
     tool: "finish",
@@ -282,10 +309,11 @@ export const investigatorModel = follow(({ results, wants }) => {
       conversations,
       withProblems,
       abandoned,
-      citations: [1],
-      finding:
-        "Design preview · The most recent matching trace is shown below.",
-      next: "Open the trace to check the last tool outcome.",
+      citations: numbers,
+      finding: `Design preview · ${change}${observation}`,
+      next: failures.length
+        ? "Compare the release and failed call durations with the other store before attributing a cause."
+        : "Open the trace to check the last tool outcome.",
       scenario: wants(/regression/)
         ? "Given a tool fault, when the assistant responds, then it must not claim success."
         : "",

@@ -51,6 +51,42 @@ describe.serial("states", () => {
     });
   }
 
+  test("the booking incident is isolated to one release and store", async () => {
+    await use(await readState("incident"));
+    const periods =
+      await query(`select s.slug, r.started_at >= now()-interval '7 days' as recent,
+      count(distinct r.conversation_id)::int as conversations,
+      count(distinct r.conversation_id) filter(where t.status='failed')::int as faults,
+      count(*) filter(where t.status='refused')::int as refusals
+      from agent_runs r join stores s on s.id=r.store_id join agent_steps t on t.run_id=r.id
+      group by 1,2 order by 1,2`);
+    expect(periods).toEqual(
+      ["harbour-clay-studio", "saigon-supper-club"].flatMap((slug) =>
+        [false, true].map((recent) => ({
+          slug,
+          recent,
+          conversations: 70,
+          faults: recent && slug === "saigon-supper-club" ? 13 : 1,
+          refusals: 7,
+        })),
+      ),
+    );
+    expect(
+      await query(`select r.release, r.status, t.duration_ms, count(*)::int as calls
+      from agent_runs r join agent_steps t on t.run_id=r.id
+      where t.tool='bookSeats' and t.status='failed'
+      group by 1,2,3 order by calls`),
+    ).toEqual([
+      { release: "b72d4ef", status: "answered", duration_ms: 5000, calls: 4 },
+      { release: "b72d4ef", status: "failed", duration_ms: 5000, calls: 8 },
+    ]);
+    expect(
+      await query(`select count(*)::int as abandoned from agent_runs r
+      where r.status='waiting' and not exists (select 1 from agent_runs later
+      where later.conversation_id=r.conversation_id and later.started_at>r.started_at)`),
+    ).toEqual([{ abandoned: 28 }]);
+  });
+
   test('"shopify" has a payment in every state, which the shop agrees with', async () => {
     const { shops } = await use(await readState("shopify"));
     const states = await query(

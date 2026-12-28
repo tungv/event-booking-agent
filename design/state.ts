@@ -10,6 +10,7 @@
  *   { "stores": [{ "shopify": "connected", "events": [{ "shopify": {} }] }] }
  *                                             an event that's sold in Shopify
  */
+
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
@@ -43,6 +44,7 @@ import { dateAt, toRule } from "@/lib/repeat";
 import { fromLocalInput, isTimeZone, toLocalInput } from "@/lib/time";
 import { currencies } from "@/lib/validation";
 import { demo } from "../scripts/demo-stores";
+import { addIncident } from "./incident";
 import type { DraftOrder, ShopState } from "./shop";
 
 const personId = z
@@ -185,7 +187,7 @@ const store = z.strictObject({
 });
 
 const schema = z.strictObject({
-  sampleTraces: z.boolean().optional(),
+  sampleTraces: z.union([z.boolean(), z.literal("incident")]).optional(),
   stores: z.array(store).prefault([{}]),
 });
 
@@ -433,7 +435,19 @@ export function expand(
       return accountId;
     };
     for (const [id, person] of Object.entries(spec.people)) join(id, person);
-    if (result.data.sampleTraces) {
+    if (result.data.sampleTraces === "incident") {
+      const customers = rows.accounts
+        .filter((a) => a.storeId === storeId && a.role === "customer")
+        .flatMap((a) => (a.id ? [a.id] : []));
+      addIncident(
+        rows,
+        storeId,
+        customers,
+        slug === "saigon-supper-club",
+        now,
+        idFor,
+      );
+    } else if (result.data.sampleTraces) {
       for (const [index, status] of (
         ["failed", "waiting", "answered"] as const
       ).entries()) {

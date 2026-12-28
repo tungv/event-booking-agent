@@ -1,6 +1,7 @@
 import { SignUp } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { LegalLinks } from "@/components/legal";
 import { SiteHeader } from "@/components/site-header";
 
 export const metadata: Metadata = { title: "Create an account" };
@@ -14,6 +15,7 @@ export default function SignUpPage() {
           <SignUp />
         </Suspense>
       </main>
+      <LegalLinks />
     </>
   );
 }

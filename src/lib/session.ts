@@ -1,3 +1,4 @@
+import { accountIdentity } from "@/lib/account-identity";
 import "server-only";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
@@ -7,7 +8,10 @@ import { getStoreBySlug } from "@/data/stores";
 import { isOperator } from "@/data/traces";
 import { DomainError } from "@/db/errors";
 
-export const getUserId = cache(async () => (await auth()).userId);
+export const getUserId = cache(async () => {
+  const { userId } = await auth();
+  return userId ? accountIdentity(userId) : null;
+});
 
 /**
  * Resolves the store in the URL and who the caller is in it. The store always
@@ -57,7 +61,7 @@ export async function currentProfile() {
   const user = await currentUser();
   if (!user) return null;
   return {
-    userId: user.id,
+    userId: accountIdentity(user.id),
     profile: {
       name: user.fullName ?? user.username ?? "",
       email: user.primaryEmailAddress?.emailAddress ?? "",

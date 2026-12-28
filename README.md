@@ -2,9 +2,9 @@
 
 A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office, where another assistant turns a description into a new event and answers questions about how things are going.
 
-It isn't a production app. A store can take payments through its own Shopify shop. In a store that isn't connected to one, no payment is taken: "approve payment" and "approve refund" only record a decision.
+A store can take payments through its own Shopify shop. In a store that isn't connected to one, no payment is taken: "approve payment" and "approve refund" only record a decision.
 
-Live: https://event-booking-agent.vercel.app
+Live: https://doorlist.tungv.com
 
 [Product brief](doc/agentops-brief.pdf) · [Contributing](contribution.md)
 
@@ -26,8 +26,9 @@ Live: https://event-booking-agent.vercel.app
 bun install
 vercel link            # the event-booking-agent project
 vercel env pull        # writes .env.local
-bun run db:migrate
-bun run db:seed        # two demo stores; skips the ones that exist
+# Only on an isolated development database, after checking both database URLs
+# bun run db:migrate
+# bun run db:seed
 bun run dev
 ```
 
@@ -243,6 +244,13 @@ Whether Vercel accepts a query string in a cron path hasn't been checked.
 - **The time zone map** is drawn from [src/lib/time-zone-map.json](src/lib/time-zone-map.json). `bun scripts/time-zone-map.ts` makes that file, and only needs to run again when time zones change.
 
 ### Deployments
+
+Run `bun run check:production` from a linked checkout with the Vercel CLI signed in. It checks domain and environment metadata without decrypting values. A passing result still requires these checks before accepting customer data.
+
+1. Verify a custom domain and set up a production Clerk instance for it. Set the matching live key pair, MCP issuer, public origin and consent URL together. Rebuild after changing the public key. Verify sign-in and store roles with separate owner and customer accounts. Existing roles refer to Clerk IDs, so plan an explicit identity migration if keeping demo data.
+2. Give development its own Neon database and Blob store. Remove all production connection aliases from development, including PG and POSTGRES variables. Refresh local environments. Verify the pooled and direct URLs resolve to the intended branch and the production host guard matches. Test a restore before cutover.
+3. Keep previews isolated from real data and Shopify credentials. The migration check permits separate preview branches but cannot detect copied secrets. Use sanitized data and test shops. Verify preview uploads cannot modify production files.
+4. Verify the three scheduled jobs, AI Gateway access and assistant approvals on the deployed app. Before enabling a real shop, address the credential storage limitation below and test checkout, webhook delivery and refunds with a test shop.
 
 Vercel runs `bun run db:migrate` before every build ([vercel.json](vercel.json)). It comes first because the build prerenders stores from the database.
 
@@ -461,7 +469,7 @@ This compares versions before they ship. It doesn't split real customers between
 - Cancelling a session or an event withdraws its open checkouts right after, for up to 20 seconds. What's left is withdrawn when that payment is next looked at, and whatever is paid in between waits for staff to refund it.
 - Neon releases a preview branch when Vercel deletes its last deployment. The [cleanup workflow](.github/workflows/cleanup-previews.yml) removes matching previews when a same-repository PR closes or merges. It skips the default branch, `main`, `tests`, and branches with another open PR. Keep the GitHub Actions secret `VERCEL_PREVIEW_CLEANUP_TOKEN` current with access to list and delete this project's deployments.
 - Vercel retention makes previews eligible for cleanup after seven days and failed or cancelled deployments after one day. Production stays at 30 days. Retention exemptions can keep deployments longer.
-- Clerk runs on development keys. Production keys need a domain of your own.
+- Production Clerk uses tungv.com and email codes. Development and previews use the development instance. Keep the production-only CLERK_ACCOUNT_MAP secret across deployments. Its JSON object maps migrated production Clerk IDs to original account IDs, also stored as external IDs in Clerk. Removing it disconnects migrated users from their existing stores and bookings. Never match users by email at sign-in.
 - Nothing sends email. People see changes to their bookings in the app, also when staff move a whole series.
 - When a customer cancels a booking at the moment staff cancel its session, one of them can be refused and has to try again.
 - Images go through a server action, so an upload is limited to 4 MB.

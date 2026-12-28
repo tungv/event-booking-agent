@@ -7,6 +7,7 @@
  */
 import { createClerkClient } from "@clerk/backend";
 import { Client } from "pg";
+import { accountIdentity } from "@/lib/account-identity";
 
 const [slug, email, role = "owner"] = process.argv.slice(2);
 if (!slug || !email || !["owner", "staff", "customer"].includes(role)) {
@@ -45,7 +46,7 @@ try {
     `insert into store_accounts (store_id, user_id, role, name, email)
      select id, $2, $3::account_role, $4, $5 from stores where slug = $1
      on conflict (store_id, user_id) do update set role = excluded.role`,
-    [slug, user.id, role, user.fullName ?? "", email],
+    [slug, accountIdentity(user.id), role, user.fullName ?? "", email],
   );
   await client.query("commit");
   console.log(

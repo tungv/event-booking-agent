@@ -1,6 +1,7 @@
 import { clerkClient } from "@clerk/nextjs/server";
 import { findMembership, joinStore } from "@/data/accounts";
 import { getStoreBySlug } from "@/data/stores";
+import { accountIdentity } from "@/lib/account-identity";
 import { challenge, oauthResource } from "@/lib/mcp-oauth";
 import { serveMcp } from "@/lib/mcp-server";
 
@@ -19,8 +20,9 @@ async function handle(request: Request, context: Context) {
     acceptsToken: "oauth_token",
     audience: config.resource,
   });
-  const userId = state.toAuth()?.userId;
-  if (!userId) return challenge(config.metadata);
+  const subject = state.toAuth()?.userId;
+  const userId = subject && accountIdentity(subject);
+  if (!subject || !userId) return challenge(config.metadata);
   if (request.method === "GET")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   const store = await getStoreBySlug(slug);
@@ -30,7 +32,7 @@ async function handle(request: Request, context: Context) {
     return new Response(null, { status: 403 });
   let accountId = member?.accountId;
   if (!accountId) {
-    const user = await clerk.users.getUser(userId);
+    const user = await clerk.users.getUser(subject);
     accountId = await joinStore(
       { storeId: store.id, userId },
       {

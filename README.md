@@ -6,6 +6,8 @@ It isn't a production app. A store can take payments through its own Shopify sho
 
 Live: https://event-booking-agent.vercel.app
 
+[Product brief](doc/agentops-brief.pdf) · [Contributing](contribution.md)
+
 ## Stack
 
 | Concern | Choice |

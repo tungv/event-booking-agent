@@ -13,6 +13,7 @@ const usage = `The app shows what's in ${currentFile}. Edit it and reload the pa
 design/state.ts describes what it can contain.
 
 bun run design                    Start the app. --port <port>
+bun run design --live-investigator  Use AI Gateway for AgentOps on localhost
 bun run design pages              List the pages there are to see
 bun run design use <state>        Start over from ${(await stateNames()).join(", ")},
                                   or another .ts or .json file
@@ -27,6 +28,7 @@ const runningFile = Bun.file(".cache/design.json");
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
   options: {
+    "live-investigator": { type: "boolean", default: false },
     port: { type: "string", default: process.env.PORT ?? "3000" },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -40,18 +42,30 @@ async function start() {
   const pages = await server.listPages();
   const port = await freePort(Number(options.port));
   await runningFile.write(JSON.stringify({ url: server.url, port }));
-  const next = Bun.spawn(["bun", "next", "dev", "--port", String(port)], {
-    stdio: ["inherit", "inherit", "inherit"],
-    env: {
-      ...process.env,
-      DESIGN_SERVER: server.url,
-      // These win over .env.local, which can point at the real database.
-      DATABASE_URL: server.databaseUrl,
-      DATABASE_URL_UNPOOLED: server.databaseUrl,
-      TOOL_APPROVAL_SECRET: "only-for-design-mode-".repeat(2),
-      NEXT_TELEMETRY_DISABLED: "1",
+  const live = options["live-investigator"];
+  const next = Bun.spawn(
+    [
+      "bun",
+      "next",
+      "dev",
+      "--port",
+      String(port),
+      ...(live ? ["--hostname", "127.0.0.1"] : []),
+    ],
+    {
+      stdio: ["inherit", "inherit", "inherit"],
+      env: {
+        ...process.env,
+        DESIGN_SERVER: server.url,
+        DESIGN_INVESTIGATOR: live ? "live" : "scripted",
+        // These win over .env.local, which can point at the real database.
+        DATABASE_URL: server.databaseUrl,
+        DATABASE_URL_UNPOOLED: server.databaseUrl,
+        TOOL_APPROVAL_SECRET: "only-for-design-mode-".repeat(2),
+        NEXT_TELEMETRY_DISABLED: "1",
+      },
     },
-  });
+  );
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => next.kill(signal));
   }

@@ -11,7 +11,7 @@ import {
   type TraceStats,
 } from "@/data/traces";
 import type { AgentName } from "@/db/schema";
-import { formatDate, formatTime } from "@/lib/format";
+import { formatCount, formatDate, formatTime } from "@/lib/format";
 import { requireOperator } from "@/lib/session";
 import {
   agentLabel,
@@ -118,6 +118,13 @@ async function AgentOps({ searchParams }: Props) {
         ))}
       </nav>
       <Investigator
+        demoMode={
+          process.env.NODE_ENV === "development" && process.env.DESIGN_SERVER
+            ? process.env.DESIGN_INVESTIGATOR === "live"
+              ? "live"
+              : "scripted"
+            : undefined
+        }
         key={JSON.stringify([store?.slug, agent])}
         store={store?.slug}
         agent={agent}
@@ -223,9 +230,9 @@ function FilterLink({
 function Numbers({ stats }: { stats: TraceStats }) {
   const cost = costPerResolved(stats);
   const numbers = [
-    { value: stats.conversations, label: "Conversations" },
-    { value: stats.withProblems, label: "Had a problem" },
-    { value: stats.abandoned, label: "Abandoned" },
+    { value: formatCount(stats.conversations), label: "Conversations" },
+    { value: formatCount(stats.withProblems), label: "Had a problem" },
+    { value: formatCount(stats.abandoned), label: "Abandoned" },
     { value: duration(stats.medianMs), label: "Typical time to respond" },
     {
       // A single one costs a fraction of a cent.
@@ -252,7 +259,7 @@ function Numbers({ stats }: { stats: TraceStats }) {
         {stats.runs >= 20 &&
           ` One response in 20 took longer than ${duration(stats.slowMs)}.`}
         {stats.cost.resolved > 0 &&
-          ` The model cost ${dollars(stats.cost.usd)} in total, and ${stats.cost.resolved} of ${stats.cost.conversations} conversations ended with an answer.`}
+          ` The model cost ${dollars(stats.cost.usd)} in total, and ${formatCount(stats.cost.resolved)} of ${formatCount(stats.cost.conversations)} conversations ended with an answer.`}
       </p>
     </section>
   );
@@ -350,10 +357,10 @@ function Tools({ tools }: Pick<TraceStats, "tools">) {
                     </span>
                   )}
                 </th>
-                <td>{tool.calls}</td>
-                <td>{tool.refused}</td>
+                <td>{formatCount(tool.calls)}</td>
+                <td>{formatCount(tool.refused)}</td>
                 <td className={tool.failed ? "font-semibold text-fault" : ""}>
-                  {tool.failed}
+                  {formatCount(tool.failed)}
                 </td>
                 <td className="whitespace-nowrap">{duration(tool.medianMs)}</td>
               </tr>

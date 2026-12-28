@@ -1,4 +1,5 @@
 "use client";
+
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type {
@@ -7,7 +8,8 @@ import type {
   Progress,
 } from "@/agent/investigator";
 import type { AgentName } from "@/db/schema";
-import { agentLabel } from "@/lib/trace-text";
+import { formatCount } from "@/lib/format";
+import { agentLabel, formatQuantities } from "@/lib/trace-text";
 
 const labels: Record<string, string> = {
   comparePeriods: "Compare periods",
@@ -36,9 +38,11 @@ const examples = [
   ],
 ];
 export function Investigator({
+  demoMode,
   store,
   agent,
 }: {
+  demoMode?: "live" | "scripted";
   store?: string;
   agent?: AgentName;
 }) {
@@ -107,6 +111,13 @@ export function Investigator({
           {agent ? agentLabel[agent] : "Both assistants"}
         </span>
       </div>
+      {demoMode && (
+        <p className="text-sm text-soft">
+          {demoMode === "live"
+            ? "Live AI · Your question and trace metadata go to AI Gateway."
+            : "Scripted preview · No model requests."}
+        </p>
+      )}
       <form
         className="grid gap-3"
         onSubmit={(e) => {
@@ -192,8 +203,16 @@ export function Investigator({
                     </span>
                     <div>
                       <span className="font-medium">{labels[step.tool]}</span>
+                      <p className="mt-0.5">{formatQuantities(step.purpose)}</p>
                       {step.detail && (
-                        <p className="text-soft">{step.detail}</p>
+                        <p className="mt-1 text-soft">
+                          <strong>
+                            {step.status === "rejected"
+                              ? "Correction"
+                              : "Result"}
+                          </strong>{" "}
+                          · {formatQuantities(step.detail)}
+                        </p>
                       )}
                     </div>
                   </li>
@@ -221,26 +240,32 @@ export function Investigator({
           <article className="grid gap-4 border-t border-line pt-4">
             {report.counts && (
               <p className="text-sm font-medium">
-                Last {report.days} days · {report.counts.conversations}{" "}
-                conversations · {report.counts.withProblems} with faults ·{" "}
-                {report.counts.abandoned} abandoned
+                Last {report.days} days ·{" "}
+                {formatCount(report.counts.conversations)} conversations ·{" "}
+                {formatCount(report.counts.withProblems)} with faults ·{" "}
+                {formatCount(report.counts.abandoned)} abandoned
               </p>
             )}
             {report.previous && (
               <p className="text-sm text-soft">
-                Previous {report.days} days · {report.previous.conversations}{" "}
-                conversations · {report.previous.withProblems} with faults ·{" "}
-                {report.previous.abandoned} abandoned
+                Previous {report.days} days ·{" "}
+                {formatCount(report.previous.conversations)} conversations ·{" "}
+                {formatCount(report.previous.withProblems)} with faults ·{" "}
+                {formatCount(report.previous.abandoned)} abandoned
               </p>
             )}
-            <p className="whitespace-pre-line">{report.finding}</p>
+            <p className="whitespace-pre-line">
+              {formatQuantities(report.finding)}
+            </p>
             <p>
-              <strong>Next check</strong> · {report.next}
+              <strong>Next check</strong> · {formatQuantities(report.next)}
             </p>
             {report.scenario && (
               <div className="rounded-lg border border-line p-4">
                 <h3 className="font-semibold">Regression test draft</h3>
-                <p className="mt-2 whitespace-pre-line">{report.scenario}</p>
+                <p className="mt-2 whitespace-pre-line">
+                  {formatQuantities(report.scenario)}
+                </p>
               </div>
             )}
             {report.evidence.map((e) => (

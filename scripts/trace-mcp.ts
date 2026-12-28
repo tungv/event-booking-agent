@@ -19,6 +19,7 @@ import {
 } from "@/data/traces";
 import { withTenant } from "@/db/client";
 import { stores } from "@/db/schema";
+import { formatCount } from "@/lib/format";
 import {
   conversationText,
   costPerResolved,
@@ -81,7 +82,10 @@ const table = (head: string[], rows: (string | number)[][]) =>
         .map((row) => `| ${row.map(cell).join(" | ")} |`)
         .join("\n");
 const cell = (value: string | number) =>
-  String(value).replace(/\s+/g, " ").replaceAll("|", "\\|").slice(0, 300);
+  (typeof value === "number" ? formatCount(value) : value)
+    .replace(/\s+/g, " ")
+    .replaceAll("|", "\\|")
+    .slice(0, 300);
 
 const store = z.string().describe("The store's slug, from list_stores");
 const agent = z
@@ -124,8 +128,8 @@ function createServer() {
       const stats = await getTraceStats(await operatorFor(store), days, agent);
       return untrusted(
         [
-          `Last ${days} days: ${stats.conversations} conversations, ${stats.withProblems} with a problem, ${stats.abandoned} abandoned. ${stats.runs} runs, median ${duration(stats.medianMs)}, 95th percentile ${duration(stats.slowMs)}.`,
-          `Model cost: ${dollars(stats.cost.usd)} for the ${stats.cost.conversations} conversations where it's known. ${stats.cost.resolved} of them ended with an answer, so ${dollars(costPerResolved(stats))} per resolved conversation.`,
+          `Last ${days} days: ${formatCount(stats.conversations)} conversations, ${formatCount(stats.withProblems)} with a problem, ${formatCount(stats.abandoned)} abandoned. ${formatCount(stats.runs)} runs, median ${duration(stats.medianMs)}, 95th percentile ${duration(stats.slowMs)}.`,
+          `Model cost: ${dollars(stats.cost.usd)} for the ${formatCount(stats.cost.conversations)} conversations where it's known. ${formatCount(stats.cost.resolved)} of them ended with an answer, so ${dollars(costPerResolved(stats))} per resolved conversation.`,
           "## How runs ended",
           table(
             ["status", "meaning", "runs"],

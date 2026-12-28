@@ -1,5 +1,7 @@
 export const locale = "en-AU";
 
+export const formatCount = new Intl.NumberFormat(locale).format;
+
 function fractionDigits(currency: string): number {
   return (
     new Intl.NumberFormat(locale, {

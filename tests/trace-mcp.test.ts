@@ -103,7 +103,7 @@ test("leads from the numbers to the error behind them", async () => {
   expect(overview).toContain("1 conversations, 1 with a problem, 0 abandoned.");
   expect(overview).toContain("| 1 | failed | tool searchEvents | Error: the");
   expect(overview).toContain("| abc123 | test/model |");
-  expect(overview).toContain("| 2050 | 75% | US$0.00012 |");
+  expect(overview).toContain("| 2,050 | 75% | US$0.00012 |");
   expect(overview).toContain("US$0.00012 per resolved conversation");
   const [id] = overview.match(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/) ?? [];
 
@@ -113,7 +113,7 @@ test("leads from the numbers to the error behind them", async () => {
   const { text } = await call("read_conversation", { store: slug, id });
   expect(text).toContain('input: {"query":"coffee"}');
   expect(text).toContain("at query (client.ts:1)");
-  expect(text).toContain("2000 tokens in (1500 cached), 50 out, US$0.00012");
+  expect(text).toContain("2,000 tokens in (1,500 cached), 50 out, US$0.00012");
   // Who the customer is doesn't help to fix anything.
   expect(text).not.toContain("Casey");
 });

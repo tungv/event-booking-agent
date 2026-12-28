@@ -6,6 +6,7 @@ import type {
   TraceStats,
 } from "@/data/traces";
 import type { AgentName } from "@/db/schema";
+import { formatCount } from "@/lib/format";
 
 /** What a step holds, as far as it can be trusted to have a shape. */
 type Data = Record<string, unknown>;
@@ -54,7 +55,7 @@ export const wasRetry = (step: Step) => data(step.output).retry === true;
 
 const count = (value: unknown, one: string, many = `${one}s`) =>
   Array.isArray(value)
-    ? `${value.length} ${value.length === 1 ? one : many}`
+    ? `${formatCount(value.length)} ${value.length === 1 ? one : many}`
     : "";
 
 /** What a tool did, in a sentence that staff can read. */
@@ -110,12 +111,22 @@ export function toolSentence(step: Step): string {
 export function duration(ms: number | null): string {
   if (ms === null) return "–";
   if (ms < 1000) return `${ms} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
-  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${formatCount(Math.floor(seconds / 60))} min ${seconds % 60} s`;
 }
 
 /** The message, without the stack trace that follows it. */
-export const firstLine = (error: string) => error.split("\n", 1)[0];
+export const firstLine = (error: string) =>
+  formatQuantities(error.split("\n", 1)[0]);
+
+// Only group quantities with a unit. Preserve trace IDs, dates and raw payloads.
+export function formatQuantities(text: string) {
+  return text.replace(
+    /(?<![\w.,#-])(\d{4,})(?=(?:\.\d+)?\s*(?:ms|milliseconds?|seconds?|minutes?|tokens?|conversations?|calls?|runs?|errors?|failures?|faults?|requests?|refusals?|bookings?|traces?|times?)\b)/gi,
+    (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ","),
+  );
+}
 
 export const tokensOf = (run: Run) =>
   run.steps.reduce((sum, s) => sum + s.inputTokens + s.outputTokens, 0);
@@ -170,10 +181,10 @@ function stepText(step: Step, person: string): string {
       const cached =
         step.cachedInputTokens === null
           ? ""
-          : ` (${step.cachedInputTokens} cached)`;
+          : ` (${formatCount(step.cachedInputTokens)} cached)`;
       const cost = step.costUsd === null ? "" : `, ${dollars(step.costUsd)}`;
       return [
-        `MODEL ${took} ${step.inputTokens} tokens in${cached}, ${step.outputTokens} out${cost}${status === "ok" ? `, ${string(output.finishReason)}` : `, ${status}`}`,
+        `MODEL ${took} ${formatCount(step.inputTokens)} tokens in${cached}, ${formatCount(step.outputTokens)} out${cost}${status === "ok" ? `, ${string(output.finishReason)}` : `, ${status}`}`,
         reasoning && `    reasoning: ${indent(reasoning)}`,
         modelText(step) && `    said: ${indent(modelText(step))}`,
       ]

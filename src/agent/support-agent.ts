@@ -8,6 +8,7 @@ import {
   tool,
 } from "ai";
 import { z } from "zod";
+import { searchPublishedEvents } from "@/agent/event-search";
 import { createGuard, declined } from "@/agent/guard";
 import { cached, withContext } from "@/agent/history";
 import { supportModel } from "@/agent/model";
@@ -45,7 +46,6 @@ import {
   seats,
 } from "@/lib/format";
 import { mostBooked } from "@/lib/repeat";
-import { search } from "@/lib/search";
 import type { AgentTrace } from "./trace";
 
 type Context = {
@@ -355,14 +355,18 @@ Write short, plain sentences without Markdown. The app shows events and bookings
               listPublishedEvents(store.id),
               getAvailability(tenant),
             ]);
-            const found = search(events, query ?? "", (event) =>
-              [
-                event.title,
-                event.summary,
-                event.description,
-                event.location,
-                ...event.hosts.map((host) => host.name),
-              ].join(" "),
+            const found = await searchPublishedEvents(
+              events,
+              query ?? "",
+              (event) =>
+                [
+                  event.title,
+                  event.summary,
+                  event.description,
+                  event.location,
+                  ...event.hosts.map((host) => host.name),
+                ].join(" "),
+              call.abortSignal,
             );
             // Models search again without a query when nothing matched, and
             // every extra step sends the whole conversation once more.

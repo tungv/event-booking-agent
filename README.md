@@ -403,6 +403,8 @@ The judge initially accepted a draft that recommended retrying a timed-out booki
 
 ### Evals
 
+Compare a single dashboard answer, a fixed retrieval plan and the adaptive investigator with `bun run eval:ablation`. See [experiment design and live runs](doc/agentops-ablation.md). The booking assistant also supports [hybrid event search](doc/hybrid-search.md).
+
 `bun run eval` holds real conversations with the assistants and checks what they did. Run it after changing the instructions, a tool or the model.
 
 ```bash

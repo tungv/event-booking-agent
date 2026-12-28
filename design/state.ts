@@ -16,6 +16,9 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
   accountRole,
+  agentConversations,
+  agentRuns,
+  agentSteps,
   bookingStatus,
   bookings,
   checkoutStatus,
@@ -181,7 +184,10 @@ const store = z.strictObject({
   events: z.array(event).prefault([{}]),
 });
 
-const schema = z.strictObject({ stores: z.array(store).prefault([{}]) });
+const schema = z.strictObject({
+  sampleTraces: z.boolean().optional(),
+  stores: z.array(store).prefault([{}]),
+});
 
 export type State = z.input<typeof schema>;
 export type StoreState = NonNullable<State["stores"]>[number];
@@ -363,6 +369,9 @@ export function expand(
   if (!result.success) throw new Error(z.prettifyError(result.error));
 
   const rows = {
+    conversations: [] as (typeof agentConversations.$inferInsert)[],
+    runs: [] as (typeof agentRuns.$inferInsert)[],
+    steps: [] as (typeof agentSteps.$inferInsert)[],
     stores: [] as (typeof stores.$inferInsert)[],
     accounts: [] as (typeof storeAccounts.$inferInsert)[],
     hosts: [] as (typeof hosts.$inferInsert)[],
@@ -424,6 +433,60 @@ export function expand(
       return accountId;
     };
     for (const [id, person] of Object.entries(spec.people)) join(id, person);
+    if (result.data.sampleTraces) {
+      for (const [index, status] of (
+        ["failed", "waiting", "answered"] as const
+      ).entries()) {
+        const accountId = accounts.get("customer");
+        if (!accountId) continue;
+        const conversationId = idFor(storeId, "trace", index);
+        const runId = idFor(conversationId, "run");
+        const startedAt = new Date(now - (index + 1) * 3600000);
+        rows.conversations.push({
+          id: conversationId,
+          storeId,
+          accountId,
+          chatId: conversationId,
+          createdAt: startedAt,
+        });
+        rows.runs.push({
+          id: runId,
+          storeId,
+          conversationId,
+          status,
+          model: "design",
+          startedAt,
+          endedAt: new Date(startedAt.getTime() + 1200),
+        });
+        const step = { runId, storeId, startedAt };
+        rows.steps.push(
+          {
+            ...step,
+            position: 0,
+            kind: "customer",
+            output: {
+              text: [
+                "Can you show my bookings?",
+                "Book two seats, please.",
+                "What’s on next week?",
+              ][index],
+            },
+          },
+          {
+            ...step,
+            position: 1,
+            kind: status === "waiting" ? "card" : "tool",
+            tool: ["listMyBookings", "bookSeats", "searchEvents"][index],
+            status: status === "failed" ? "failed" : "ok",
+            error:
+              status === "failed"
+                ? "Example timeout while listing bookings"
+                : "",
+            durationMs: 900,
+          },
+        );
+      }
+    }
     const people = Object.entries(spec.people);
     const staff =
       people.find(([, { role }]) => role === "owner")?.[0] ??
@@ -798,6 +861,9 @@ export async function apply<T extends PgQueryResultHKT>(
     const tables = [
       [stores, rows.stores],
       [storeAccounts, rows.accounts],
+      [agentConversations, rows.conversations],
+      [agentRuns, rows.runs],
+      [agentSteps, rows.steps],
       [shopifyApps, rows.apps],
       [shopifyConnections, rows.connections],
       [hosts, rows.hosts],

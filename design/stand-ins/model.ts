@@ -225,7 +225,9 @@ const follow = (rules: (reading: Reading) => Step) =>
   wrapLanguageModel({
     model: new MockLanguageModelV4({
       doGenerate: async ({ prompt }) => {
-        const slow = JSON.stringify(prompt.at(-1)).includes("slow");
+        const slow =
+          prompt.at(-1)?.role === "user" &&
+          JSON.stringify(prompt.at(-1)).includes("slow");
         await new Promise((done) => setTimeout(done, slow ? 60_000 : 400));
         const reading = read(prompt);
         const step = common(reading) ?? rules(reading);
@@ -250,3 +252,43 @@ const follow = (rules: (reading: Reading) => Step) =>
 
 export const supportModel = follow(helpCustomer);
 export const eventModel = follow(helpStaff);
+
+export const investigatorModel = follow(({ results, wants }) => {
+  if (wants(/previous week/) && !results.has("comparePeriods"))
+    return { tool: "comparePeriods", input: { days: "7" } };
+  if (wants(/which tools/) && !results.has("toolPerformance"))
+    return { tool: "toolPerformance", input: { days: "7", rankBy: "failed" } };
+  const scan = results.get("scan") as
+    | { conversations: number; withProblems: number; abandoned: number }
+    | undefined;
+  if (!scan)
+    return {
+      tool: "scan",
+      input: {
+        view: wants(/abandon/)
+          ? "abandoned"
+          : wants(/fail|fault/)
+            ? "problems"
+            : "all",
+        days: wants(/30/) ? "30" : "7",
+      },
+    };
+  if (!results.has("inspect"))
+    return { tool: "inspect", input: { numbers: [1] } };
+  const { conversations, withProblems, abandoned } = scan;
+  return {
+    tool: "finish",
+    input: {
+      conversations,
+      withProblems,
+      abandoned,
+      citations: [1],
+      finding:
+        "Design preview · The most recent matching trace is shown below.",
+      next: "Open the trace to check the last tool outcome.",
+      scenario: wants(/regression/)
+        ? "Given a tool fault, when the assistant responds, then it must not claim success."
+        : "",
+    },
+  };
+});

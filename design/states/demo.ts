@@ -4,6 +4,7 @@ import type { State } from "../state";
 
 /** What `bun run db:seed` creates, plus some bookings to manage. */
 const state: State = {
+  sampleTraces: true,
   stores: demo.map(({ store, hosts, events }) => ({
     ...store,
     currency: store.currency as "AUD",

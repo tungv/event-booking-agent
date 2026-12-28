@@ -48,3 +48,4 @@ const model: LanguageModel = impatient(
 /** One per agent, so that design mode can answer for each without a model. */
 export const supportModel: LanguageModel = model;
 export const eventModel: LanguageModel = model;
+export const investigatorModel: LanguageModel = model;

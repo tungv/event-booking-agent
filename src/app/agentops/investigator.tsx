@@ -1,0 +1,265 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import type {
+  Investigation,
+  InvestigationEvent,
+  Progress,
+} from "@/agent/investigator";
+import type { AgentName } from "@/db/schema";
+import { agentLabel } from "@/lib/trace-text";
+
+const labels: Record<string, string> = {
+  comparePeriods: "Compare periods",
+  toolPerformance: "Rank tool outcomes",
+  scan: "Find conversations",
+  inspect: "Inspect traces",
+  finish: "Check counts and citations",
+};
+
+const examples = [
+  [
+    "Compare weeks",
+    "Did the conversation fault rate change this week versus the previous week? Which tools failed?",
+  ],
+  [
+    "Find failures",
+    "Which tools failed in the past week, and did the assistant recover?",
+  ],
+  [
+    "Explain drop-off",
+    "Where did abandoned conversations stop in the last 30 days?",
+  ],
+  [
+    "Draft a regression test",
+    "Draft a Given / When / Then regression test for a recent fault.",
+  ],
+];
+export function Investigator({
+  store,
+  agent,
+}: {
+  store?: string;
+  agent?: AgentName;
+}) {
+  const [question, setQuestion] = useState("");
+  const [report, setReport] = useState<Investigation | null>();
+  const [pending, setPending] = useState(false);
+  const [steps, setSteps] = useState<Progress[]>([]);
+  const current = useRef<AbortController | null>(null);
+  useEffect(() => () => current.current?.abort(), []);
+  async function submit() {
+    if (current.current) return;
+    const controller = new AbortController();
+    current.current = controller;
+    setPending(true);
+    setReport(undefined);
+    setSteps([]);
+    try {
+      const response = await fetch("/agentops/investigate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ store, agent, question }),
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) throw new Error();
+      const reader = response.body
+        .pipeThrough(new TextDecoderStream())
+        .getReader();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error();
+        const lines = (buffer + value).split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const event: InvestigationEvent = JSON.parse(line);
+          if ("report" in event) {
+            setReport(event.report);
+            return;
+          }
+          if ("failed" in event) throw new Error();
+          const step = event.step;
+          setSteps((old) => [
+            ...old.filter((s) => s.index !== step.index),
+            step,
+          ]);
+        }
+      }
+    } catch {
+      if (!controller.signal.aborted) setReport(null);
+    } finally {
+      current.current = null;
+      setPending(false);
+    }
+  }
+  return (
+    <section
+      aria-labelledby="investigator"
+      className="panel grid gap-4 p-5 sm:p-6"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="investigator" className="font-display text-xl font-semibold">
+          AI investigator
+        </h2>
+        <span className="text-sm text-soft">
+          {store ?? "All stores"} ·{" "}
+          {agent ? agentLabel[agent] : "Both assistants"}
+        </span>
+      </div>
+      <form
+        className="grid gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <div className="flex flex-wrap gap-2">
+          {examples.map(([title, text]) => (
+            <button
+              key={title}
+              type="button"
+              disabled={pending}
+              className="btn btn-small"
+              onClick={() => {
+                setQuestion(text);
+                setReport(undefined);
+                setSteps([]);
+              }}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <textarea
+            className="field min-w-0 flex-1 basis-72"
+            aria-label="Investigation question"
+            required
+            maxLength={500}
+            rows={2}
+            disabled={pending}
+            placeholder="Ask about failures, tool refusals or abandoned conversations…"
+            value={question}
+            onChange={(e) => {
+              setQuestion(e.target.value);
+              setReport(undefined);
+              setSteps([]);
+            }}
+          />
+          <button
+            className="btn btn-primary"
+            disabled={pending || !question.trim()}
+            type="submit"
+          >
+            {pending ? "Investigating…" : "Investigate"}
+          </button>
+        </div>
+        <p className="text-sm text-soft">
+          Uses trace metadata from the last 7 or 30 days. Keep personal details
+          out of your question.
+        </p>
+      </form>
+      <div aria-live="polite">
+        {(pending || steps.length > 0) && (
+          <section
+            className="border-t border-line py-4"
+            aria-label="Investigation timeline"
+          >
+            <h3 className="font-semibold">Investigation timeline</h3>
+            <ol className="mt-3 grid gap-3 text-sm">
+              {steps.map((step) => {
+                const status =
+                  step.status === "running" && !pending
+                    ? "Interrupted"
+                    : step.status === "running"
+                      ? "Running"
+                      : step.status === "done"
+                        ? "Done"
+                        : "Rejected";
+                return (
+                  <li key={step.index} className="flex items-start gap-3">
+                    <span
+                      className={
+                        status === "Done"
+                          ? "text-soft"
+                          : status === "Running"
+                            ? "motion-safe:animate-pulse"
+                            : "text-fault"
+                      }
+                    >
+                      {status}
+                    </span>
+                    <div>
+                      <span className="font-medium">{labels[step.tool]}</span>
+                      {step.detail && (
+                        <p className="text-soft">{step.detail}</p>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+            {pending && steps.at(-1)?.status !== "running" && (
+              <output className="mt-3 block text-sm text-soft motion-safe:animate-pulse">
+                {!steps.length
+                  ? "Choosing the first check…"
+                  : steps.at(-1)?.status === "rejected"
+                    ? "Reviewing the failed check…"
+                    : "Reviewing results…"}
+              </output>
+            )}
+          </section>
+        )}
+        {report === null && (
+          <p className="text-fault">
+            No verified report was returned. Try a narrower question or retry
+            shortly.
+          </p>
+        )}
+        {report && (
+          <article className="grid gap-4 border-t border-line pt-4">
+            {report.counts && (
+              <p className="text-sm font-medium">
+                Last {report.days} days · {report.counts.conversations}{" "}
+                conversations · {report.counts.withProblems} with faults ·{" "}
+                {report.counts.abandoned} abandoned
+              </p>
+            )}
+            {report.previous && (
+              <p className="text-sm text-soft">
+                Previous {report.days} days · {report.previous.conversations}{" "}
+                conversations · {report.previous.withProblems} with faults ·{" "}
+                {report.previous.abandoned} abandoned
+              </p>
+            )}
+            <p className="whitespace-pre-line">{report.finding}</p>
+            <p>
+              <strong>Next check</strong> · {report.next}
+            </p>
+            {report.scenario && (
+              <div className="rounded-lg border border-line p-4">
+                <h3 className="font-semibold">Regression test draft</h3>
+                <p className="mt-2 whitespace-pre-line">{report.scenario}</p>
+              </div>
+            )}
+            {report.evidence.map((e) => (
+              <div key={e.id} className="text-sm">
+                <Link
+                  className="link"
+                  prefetch={false}
+                  href={`/agentops/${e.id}`}
+                >
+                  Trace #{e.number} · {agentLabel[e.agent]} ↗
+                </Link>
+                <p className="mt-1 break-words text-soft">
+                  {e.events.join(" · ")}
+                </p>
+              </div>
+            ))}
+          </article>
+        )}
+      </div>
+    </section>
+  );
+}

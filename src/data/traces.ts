@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lt, type SQL, sql } from "drizzle-orm";
 import { openConversation } from "@/data/chats";
 import { type Tenant, type Tx, withTenant } from "@/db/client";
 import {
@@ -131,8 +131,13 @@ const isAbandoned = sql`(${isUnconfirmed} or (${agentRuns.status} = 'left' and $
 const badRun = sql`(${agentRuns.status} in ('failed', 'step_limit', 'token_limit') or ${isLost})`;
 const badStep = sql`${agentSteps.status} = 'failed'`;
 
-const since = (days: number) =>
-  gte(agentRuns.startedAt, sql`now() - make_interval(days => ${days})`);
+const since = (days: number, end?: Date) =>
+  end
+    ? and(
+        gte(agentRuns.startedAt, new Date(end.getTime() - days * 86400000)),
+        lt(agentRuns.startedAt, end),
+      )
+    : gte(agentRuns.startedAt, sql`now() - make_interval(days => ${days})`);
 const milliseconds = sql`extract(epoch from ${agentRuns.endedAt} - ${agentRuns.startedAt}) * 1000`;
 const percentile = (at: number, of: SQL | typeof agentSteps.durationMs) =>
   sql<
@@ -147,6 +152,8 @@ export async function listConversations(
     days = 30,
     limit = 100,
     search = "",
+    end,
+    toolName,
   }: {
     /** Both assistants if it's left out. */
     agent?: AgentName;
@@ -154,6 +161,8 @@ export async function listConversations(
     days?: number;
     limit?: number;
     search?: string;
+    end?: Date;
+    toolName?: string;
   } = {},
 ) {
   // A run that failed because of a step is one problem, not two.
@@ -186,13 +195,16 @@ export async function listConversations(
           tenant.storeId === null
             ? undefined
             : eq(agentRuns.storeId, tenant.storeId),
-          since(days),
+          since(days, end),
           agent && eq(agentConversations.agent, agent),
         ),
       )
       .groupBy(agentConversations.id)
       .having(
         and(
+          toolName
+            ? sql`bool_or(${agentSteps.tool} = ${toolName} and ${agentSteps.kind} in ('tool','card'))`
+            : undefined,
           view === "problems" ? sql`${problems} > 0` : undefined,
           view === "abandoned" ? sql`bool_or(${isAbandoned})` : undefined,
           search
@@ -284,10 +296,11 @@ export async function getTraceStats(
   tenant: Tenant,
   days: number,
   agent?: AgentName,
+  end?: Date,
 ) {
   const recent = and(
     tenant.storeId === null ? undefined : eq(agentRuns.storeId, tenant.storeId),
-    since(days),
+    since(days, end),
     // Spelled out, like in isLatest.
     agent &&
       sql`exists (

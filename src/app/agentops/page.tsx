@@ -24,6 +24,7 @@ import {
   type ConversationView,
   traceFilter,
 } from "@/lib/validation";
+import { Investigator } from "./investigator";
 
 type Props = PageProps<"/agentops">;
 
@@ -116,6 +117,11 @@ async function AgentOps({ searchParams }: Props) {
           </FilterLink>
         ))}
       </nav>
+      <Investigator
+        key={JSON.stringify([store?.slug, agent])}
+        store={store?.slug}
+        agent={agent}
+      />
       <Numbers stats={stats} />
       <section aria-labelledby="conversations">
         <h2 id="conversations" className="font-display text-xl font-semibold">

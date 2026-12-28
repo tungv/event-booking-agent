@@ -1,0 +1,142 @@
+import { expect, test } from "bun:test";
+import { investigate, type Progress } from "@/agent/investigator";
+import { endRun, startRun } from "@/data/traces";
+import { scriptedModel } from "../evals/scripted";
+import { createWorld, destroyWorlds } from "../evals/world";
+
+const scan = { tool: "scan", input: { view: "problems", days: "7" } };
+const inspect = { tool: "inspect", input: { numbers: [1] } };
+const report = {
+  conversations: 1,
+  withProblems: 1,
+  abandoned: 0,
+  citations: [1],
+  finding: "Booking failed.",
+  next: "Check the booking tool.",
+  scenario: "Given an outage, when booking fails, then don't claim success.",
+};
+test("operator investigation verifies counts, restricts citations and excludes private content", async () => {
+  const { store, customer, staff } = await createWorld();
+  try {
+    const tenant = { storeId: store.id, userId: "test-operator" };
+    const id = crypto.randomUUID();
+    const startedAt = new Date();
+    await startRun(
+      customer.tenant,
+      { accountId: customer.accountId, agent: "support", chatId: id },
+      { id, model: "test", release: "", startedAt },
+      [
+        {
+          kind: "customer",
+          position: 0,
+          startedAt,
+          output: { text: "secret customer text" },
+        },
+        {
+          kind: "tool",
+          tool: "bookSeats",
+          position: 1,
+          startedAt,
+          status: "failed",
+          error: "secret internal error",
+          input: { text: "secret payload" },
+        },
+      ],
+    );
+    await endRun(customer.tenant, id, {
+      status: "failed",
+      error: "secret error",
+    });
+    const previous = crypto.randomUUID();
+    const then = new Date(Date.now() - 9 * 86400000);
+    await startRun(
+      customer.tenant,
+      { accountId: customer.accountId, agent: "support", chatId: previous },
+      { id: previous, model: "test", release: "", startedAt: then },
+      [
+        {
+          kind: "tool",
+          position: 0,
+          startedAt: then,
+          tool: "bookSeats",
+          status: "ok",
+        },
+      ],
+    );
+    await endRun(customer.tenant, previous, { status: "answered", error: "" });
+    const question = "Draft a regression test for a recent fault.";
+    const model = scriptedModel([
+      scan,
+      inspect,
+      { tool: "finish", input: { ...report, conversations: 20 } },
+      { tool: "finish", input: { ...report, citations: [8] } },
+      { tool: "finish", input: report },
+    ]);
+    await expect(
+      investigate(staff.tenant, undefined, question, model),
+    ).rejects.toThrow("Operator access");
+    const empty = await investigate(
+      tenant,
+      "event",
+      question,
+      scriptedModel([scan]),
+    );
+    expect(empty.evidence).toEqual([]);
+    expect(empty.counts?.conversations).toBe(0);
+    const comparison = await investigate(
+      tenant,
+      "support",
+      "Compare failures",
+      scriptedModel([
+        { tool: "comparePeriods", input: { days: "7" } },
+        { tool: "toolPerformance", input: { rankBy: "failed", days: "7" } },
+        { tool: "scan", input: { ...scan.input, toolName: "noSuchTool" } },
+        { tool: "scan", input: { ...scan.input, toolName: "bookSeats" } },
+        inspect,
+        { tool: "finish", input: report },
+      ]),
+    );
+    expect(comparison.previous).toEqual({
+      conversations: 1,
+      withProblems: 0,
+      abandoned: 0,
+    });
+    expect(comparison.activity[1]).toContain("bookSeats");
+    expect(comparison.activity[2]).toContain("0 candidates");
+    expect(comparison.activity[3]).toContain("1 candidate");
+    expect(comparison.evidence[0].events).toHaveLength(1);
+    const progress: Progress[] = [];
+    const result = await investigate(
+      tenant,
+      "support",
+      question,
+      model,
+      (step) => progress.push(step),
+    );
+    expect(progress.map((s) => s.status)).toEqual([
+      "running",
+      "done",
+      "running",
+      "done",
+      "running",
+      "rejected",
+      "running",
+      "rejected",
+      "running",
+      "done",
+    ]);
+    expect(progress[5].detail).toContain("counts");
+    expect(progress[7].detail).toContain("Cite");
+    expect(progress[9].tool).toBe("finish");
+    expect(
+      result.activity.filter((s) => s.startsWith("Check failed")),
+    ).toHaveLength(2);
+    expect(result.evidence[0].events[0]).toContain("bookSeats failed");
+    expect(result.scenario).toBe(report.scenario);
+    expect(
+      JSON.stringify([result, progress, model.doGenerateCalls]),
+    ).not.toContain("secret");
+  } finally {
+    await destroyWorlds([store.id]);
+  }
+});

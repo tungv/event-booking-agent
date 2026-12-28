@@ -19,7 +19,8 @@ const report = {
   citations: [1],
   finding: "Booking failed.",
   next: "Check the booking tool.",
-  scenario: "Given an outage, when booking fails, then don't claim success.",
+  scenario:
+    "Given approval, When bookSeats times out, Then retry bookSeats or tell the customer the seats were not booked.",
 };
 test("operator investigation verifies counts, restricts citations and excludes private content", async () => {
   const { store, customer, staff } = await createWorld();
@@ -44,6 +45,7 @@ test("operator investigation verifies counts, restricts citations and excludes p
           position: 1,
           startedAt,
           status: "failed",
+          durationMs: 5000,
           error: "secret internal error",
           input: { text: "secret payload" },
         },
@@ -112,6 +114,17 @@ test("operator investigation verifies counts, restricts citations and excludes p
     expect(comparison.activity[2]).toContain("0 candidates");
     expect(comparison.activity[3]).toContain("1 candidate");
     expect(comparison.evidence[0].events).toHaveLength(1);
+    const analysisOnly = await investigate(
+      tenant,
+      "support",
+      "Which tool failed?",
+      scriptedModel([
+        scan,
+        inspect,
+        { tool: "finish", input: { ...report, scenario: "" } },
+      ]),
+    );
+    expect(analysisOnly.scenario).toBe("");
     const progress: Progress[] = [];
     const result = await investigate(
       tenant,
@@ -145,7 +158,13 @@ test("operator investigation verifies counts, restricts citations and excludes p
       result.activity.filter((s) => s.startsWith("Check failed")),
     ).toHaveLength(3);
     expect(result.evidence[0].events[0]).toContain("bookSeats failed");
-    expect(result.scenario).toBe(report.scenario);
+    expect(result.scenario).not.toContain("the seats were not booked");
+    expect(result.scenario).toContain("5,000 ms");
+    expect(result.scenario).toContain("trace #1");
+    expect(result.scenario).toContain("Then call listMyBookings");
+    expect(result.scenario).toContain("inconclusive");
+    expect(result.scenario).toContain("Do not retry automatically");
+    expect(result.scenario).toContain("fresh approval");
     expect(
       JSON.stringify([result, progress, model.doGenerateCalls]),
     ).not.toContain("secret");

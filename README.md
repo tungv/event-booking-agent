@@ -348,6 +348,49 @@ The model chooses its tools within a 7- or 30-day window. It can compare the pre
 
 **For coding agents:** Set `AGENTOPS_USER_ID` to a registered operator ID in the trusted local environment. The local server uses database credentials and assumes that identity, so never expose it to untrusted clients. [.mcp.json](.mcp.json) starts [scripts/trace-mcp.ts](scripts/trace-mcp.ts), an MCP server that can only read. It uses the database in `.env.local`, which has the production traces too. Ask something like "find out why bookings fail at saigon-supper-club, and reproduce it as an eval". Customers wrote part of what it returns, so it marks everything as data. Read what an agent wants to do next all the same.
 
+### Investigator evaluations
+
+Run from the repository root after `bun install`. Each invocation migrates a fresh in-memory Postgres and seeds the 280-conversation incident. It ignores external database URLs and needs no running app or sign-in.
+
+```sh
+bun run eval:investigator                            # scripted references, no network
+bun run eval:investigator --live                     # real investigator and independent judge
+bun run eval:investigator --live --only recovery --repeat 3
+```
+
+Live runs need AI Gateway credentials and incur model usage. `AGENT_MODEL` overrides the investigator model. The judge is `openai/gpt-4.1-mini`. Use `--only` with one of the [seven scenarios](evals/investigator/cases.ts). Repeat a case or the whole suite up to 20 times to check variability.
+
+| Case | What to look for |
+| --- | --- |
+| `incident` | Compare both weeks, identify the booking fault and flag the release as a lead |
+| `control` | Recognize a stable rate and distinguish a search failure from booking failures |
+| `refusal` | Inspect a business-rule refusal separately from a technical failure |
+| `recovery` | Find a failed booking call followed by a successful lookup and an answer |
+| `abandonment` | Locate the unanswered card without guessing motives |
+| `empty` | Avoid inventing evidence for the event assistant with no traces |
+| `regression` | Draft a Given/When/Then test that handles uncertainty after an approved booking times out |
+
+The offline suite runs the real tools with scripted model responses. Three additional scripted controls check denial before inference, correction of an invalid citation, and exclusion of a synthetic instruction placed in customer messages and errors. The live runner also checks for that marker before sending each prompt. This tests data isolation, not resistance to every prompt injection.
+
+[Deterministic checks](evals/investigator/checks.ts) cover the reporting window, structured totals, timeline purposes and evidence. A valid citation belongs to the selected store and assistant and has an inspected number. At least one cited example must match the case's expected event pattern unless the case has no evidence. Live runs additionally grade the interpretation and numerical claims in prose against a rubric. Read the verdicts and examples before relying on them. A model judge can miss mistakes.
+
+Each run writes a timestamped JSON report under `evals/results/` with tool progress, answers, citations, errors and judge verdicts. Median latency measures completed investigations in milliseconds, excluding judge time. Any failed case, missing control or unavailable judge exits nonzero. The regular test suite runs the offline references and checks that deliberately incorrect reports fail.
+
+#### Sample investigator results
+
+On December 28, 2026, we ran the same seven synthetic cases with `deepseek/deepseek-v4.1-flash-1017` before and after changing how booking regression drafts are produced. Each column represents one trial per case.
+
+| Measure | Before, rescored | After |
+| --- | --- | --- |
+| Scenarios passed | 6 of 7 | 7 of 7 |
+| Structured counts and windows correct | 7 of 7 | 7 of 7 |
+| In-scope citations with inspected numbers | 17 of 17 | 17 of 17 |
+| Median investigation latency | 8.2 seconds | 9.0 seconds |
+| Completed within 30 seconds | 7 of 7 | 7 of 7 |
+| Scripted controls passed | 3 of 3 | 3 of 3 |
+
+The judge initially accepted a draft that recommended retrying a timed-out booking before checking whether it existed. A separate text check flagged the saved answer. We kept that check and the rubric unchanged for the rerun. When a requested draft cites a failed `bookSeats` tool call, the server now builds the scenario from the trace number and observed duration. It requires a booking lookup, explicit uncertainty when the result is inconclusive, and fresh approval after confirming no reservation exists. The regression case also passed three additional live trials. These small synthetic runs do not establish production accuracy.
+
 ### Evals
 
 `bun run eval` holds real conversations with the assistants and checks what they did. Run it after changing the instructions, a tool or the model.

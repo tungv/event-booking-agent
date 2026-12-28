@@ -38,8 +38,9 @@ const isIdle = (reply: Buffer) =>
  * Postgres is idle, which keeps a transaction, and the messages that make up one
  * query, together.
  */
-export async function serveDatabase() {
+export async function serveDatabase(seed?: (db: PGlite) => Promise<void>) {
   const db = await openDatabase();
+  await seed?.(db);
   let lastTurn = Promise.resolve();
 
   async function takeTurn(): Promise<() => void> {

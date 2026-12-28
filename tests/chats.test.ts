@@ -230,8 +230,7 @@ describe("a chat that nobody wrote in for 90 days", () => {
     );
     expect(await runJob()).toEqual({ forgotten: 1, failed: 0 });
     expect(await reload(world, "support")).toEqual({ messages: [] });
-    const { tenant } = world.staff;
-    const trace = await getConversation(tenant, conversationId);
+    const trace = await getConversation(owner.tenant, conversationId);
     expect(trace?.runs).toHaveLength(1);
     expect(await runJob()).toEqual({ forgotten: 0, failed: 0 });
   });

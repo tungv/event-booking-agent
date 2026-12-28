@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Blocks } from "@/components/skeleton";
 import { AgentBadge, ProblemBadge, RunBadge } from "@/components/status";
@@ -6,11 +7,12 @@ import {
   type ConversationSummary,
   getTraceStats,
   listConversations,
+  operatorStores,
   type TraceStats,
 } from "@/data/traces";
 import type { AgentName } from "@/db/schema";
 import { formatDate, formatTime } from "@/lib/format";
-import { requireOwner } from "@/lib/session";
+import { requireOperator } from "@/lib/session";
 import {
   agentLabel,
   costPerResolved,
@@ -23,7 +25,7 @@ import {
   traceFilter,
 } from "@/lib/validation";
 
-type Props = PageProps<"/s/[store]/admin/agent">;
+type Props = PageProps<"/agentops">;
 
 export default function AgentOpsPage(props: Props) {
   return (
@@ -34,7 +36,7 @@ export default function AgentOpsPage(props: Props) {
       <p className="mt-2 max-w-prose text-soft">
         What customers and staff asked the assistants, and what those did about
         it. Their names, email addresses, phone numbers and notes are left out.
-        Only owners see this.
+        Only platform operators have access. Times are in UTC.
       </p>
       <div className="mt-6">
         <Suspense fallback={<Blocks count={4} height="h-28" />}>
@@ -48,19 +50,28 @@ export default function AgentOpsPage(props: Props) {
 const statsDays = 7;
 const listDays = 30;
 
-async function AgentOps({ params, searchParams }: Props) {
-  const { store: slug } = await params;
+async function AgentOps({ searchParams }: Props) {
+  const operator = await requireOperator();
+  const stores = await operatorStores(operator);
+  const { store: slug } = await searchParams;
+  const store = stores.find((s) => s.slug === slug);
+  if (slug && !store) notFound();
   const { agent, view, q } = traceFilter.parse(await searchParams);
-  const { store, tenant } = await requireOwner(slug);
+  const tenant = { ...operator, storeId: store?.id ?? null };
+  console.info("agentops.list", {
+    operator: operator.userId,
+    storeId: tenant.storeId,
+  });
   const [conversations, stats] = await Promise.all([
     listConversations(tenant, { agent, view, search: q, days: listDays }),
     getTraceStats(tenant, statsDays, agent),
   ]);
-  const base = `/s/${slug}/admin/agent`;
+  const base = "/agentops";
   /** This page with another filter, and the others as they are. */
   const filtered = (change: { agent?: AgentName; view?: ConversationView }) => {
-    const next = { agent, view, ...change };
+    const next = { agent, view, store: store?.slug, ...change };
     return `${base}?${new URLSearchParams({
+      ...(next.store && { store: next.store }),
       ...(next.agent && { agent: next.agent }),
       view: next.view,
       ...(q && { q }),
@@ -68,6 +79,31 @@ async function AgentOps({ params, searchParams }: Props) {
   };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
+      <form action={base} className="flex flex-wrap items-center gap-3">
+        <label htmlFor="store" className="font-medium">
+          Store
+        </label>
+        <select
+          key={store?.slug ?? ""}
+          id="store"
+          name="store"
+          defaultValue={store?.slug ?? ""}
+          className="field max-w-xs"
+        >
+          <option value="">All stores</option>
+          {stores.map((s) => (
+            <option key={s.id} value={s.slug}>
+              {s.name} · {s.slug}
+            </option>
+          ))}
+        </select>
+        {agent && <input type="hidden" name="agent" value={agent} />}
+        <input type="hidden" name="view" value={view} />
+        {q && <input type="hidden" name="q" value={q} />}
+        <button className="btn btn-small" type="submit">
+          Apply
+        </button>
+      </form>
       {/* Above the numbers, because those are filtered too. */}
       <nav aria-label="Assistant" className="-mb-4 flex flex-wrap gap-2">
         {[undefined, ...agentNames].map((option) => (
@@ -104,6 +140,7 @@ async function AgentOps({ params, searchParams }: Props) {
             ))}
           </nav>
           <form action={base} className="flex gap-2">
+            {store && <input type="hidden" name="store" value={store.slug} />}
             {agent && <input type="hidden" name="agent" value={agent} />}
             <input type="hidden" name="view" value={view} />
             <input
@@ -140,7 +177,7 @@ async function AgentOps({ params, searchParams }: Props) {
                 key={conversation.id}
                 conversation={conversation}
                 href={`${base}/${conversation.id}`}
-                timeZone={store.timezone}
+                store={stores.find((s) => s.id === conversation.storeId)?.slug}
               />
             ))}
           </ul>
@@ -218,16 +255,17 @@ function Numbers({ stats }: { stats: TraceStats }) {
 function Row({
   conversation: c,
   href,
-  timeZone,
+  store,
 }: {
   conversation: ConversationSummary;
   href: string;
-  timeZone: string;
+  store: string | undefined;
 }) {
   return (
     <li>
       <Link
         href={href}
+        prefetch={false}
         className="group flex flex-wrap items-start gap-x-6 gap-y-2 px-5 py-4"
       >
         <span className="min-w-0 flex-1 basis-72">
@@ -235,7 +273,8 @@ function Row({
             {c.opening || "No message"}
           </span>
           <span className="mt-0.5 block text-sm text-soft">
-            {formatDate(c.lastAt, timeZone)}, {formatTime(c.lastAt, timeZone)}
+            {store} · {formatDate(c.lastAt, "UTC")},{" "}
+            {formatTime(c.lastAt, "UTC")}
           </span>
         </span>
         <span className="flex flex-wrap gap-1.5">

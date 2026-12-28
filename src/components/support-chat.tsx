@@ -31,7 +31,7 @@ export function SupportChat({
     <ChatSheet
       trigger={<ChatTrigger>Ask for help</ChatTrigger>}
       title={`${storeName} assistant`}
-      description="Finds events and manages your bookings. It asks before it changes anything. The store’s owner can read this chat."
+      description="Finds events and manages your bookings. It asks before it changes anything. Platform operators can review a masked copy of this chat."
     >
       {(close) => (
         <>

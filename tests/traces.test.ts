@@ -131,11 +131,7 @@ beforeAll(async () => {
   worlds.push(world.store.id);
   owner = new Client({ connectionString: process.env.DATABASE_URL_UNPOOLED });
   await owner.connect();
-  const { rows } = await owner.query(
-    "select created_by from stores where id = $1",
-    [world.store.id],
-  );
-  staff = { storeId: world.store.id, userId: rows[0].created_by };
+  staff = { storeId: world.store.id, userId: "test-operator" };
 });
 afterAll(async () => {
   await owner.end();
@@ -741,7 +737,7 @@ describe("a trace", () => {
 test("staff who plan an event are traced too, and kept apart", async () => {
   const shop = await createWorld();
   worlds.push(shop.store.id);
-  const boss = shop.staff.tenant;
+  const boss = { storeId: shop.store.id, userId: "test-operator" };
   const opening = "A glazing night, says Olivia (olivia@example.com)";
   const draft = (seats: number) => ({
     tool: "createEvent",
@@ -873,11 +869,7 @@ test("the list and the numbers point at what went wrong", async () => {
       { at: shop, context: { store: { ...shop.store, currency: "nope" } } },
     ),
   );
-  const { rows } = await owner.query(
-    "select created_by from stores where id = $1",
-    [shop.store.id],
-  );
-  const boss = { storeId: shop.store.id, userId: rows[0].created_by };
+  const boss = { storeId: shop.store.id, userId: "test-operator" };
 
   const all = await listConversations(boss);
   expect(all.map((c) => [c.opening, c.problems])).toEqual([
@@ -936,11 +928,7 @@ test("finds the conversations that customers walked away from", async () => {
   const ignored = await ask("Ignored the card", card());
   await ask("Still deciding", card());
 
-  const { rows } = await owner.query(
-    "select created_by from stores where id = $1",
-    [shop.store.id],
-  );
-  const boss = { storeId: shop.store.id, userId: rows[0].created_by };
+  const boss = { storeId: shop.store.id, userId: "test-operator" };
   const abandoned = async () =>
     (await listConversations(boss, { view: "abandoned" })).map((c) => [
       c.opening,
@@ -1004,12 +992,8 @@ test("resolved conversations pay for the ones that weren't", async () => {
   // Nobody knows what this one cost, so it can't look like it was free.
   await ask("unknown", { say: "Hello.", unbilled: true });
 
-  const { rows } = await owner.query(
-    "select created_by from stores where id = $1",
-    [shop.store.id],
-  );
   const stats = await getTraceStats(
-    { storeId: shop.store.id, userId: rows[0].created_by },
+    { storeId: shop.store.id, userId: "test-operator" },
     7,
   );
   expect(stats.conversations).toBe(3);

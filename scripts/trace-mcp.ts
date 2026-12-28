@@ -9,11 +9,12 @@
  */
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   getConversation,
   getTraceStats,
+  isOperator,
   listConversations,
 } from "@/data/traces";
 import { withTenant } from "@/db/client";
@@ -47,25 +48,18 @@ const slugs = () =>
     tx.select({ slug: stores.slug }).from(stores).orderBy(asc(stores.slug)),
   );
 
-/** Reads as the person who opened the store, so row-level security applies. */
-async function ownerOf(slug: string) {
+async function operatorFor(slug: string) {
   const [store] = await withTenant(nobody, (tx) =>
-    tx
-      .select({ id: stores.id, createdBy: stores.createdBy })
-      .from(stores)
-      .where(eq(stores.slug, slug)),
+    tx.select({ id: stores.id }).from(stores).where(eq(stores.slug, slug)),
   );
   if (!store) {
     throw new Error(`There's no store "${slug}". list_stores has them all.`);
   }
-  const tenant = { storeId: store.id, userId: store.createdBy };
-  const { rows } = await withTenant(tenant, (tx) =>
-    tx.execute(sql`select app.is_owner() as is_owner`),
-  );
-  if (!rows[0].is_owner) {
-    throw new Error(`Whoever opened "${slug}" isn't an owner of it anymore.`);
-  }
-  return tenant;
+  const userId = process.env.AGENTOPS_USER_ID;
+  if (!userId || !(await isOperator({ userId, storeId: null })))
+    throw new Error("Set AGENTOPS_USER_ID to a registered platform operator.");
+  console.error("agentops.mcp", { operator: userId, storeId: store.id });
+  return { storeId: store.id, userId };
 }
 
 const text = (value: string) => ({
@@ -127,7 +121,7 @@ function createServer() {
       annotations: readOnly,
     },
     async ({ store, agent, days }) => {
-      const stats = await getTraceStats(await ownerOf(store), days, agent);
+      const stats = await getTraceStats(await operatorFor(store), days, agent);
       return untrusted(
         [
           `Last ${days} days: ${stats.conversations} conversations, ${stats.withProblems} with a problem, ${stats.abandoned} abandoned. ${stats.runs} runs, median ${duration(stats.medianMs)}, 95th percentile ${duration(stats.slowMs)}.`,
@@ -213,7 +207,7 @@ function createServer() {
       annotations: readOnly,
     },
     async ({ store, ...filter }) => {
-      const found = await listConversations(await ownerOf(store), filter);
+      const found = await listConversations(await operatorFor(store), filter);
       return untrusted(
         table(
           [
@@ -251,7 +245,7 @@ function createServer() {
       annotations: readOnly,
     },
     async ({ store, id }) => {
-      const conversation = await getConversation(await ownerOf(store), id);
+      const conversation = await getConversation(await operatorFor(store), id);
       if (!conversation)
         throw new Error(`"${store}" has no conversation ${id}.`);
       return untrusted(conversationText(conversation));

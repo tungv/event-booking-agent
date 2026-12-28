@@ -380,6 +380,11 @@ export function expand(
   const shops: Record<string, ShopState> = {};
   const pages: Page[] = [
     { path: "/", as: "owner", shows: "all stores" },
+    {
+      path: "/agentops",
+      as: "operator",
+      shows: "Platform traces across all stores",
+    },
     { path: "/", as: "nobody", shows: "all stores, signed out" },
     { path: "/explore", as: "nobody", shows: "events of all stores" },
     {
@@ -488,20 +493,13 @@ export function expand(
 
     const owner = people.find(([, { role }]) => role === "owner")?.[0];
     if (owner) {
-      pages.push(
-        {
-          path: `${base}/admin/agent`,
-          as: owner,
-          shows: "back office, AgentOps; chat with the assistant to fill it",
-        },
-        {
-          path: `${base}/admin/shopify`,
-          as: owner,
-          shows: spec.shopify
-            ? `back office, Shopify, ${spec.shopify === "saved" ? "app saved but not approved" : spec.shopify}`
-            : "back office, Shopify, not connected",
-        },
-      );
+      pages.push({
+        path: `${base}/admin/shopify`,
+        as: owner,
+        shows: spec.shopify
+          ? `back office, Shopify, ${spec.shopify === "saved" ? "app saved but not approved" : spec.shopify}`
+          : "back office, Shopify, not connected",
+      });
     }
 
     const hostIds = new Map<string, string>();
@@ -793,6 +791,9 @@ export async function apply<T extends PgQueryResultHKT>(
 ) {
   await db.transaction(async (tx) => {
     await tx.execute(sql`set local session_replication_role = replica`);
+    await tx.execute(
+      sql`insert into app.platform_operators values ('operator') on conflict do nothing`,
+    );
     await tx.execute(sql`truncate ${stores} cascade`);
     const tables = [
       [stores, rows.stores],

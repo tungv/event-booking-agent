@@ -509,7 +509,7 @@ describe("an event that's sold in Shopify", () => {
       session: 1,
       seats: 2,
     });
-    const { store, customer, staff } = world;
+    const { store, customer } = world;
     const chatId = crypto.randomUUID();
     const model = scriptedModel([
       { tool: "listMyBookings", input: {} },
@@ -530,8 +530,8 @@ describe("an event that's sold in Shopify", () => {
       messages: [{ role: "user", content: "Paid?" }],
     });
     await trace.close();
-    const [{ id }] = await listConversations(staff.tenant, {});
-    const saved = JSON.stringify(await getConversation(staff.tenant, id));
+    const [{ id }] = await listConversations(customer.tenant, {});
+    const saved = JSON.stringify(await getConversation(customer.tenant, id));
     expect(saved).toContain("Waiting for payment");
     expect(saved).toContain("[payLink, ");
     expect(saved).toContain("Pay here: [payLink]");

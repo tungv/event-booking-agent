@@ -62,7 +62,10 @@ beforeAll(async () => {
       new StdioClientTransport({
         command: "bun",
         args: ["run", "--silent", "mcp:traces"],
-        env: { ...process.env } as Record<string, string>,
+        env: { ...process.env, AGENTOPS_USER_ID: "test-operator" } as Record<
+          string,
+          string
+        >,
       }),
     ),
   ]);

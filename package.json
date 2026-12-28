@@ -13,6 +13,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "bun --env-file=.env.local test --concurrent --timeout 30000",
     "eval:investigator": "bun --env-file=.env.local --conditions=react-server --preload ./evals/cache.ts evals/investigator/run.ts",
+    "eval:ablation": "bun --env-file=.env.local --conditions=react-server --preload ./evals/cache.ts evals/investigator/run.ts --ablation",
     "eval": "bun --env-file=.env.local --conditions=react-server --preload ./evals/preload.ts evals/run.ts",
     "mcp:traces": "bun --conditions=react-server scripts/trace-mcp.ts",
     "db:generate": "drizzle-kit generate",

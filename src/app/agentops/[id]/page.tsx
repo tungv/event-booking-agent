@@ -3,10 +3,15 @@ import { notFound } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 import { Blocks } from "@/components/skeleton";
 import { RunBadge } from "@/components/status";
-import { getConversation, type Run, type Step } from "@/data/traces";
+import {
+  getConversation,
+  operatorStores,
+  type Run,
+  type Step,
+} from "@/data/traces";
 import type { AgentName } from "@/db/schema";
 import { formatDate, formatTime } from "@/lib/format";
-import { requireOwner } from "@/lib/session";
+import { requireOperator } from "@/lib/session";
 import {
   agentLabel,
   cardSummary,
@@ -26,7 +31,7 @@ import {
 } from "@/lib/trace-text";
 import { id as idSchema } from "@/lib/validation";
 
-type Props = PageProps<"/s/[store]/admin/agent/[id]">;
+type Props = PageProps<"/agentops/[id]">;
 
 export default function ConversationPage({ params }: Props) {
   return (
@@ -37,22 +42,32 @@ export default function ConversationPage({ params }: Props) {
 }
 
 async function Trace({ params }: Pick<Props, "params">) {
-  const { store: slug, id } = await params;
-  const { store, tenant } = await requireOwner(slug);
+  const { id } = await params;
+  const tenant = await requireOperator();
   if (!idSchema.safeParse(id).success) notFound();
   const conversation = await getConversation(tenant, id);
   if (!conversation) notFound();
+  console.info("agentops.detail", {
+    operator: tenant.userId,
+    storeId: conversation.storeId,
+    conversationId: id,
+  });
+  const store = (await operatorStores(tenant)).find(
+    (s) => s.id === conversation.storeId,
+  );
+  if (!store) notFound();
   const { agent, createdAt, runs } = conversation;
   return (
     <>
-      <Link href={`/s/${slug}/admin/agent`} className="link text-sm">
-        All conversations
+      <Link href={`/agentops?store=${store.slug}`} className="link text-sm">
+        Conversations in {store.name}
       </Link>
       <h1 className="mt-3 font-display text-3xl font-bold tracking-tight">
         Conversation
       </h1>
       <p className="mt-2 text-soft">
-        {agentLabel[agent]} · {formatDate(createdAt, store.timezone)},{" "}
+        {store.slug} · {store.timezone} · {agentLabel[agent]} ·{" "}
+        {formatDate(createdAt, store.timezone)},{" "}
         {formatTime(createdAt, store.timezone)}
       </p>
       <ol className="mt-6 grid gap-5">

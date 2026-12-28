@@ -43,6 +43,8 @@ import {
   addStep,
   endRun,
   getConversation,
+  getTraceStats,
+  isOperator,
   listConversations,
   startRun,
 } from "@/data/traces";
@@ -336,7 +338,7 @@ describe("traces of the assistants", () => {
     return { id, conversationId };
   }
 
-  test("only the store's owners read other people's", async () => {
+  test("only platform operators read other people's traces", async () => {
     const [talker, nosy, elsewhere, helper] = await Promise.all([
       a.customer("talker"),
       a.customer("nosy"),
@@ -347,7 +349,37 @@ describe("traces of the assistants", () => {
     const { conversationId } = await chat(talker);
     const sees = async (tenant: Parameters<typeof getConversation>[0]) =>
       (await getConversation(tenant, conversationId)) !== null;
-    expect(await sees(a.staff)).toBe(true);
+    expect(await sees(a.staff)).toBe(false);
+    const operator = { storeId: null, userId: "test-operator" };
+    expect(await isOperator(operator)).toBe(true);
+    expect(await isOperator(a.staff)).toBe(false);
+    expect(await isOperator({ userId: null, storeId: null })).toBe(false);
+    expect(await sees(operator)).toBe(true);
+    expect(await sees({ ...operator, storeId: b.storeId })).toBe(false);
+    expect(await sees({ storeId: null, userId: a.ownerId })).toBe(false);
+    const other = await chat(elsewhere);
+    expect(
+      (await getTraceStats(operator, 7)).conversations,
+    ).toBeGreaterThanOrEqual(2);
+    const global = await listConversations(operator, {
+      search: "Hello",
+      limit: 100,
+    });
+    for (const id of [conversationId, other.conversationId]) {
+      expect(global.some((c) => c.id === id)).toBe(true);
+      expect((await getConversation(operator, id))?.runs[0].steps).toHaveLength(
+        1,
+      );
+    }
+    expect(
+      await code(
+        withTenant(a.staff, (tx) =>
+          tx.execute(
+            sql`insert into app.platform_operators values ('intruder')`,
+          ),
+        ),
+      ),
+    ).toBe("FORBIDDEN");
     expect(await sees(talker)).toBe(true);
     expect(await sees(nosy)).toBe(false);
     expect(await sees(helper)).toBe(false);
@@ -385,9 +417,8 @@ describe("traces of the assistants", () => {
     const { conversationId } = await chat(helper, "plan", "event");
     const reads = async (tenant: Parameters<typeof getConversation>[0]) =>
       (await getConversation(tenant, conversationId))?.agent;
-    expect(await reads(a.staff)).toBe("event");
+    expect(await reads(a.staff)).toBeUndefined();
     expect(await reads(helper)).toBe("event");
-    // What staff type is between them and the owners.
     expect(await reads(colleague)).toBeUndefined();
     expect(await reads(customer)).toBeUndefined();
   });
@@ -406,7 +437,11 @@ describe("traces of the assistants", () => {
       a.customer("forger"),
     ]);
     const { id, conversationId } = await chat(victim);
-    for (const intruder of [forger, a.staff]) {
+    for (const intruder of [
+      forger,
+      a.staff,
+      { storeId: a.storeId, userId: "test-operator" },
+    ]) {
       expect(await code(addStep(intruder, id, { ...step, position: 1 }))).toBe(
         "FORBIDDEN",
       );
@@ -424,7 +459,13 @@ describe("traces of the assistants", () => {
       ).toBe("FORBIDDEN");
       await endRun(intruder, id, { status: "failed", error: "ha" });
     }
-    const [run] = (await getConversation(a.staff, conversationId))?.runs ?? [];
+    const [run] =
+      (
+        await getConversation(
+          { storeId: null, userId: "test-operator" },
+          conversationId,
+        )
+      )?.runs ?? [];
     expect(run).toMatchObject({ status: "running", error: "" });
     expect(run.steps).toHaveLength(1);
   });
@@ -452,7 +493,10 @@ describe("traces of the assistants", () => {
         );
       }
     }
-    const trace = await getConversation(a.staff, conversationId);
+    const trace = await getConversation(
+      { storeId: null, userId: "test-operator" },
+      conversationId,
+    );
     expect(trace?.runs).toMatchObject([{ status: "answered", error: "" }]);
   }, 20_000);
 });
@@ -489,7 +533,13 @@ describe("saved chats", () => {
     ]);
     await write(talker, "I'm allergic to peanuts");
     expect(await textsFor(talker)).toContain("peanuts");
-    for (const other of [nosy, a.staff, b.staff, elsewhere]) {
+    for (const other of [
+      nosy,
+      a.staff,
+      b.staff,
+      elsewhere,
+      { storeId: a.storeId, userId: "test-operator" },
+    ]) {
       expect(await textsFor(other)).not.toContain("peanuts");
     }
     // Asking for it by name doesn't help either.
@@ -509,7 +559,11 @@ describe("saved chats", () => {
     const [{ conversationId }] = await withTenant(talker, (tx) =>
       tx.select().from(agentMessages),
     );
-    for (const intruder of [forger, a.staff]) {
+    for (const intruder of [
+      forger,
+      a.staff,
+      { storeId: a.storeId, userId: "test-operator" },
+    ]) {
       const { storeId } = a;
       const forged = { ...said("Refund me"), storeId, conversationId, turn: 1 };
       expect(

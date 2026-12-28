@@ -7,6 +7,7 @@ import {
   agentConversations,
   agentRuns,
   agentSteps,
+  stores,
 } from "@/db/schema";
 import type { ConversationView } from "@/lib/validation";
 
@@ -73,9 +74,30 @@ export async function endRun(
 }
 
 // ---------------------------------------------------------------------------
-// Reading, for the back office and the MCP server. Row-level security shows
-// owners their store's conversations, and anyone else only their own. Nothing
-// here says who that was: a booking's reference leads to a customer if needed.
+export async function isOperator(tenant: Tenant) {
+  return withTenant(tenant, async (tx) => {
+    const { rows } = await tx.execute<{ allowed: boolean }>(
+      sql`select app.is_operator() as allowed`,
+    );
+    return rows[0].allowed;
+  });
+}
+
+export function operatorStores(tenant: Tenant) {
+  return withTenant(tenant, (tx) =>
+    tx
+      .select({
+        id: stores.id,
+        name: stores.name,
+        slug: stores.slug,
+        timezone: stores.timezone,
+      })
+      .from(stores)
+      .orderBy(asc(stores.name), asc(stores.slug)),
+  );
+}
+
+// Operators can read across stores. Other callers see only their own traces.
 
 /**
  * What only shows later. A run is "lost" when its function was killed before it
@@ -118,7 +140,7 @@ const percentile = (at: number, of: SQL | typeof agentSteps.durationMs) =>
   >`(percentile_cont(${sql.raw(String(at))}) within group (order by ${of}))::int`;
 
 export async function listConversations(
-  tenant: StoreTenant,
+  tenant: Tenant,
   {
     agent,
     view = "all",
@@ -143,6 +165,7 @@ export async function listConversations(
     tx
       .select({
         id: agentConversations.id,
+        storeId: agentConversations.storeId,
         agent: agentConversations.agent,
         opening: sql<string>`coalesce((array_agg(${said} order by ${agentRuns.startedAt}, ${agentSteps.position})
           filter (where ${agentSteps.kind} = 'customer' and ${said} <> ''))[1], '')`,
@@ -160,7 +183,9 @@ export async function listConversations(
       .leftJoin(agentSteps, eq(agentSteps.runId, agentRuns.id))
       .where(
         and(
-          eq(agentRuns.storeId, tenant.storeId),
+          tenant.storeId === null
+            ? undefined
+            : eq(agentRuns.storeId, tenant.storeId),
           since(days),
           agent && eq(agentConversations.agent, agent),
         ),
@@ -184,18 +209,21 @@ export type ConversationSummary = Awaited<
   ReturnType<typeof listConversations>
 >[number];
 
-export async function getConversation(tenant: StoreTenant, id: string) {
+export async function getConversation(tenant: Tenant, id: string) {
   return withTenant(tenant, async (tx) => {
     const [conversation] = await tx
       .select({
         id: agentConversations.id,
+        storeId: agentConversations.storeId,
         agent: agentConversations.agent,
         createdAt: agentConversations.createdAt,
       })
       .from(agentConversations)
       .where(
         and(
-          eq(agentConversations.storeId, tenant.storeId),
+          tenant.storeId === null
+            ? undefined
+            : eq(agentConversations.storeId, tenant.storeId),
           eq(agentConversations.id, id),
         ),
       );
@@ -253,12 +281,12 @@ export type Step = Run["steps"][number];
 
 /** What to compare before and after changing an assistant. Both without `agent`. */
 export async function getTraceStats(
-  tenant: StoreTenant,
+  tenant: Tenant,
   days: number,
   agent?: AgentName,
 ) {
   const recent = and(
-    eq(agentRuns.storeId, tenant.storeId),
+    tenant.storeId === null ? undefined : eq(agentRuns.storeId, tenant.storeId),
     since(days),
     // Spelled out, like in isLatest.
     agent &&

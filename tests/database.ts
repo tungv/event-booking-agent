@@ -56,12 +56,19 @@ async function connectOffline() {
 
 export async function connectTestDatabase() {
   const urls = testUrls(process.env);
-  if (!urls) return connectOffline();
-  process.env.DATABASE_URL = urls.pooled;
-  process.env.DATABASE_URL_UNPOOLED = urls.unpooled;
-
-  const client = new Client({ connectionString: urls.unpooled });
+  if (!urls) await connectOffline();
+  else {
+    process.env.DATABASE_URL = urls.pooled;
+    process.env.DATABASE_URL_UNPOOLED = urls.unpooled;
+  }
+  assertTestDatabase();
+  const client = new Client({
+    connectionString: process.env.DATABASE_URL_UNPOOLED,
+  });
   await client.connect();
-  await migrate(drizzle(client), { migrationsFolder: "./drizzle" });
+  if (urls) await migrate(drizzle(client), { migrationsFolder: "./drizzle" });
+  await client.query(
+    "insert into app.platform_operators values ('test-operator') on conflict do nothing",
+  );
   await client.end();
 }

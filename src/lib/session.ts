@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { findMembership, joinStore } from "@/data/accounts";
 import { getStoreBySlug } from "@/data/stores";
+import { isOperator } from "@/data/traces";
 import { DomainError } from "@/db/errors";
 
 export const getUserId = cache(async () => (await auth()).userId);
@@ -39,6 +40,12 @@ export async function requireStaff(slug: string) {
     isOwner: membership.role === "owner",
   };
 }
+
+export const requireOperator = cache(async () => {
+  const tenant = { userId: await requireUser("/agentops"), storeId: null };
+  if (!(await isOperator(tenant))) notFound();
+  return tenant;
+});
 
 export async function requireOwner(slug: string) {
   const context = await requireStaff(slug);

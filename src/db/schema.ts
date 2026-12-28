@@ -44,6 +44,7 @@ export const appPayments = pgRole("app_payments").existing();
 const inStore = sql`store_id = (select app.current_store_id())`;
 // For app_payments, which first has to find out which store something is about.
 const inStoreOrAny = sql`((select app.current_store_id()) is null or ${inStore})`;
+const operatorScope = sql`(${inStoreOrAny} and (select app.is_operator()))`;
 const isStaff = sql`(select app.is_staff())`;
 const isOwner = sql`(select app.is_owner())`;
 const currentUser = sql`(select app.current_user_id())`;
@@ -803,12 +804,11 @@ export const agentConversations = pgTable(
       columns: [t.storeId, t.accountId],
       foreignColumns: [storeAccounts.storeId, storeAccounts.id],
     }).onDelete("cascade"),
-    // What people write to an assistant can be about anything, so only owners
-    // read it. Runs and steps are visible when their conversation is.
+    // Participants need their own conversation to continue a chat.
     pgPolicy("agent_conversations_read", {
       for: "select",
       to: appUser,
-      using: sql`${inStore} and (account_id = ${currentAccount} or ${isOwner})`,
+      using: sql`${operatorScope} or (${inStore} and account_id = ${currentAccount})`,
     }),
     pgPolicy("agent_conversations_start_own", {
       for: "insert",
@@ -914,7 +914,7 @@ export const agentRuns = pgTable(
     pgPolicy("agent_runs_read", {
       for: "select",
       to: appUser,
-      using: sql`${inStore} and exists (select 1 from agent_conversations c where c.id = conversation_id)`,
+      using: sql`${operatorScope} or (${inStore} and exists (select 1 from agent_conversations c where c.id = conversation_id))`,
     }),
     pgPolicy("agent_runs_start_own", {
       for: "insert",
@@ -966,7 +966,7 @@ export const agentSteps = pgTable(
     pgPolicy("agent_steps_read", {
       for: "select",
       to: appUser,
-      using: sql`${inStore} and exists (select 1 from agent_runs r where r.id = run_id)`,
+      using: sql`${operatorScope} or (${inStore} and exists (select 1 from agent_runs r where r.id = run_id))`,
     }),
     pgPolicy("agent_steps_add_own", {
       for: "insert",

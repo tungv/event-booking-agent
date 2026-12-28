@@ -299,7 +299,7 @@ A chat is still there after a reload, on another device, or a week later. Everyo
 - **Links to pay** are left out once they're 30 minutes old.
 - **After 80 messages**, or a change to a tool that its old calls don't fit, a chat can't go on and they have to start over.
 
-**Only the person in it can read a chat.** It has their name, their notes and their links to pay, and Postgres keeps everyone else out, the owner too. Owners read the trace, where those were taken out. Someone who is no longer staff can't read what they asked as staff.
+**Only the person in it can read a chat.** It has their name, their notes and their links to pay, and Postgres keeps everyone else out, the owner too. Platform operators read the trace, where those were taken out. Someone who is no longer staff can't read what they asked as staff.
 
 **It's deleted 90 days after the last message** in it. Every day, Vercel calls [/api/forget-chats](src/app/api/forget-chats/route.ts), so it can take a day longer. Postgres checks the 90 days itself: the job's role can't delete a newer chat, or read what any of them say. To change how long it is, change `daysChatsAreKept` in [src/db/schema.ts](src/db/schema.ts) and run `bun run db:generate`. The trace stays.
 
@@ -322,13 +322,15 @@ The server writes traces as the person who asks. Policies let people add to thei
 
 **Privacy.** What someone tells an assistant can be about anything, so:
 
-- Only a store's owners can read its traces, and staff can't read each other's. Postgres decides that, not the page. Both chat windows say that the owner can read along.
+- Platform operators can read masked traces across stores. Store membership alone grants no access to other people’s traces. Postgres enforces this, and both chat windows disclose the review.
 - The person's own name, email addresses, phone numbers, and notes and reasons for the store are taken out *before* saving ([src/lib/mask.ts](src/lib/mask.ts)). There's nothing to decrypt or reveal. To find out who a customer was, look up the booking reference in Bookings.
 - It can't recognise everything. A friend's name, or an allergy mentioned in a message, is still there.
 
-**For people:** AgentOps in the back office, at `/s/[store]/admin/agent`. It lists all conversations, those with a problem, or the abandoned ones. Pick an assistant to see only its conversations and numbers. The two do different work, so a number for both says little about either.
+**For people:** Open `/agentops` for all stores, or filter by store slug with `/agentops?store=saigon-supper-club`. The overview uses UTC and conversation details use the store’s time zone. It lists all conversations, those with a problem, or the abandoned ones. Pick an assistant to see only its conversations and numbers. The two do different work, so a number for both says little about either.
 
-**For coding agents:** [.mcp.json](.mcp.json) starts [scripts/trace-mcp.ts](scripts/trace-mcp.ts), an MCP server that can only read. It uses the database in `.env.local`, which has the production traces too. Ask something like "find out why bookings fail at saigon-supper-club, and reproduce it as an eval". Customers wrote part of what it returns, so it marks everything as data. Read what an agent wants to do next all the same.
+**Operator access.** After migrations, a database administrator grants access using `INSERT INTO app.platform_operators (user_id) VALUES ('<Clerk user ID>')` and revokes it using `DELETE FROM app.platform_operators WHERE user_id = '<Clerk user ID>'`. No store membership is needed. The application cannot edit this table. In design mode open `/agentops?as=operator`. Server logs record list and detail requests by operator and scope, without chat text or search terms.
+
+**For coding agents:** Set `AGENTOPS_USER_ID` to a registered operator ID in the trusted local environment. The local server uses database credentials and assumes that identity, so never expose it to untrusted clients. [.mcp.json](.mcp.json) starts [scripts/trace-mcp.ts](scripts/trace-mcp.ts), an MCP server that can only read. It uses the database in `.env.local`, which has the production traces too. Ask something like "find out why bookings fail at saigon-supper-club, and reproduce it as an eval". Customers wrote part of what it returns, so it marks everything as data. Read what an agent wants to do next all the same.
 
 ### Evals
 

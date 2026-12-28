@@ -1,6 +1,7 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { findMembership } from "@/data/accounts";
+import { accountIdentity } from "@/lib/account-identity";
 import { areaOf, mayEnter } from "@/lib/areas";
 
 const isAssistant = (pathname: string) => pathname.endsWith("/admin/assistant");
@@ -29,7 +30,10 @@ export default clerkMiddleware(
     }
 
     if (area.kind === "admin") {
-      const membership = await findMembership(area.store, userId);
+      const membership = await findMembership(
+        area.store,
+        accountIdentity(userId),
+      );
       if (!mayEnter(area, membership?.role)) {
         // The assistant's chat is fetched, so it needs an answer it can read.
         return request.method === "GET" &&

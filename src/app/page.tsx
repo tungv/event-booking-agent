@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { cardGrid, EventCard } from "@/components/event-card";
 import { EventSearch } from "@/components/event-search";
+import { LegalLinks } from "@/components/legal";
 import { SiteHeader } from "@/components/site-header";
 import { listEventsOfAllStores } from "@/data/explore";
 import { listStores, listStoresOf } from "@/data/stores";
@@ -69,6 +70,7 @@ export default function Home() {
           </Link>
         </section>
       </main>
+      <LegalLinks />
     </>
   );
 }

@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "biome check",
+    "check:production": "bun --no-env-file scripts/check-production.ts",
     "format": "biome format --write",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "bun --env-file=.env.local test --concurrent --timeout 30000",

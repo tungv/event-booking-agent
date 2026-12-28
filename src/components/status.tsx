@@ -6,6 +6,7 @@ import type {
   EventStatus,
   PaymentStatus,
 } from "@/db/schema";
+import { formatCount } from "@/lib/format";
 import { agentLabel, runLabel } from "@/lib/trace-text";
 
 const tones = {
@@ -116,7 +117,7 @@ export function RunBadge({ status }: { status: RunStatus }) {
 export function ProblemBadge({ count }: { count: number }) {
   return (
     <Badge tone="fault">
-      {count === 1 ? "1 problem" : `${count} problems`}
+      {count === 1 ? "1 problem" : `${formatCount(count)} problems`}
     </Badge>
   );
 }

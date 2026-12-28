@@ -10,7 +10,7 @@ import {
   type Step,
 } from "@/data/traces";
 import type { AgentName } from "@/db/schema";
-import { formatDate, formatTime } from "@/lib/format";
+import { formatCount, formatDate, formatTime } from "@/lib/format";
 import { requireOperator } from "@/lib/session";
 import {
   agentLabel,
@@ -112,7 +112,7 @@ function RunTrace({
         </h2>
         <RunBadge status={run.status} />
         <p className="ml-auto text-soft tabular-nums">
-          {duration(total)} · {tokensOf(run).toLocaleString("en-AU")} tokens
+          {duration(total)} · {formatCount(tokensOf(run))} tokens
           {cost !== null && ` · ${dollars(cost)}`}
         </p>
       </div>

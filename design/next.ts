@@ -27,7 +27,11 @@ export function withDesign(config: NextConfig, server: string): NextConfig {
         "@clerk/nextjs/server": standIn("clerk-server.ts"),
         "@vercel/blob": standIn("blob.ts"),
         "@/app/fonts": standIn("fonts.ts"),
-        "@/agent/model": standIn("model.ts"),
+        "@/agent/model": standIn(
+          process.env.DESIGN_INVESTIGATOR === "live"
+            ? "live-investigator.ts"
+            : "model.ts",
+        ),
         "@/shopify/factory": standIn("shopify.ts"),
       },
     },

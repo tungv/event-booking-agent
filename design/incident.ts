@@ -155,7 +155,7 @@ export function addIncident(
                 status: "failed" as const,
                 durationMs: 5000,
                 error:
-                  "Synthetic timeout waiting for booking confirmation (5000 ms)",
+                  "Synthetic timeout waiting for booking confirmation (5,000 ms)",
               },
             ]
           : [

@@ -5,7 +5,13 @@ import { scriptedModel } from "../evals/scripted";
 import { createWorld, destroyWorlds } from "../evals/world";
 
 const scan = { tool: "scan", input: { view: "problems", days: "7" } };
-const inspect = { tool: "inspect", input: { numbers: [1] } };
+const inspect = {
+  tool: "inspect",
+  input: {
+    numbers: [1],
+    purpose: "Check for a recovery after the tool failed.",
+  },
+};
 const report = {
   conversations: 1,
   withProblems: 1,
@@ -70,6 +76,7 @@ test("operator investigation verifies counts, restricts citations and excludes p
       inspect,
       { tool: "finish", input: { ...report, conversations: 20 } },
       { tool: "finish", input: { ...report, citations: [8] } },
+      { tool: "finish", input: { ...report, finding: "Trace #8 failed." } },
       { tool: "finish", input: report },
     ]);
     await expect(
@@ -123,14 +130,20 @@ test("operator investigation verifies counts, restricts citations and excludes p
       "running",
       "rejected",
       "running",
+      "rejected",
+      "running",
       "done",
     ]);
+    expect(progress[0].purpose).toContain("faults");
+    expect(progress[2].purpose).toBe(inspect.input.purpose);
+    expect(progress[3].purpose).toBe(progress[2].purpose);
+    expect(progress[9].detail).toContain("#N");
     expect(progress[5].detail).toContain("counts");
     expect(progress[7].detail).toContain("Cite");
     expect(progress[9].tool).toBe("finish");
     expect(
       result.activity.filter((s) => s.startsWith("Check failed")),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     expect(result.evidence[0].events[0]).toContain("bookSeats failed");
     expect(result.scenario).toBe(report.scenario);
     expect(

@@ -1,5 +1,5 @@
 /** Paying for bookings in Shopify, with a fake shop. Each test has its own store. */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { Client } from "pg";
 import { joinStore } from "@/data/accounts";
@@ -28,6 +28,7 @@ import {
 } from "@/data/payments";
 import { disconnectShop, getConnection, saveConnection } from "@/data/shopify";
 import { createStore } from "@/data/stores";
+import * as db from "@/db/client";
 import { withPayments, withTenant } from "@/db/client";
 import {
   bookings,
@@ -282,7 +283,7 @@ describe("what Shopify says", () => {
   });
 
   test("counts however often and late it's heard", async () => {
-    const { shop, checkout, sync, stateOf, staff } = await open("twice");
+    const { shop, checkout, sync, stateOf } = await open("twice");
     const { id, draftId, paymentId } = await checkout();
     shop.pay(draftId);
     // The refund can be heard of before the payment.
@@ -291,7 +292,21 @@ describe("what Shopify says", () => {
     expect(all).toEqual(["refunded", "refunded", "refunded"]);
     expect(await sync(paymentId)).toBe("refunded");
     expect(await stateOf(id)).toEqual(["cancelled", "refunded", 10000]);
-    expect(await syncPayment(staff.storeId, crypto.randomUUID())).toBeNull();
+  });
+
+  test.serial("a missing payment stops after the initial lookup", async () => {
+    const { storeId } = await open("missing");
+    // A withdrawn draft belongs to an existing payment. Don't open another
+    // transaction to search for drafts when the payment itself was absent.
+    const transactions = spyOn(db, "withPayments");
+    try {
+      expect(await syncPayment(storeId, crypto.randomUUID())).toBeNull();
+      expect(
+        transactions.mock.calls.filter(([id]) => id === storeId),
+      ).toHaveLength(1);
+    } finally {
+      transactions.mockRestore();
+    }
   });
 
   test("another draft order doesn't pay for it", async () => {

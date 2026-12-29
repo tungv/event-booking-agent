@@ -6,31 +6,61 @@ import { listEventsForStaff } from "@/data/events";
 import { formatDate, formatMoney } from "@/lib/format";
 import { requireStaff } from "@/lib/session";
 
+import { today } from "@/lib/time";
+import { SessionCalendar } from "./session-calendar";
+
 type Props = PageProps<"/s/[store]/admin/events">;
 
-export default function EventsAdminPage({ params }: Props) {
+export default function EventsAdminPage({ params, searchParams }: Props) {
   return (
     <Suspense fallback={<Blocks count={4} height="h-20" />}>
-      <Events params={params} />
+      <Events params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function Events({ params }: Pick<Props, "params">) {
+async function Events({ params, searchParams }: Props) {
   const { store: slug } = await params;
   const { store, tenant } = await requireStaff(slug);
   const events = await listEventsForStaff(tenant);
+  const { month } = await searchParams;
+  const current = today(store.timezone);
+  const calendar =
+    typeof month === "string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month);
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="font-display text-3xl font-bold tracking-tight">
           Events
         </h1>
-        <Link href={`/s/${slug}/admin/events/new`} className="btn btn-primary">
-          New event
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            className="btn"
+            href={
+              calendar
+                ? `/s/${slug}/admin/events`
+                : `?month=${current.slice(0, 7)}`
+            }
+          >
+            {calendar ? "Event list" : "Session calendar"}
+          </Link>
+          <Link
+            href={`/s/${slug}/admin/events/new`}
+            className="btn btn-primary"
+          >
+            New event
+          </Link>
+        </div>
       </div>
-      {events.length === 0 ? (
+      {calendar ? (
+        <SessionCalendar
+          events={events}
+          slug={slug}
+          timezone={store.timezone}
+          month={month}
+          current={current}
+        />
+      ) : events.length === 0 ? (
         <p className="panel mt-6 p-6 text-soft">
           Your first event starts as a draft, so nobody sees it until you
           publish.

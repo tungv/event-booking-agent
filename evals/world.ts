@@ -122,6 +122,7 @@ export type EventState = {
   priceMinor: number;
   status: EventStatus;
   hosts: string[];
+  linked: boolean;
   /** In order. `startsAt` is the store's time, like "2027-01-08T19:00". */
   sessions: { startsAt: string; minutes: number; seats: number }[];
 };
@@ -139,7 +140,7 @@ const listPrices: Record<EventKey, number> = {
 
 type HostKey = "mai" | "quang";
 
-type Session = { id: string; startsAt: Date };
+type Session = { id: string; eventId: string; startsAt: Date };
 
 export type World = {
   store: PublicStore;
@@ -156,6 +157,7 @@ export type World = {
   hostId: (host: HostKey) => string;
   /** A date some days from today, as data and how a person would say it. */
   inDays: (days: number) => { date: string; said: string };
+  eventId: (event: EventKey) => string;
   sessionId: (event: EventKey, session: number) => string;
   /** How a person would say the date, like "Saturday 9 January". */
   day: (event: EventKey, session: number) => string;
@@ -397,6 +399,7 @@ export async function createWorld(
       const date = dateIn(days);
       return { date, said: say(fromLocalInput(`${date}T12:00`, timeZone)) };
     },
+    eventId: (event) => sessions[event][0].eventId,
     sessionId: (event, session) => sessions[event][session].id,
     day: (event, session) => say(starts(event, session)),
     dayMonth: (event, session) => {
@@ -434,6 +437,7 @@ export async function createWorld(
           location: event.location,
           priceMinor: event.priceMinor,
           status: event.status,
+          linked: !!event.shopifyVariantId,
           hosts: event.hosts.map(({ host }) => host.name).sort(),
           sessions: event.sessions
             .sort((a, b) => +a.startsAt - +b.startsAt)

@@ -56,9 +56,13 @@ export async function listHosts(
 }
 
 export async function createHost(tenant: StoreTenant, values: HostValues) {
-  await withTenant(tenant, (tx) =>
-    tx.insert(hosts).values({ ...values, storeId: tenant.storeId }),
+  const [host] = await withTenant(tenant, (tx) =>
+    tx
+      .insert(hosts)
+      .values({ ...values, storeId: tenant.storeId })
+      .returning({ id: hosts.id }),
   );
+  return host.id;
 }
 
 export async function updateHost(

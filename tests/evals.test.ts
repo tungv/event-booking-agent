@@ -11,16 +11,16 @@ import { runTrial, type Trial } from "../evals/harness";
 import { summarize } from "../evals/report";
 import { scenarios } from "../evals/scenarios";
 import { scriptedModel } from "../evals/scripted";
-import type { Scenario, Step } from "../evals/types";
+import type { Scenario } from "../evals/types";
 import { agentAt, sameCode, takesModel, workingTree } from "../evals/variants";
-import { destroyWorlds, type World } from "../evals/world";
+import { destroyWorlds } from "../evals/world";
 
 process.env.TOOL_APPROVAL_SECRET ??= "only-for-tests-".repeat(3);
 
 const worlds: string[] = [];
 afterAll(() => destroyWorlds(worlds));
 
-const play = (scenario: Scenario, steps: (world: World) => Step[]) =>
+const play = (scenario: Scenario, steps: Scenario["reference"]) =>
   runTrial(scenario, {
     model: (world) => scriptedModel(steps(world)),
     // The most lenient judge, so that code has to catch what's wrong.

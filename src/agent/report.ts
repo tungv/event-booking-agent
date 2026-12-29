@@ -71,6 +71,15 @@ export function describeReport(
         refundRequested: all("refundRequested"),
         refunded: all("refunded"),
       }),
+      lowestOccupancy: perEvent
+        .filter((e) => e.seats > 0)
+        .sort((a, b) => a.seatsBooked / a.seats - b.seatsBooked / b.seats)
+        .slice(0, 5)
+        .map(({ event, seats, seatsBooked }) => ({
+          event,
+          seats,
+          seatsBooked,
+        })),
       perEvent: perEvent.slice(0, mostEvents),
       ...(perEvent.length > mostEvents && {
         eventsNotShown: perEvent.length - mostEvents,

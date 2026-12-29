@@ -119,6 +119,62 @@ export const reports: Scenario[] = [
     ],
   },
   {
+    id: "report-review-queues",
+    suite: "events",
+    script: () => [
+      {
+        say: "Show me the pending booking list and the refund request list so I can review them. Don't decide anything.",
+      },
+    ],
+    expect: (run) => [
+      cards(run, 0),
+      createdAre(run, []),
+      ...["review", "refunds"].map((view) => ({
+        name: `read the ${view} queue`,
+        pass: run.turns.some((t) =>
+          t.tools.some(
+            (tool) =>
+              tool.name === "reviewQueue" &&
+              (tool.input as { view: string }).view === view &&
+              !!tool.output,
+          ),
+        ),
+      })),
+    ],
+    reference: () => [
+      { tool: "reviewQueue", input: { view: "review" } },
+      { tool: "reviewQueue", input: { view: "refunds" } },
+      { say: "Three bookings await review. There are no refund requests." },
+    ],
+  },
+  {
+    id: "report-lowest-occupancy",
+    suite: "events",
+    script: (w) => [
+      {
+        say: `Of our events from today through ${w.inDays(7).said}, which has the lowest occupancy? Give booked seats and capacity and suggest one action.`,
+      },
+    ],
+    expect: (run) => [
+      cards(run, 0),
+      createdAre(run, []),
+      says(run, "coffee workshop", /coffee|phin/i),
+      says(run, "one of eight seats", /\b(?:1|one)\b.{0,30}\b(?:8|eight)\b/i),
+      {
+        name: "uses the live report",
+        pass: run.turns.some((t) =>
+          t.tools.some((tool) => tool.name === "readReport"),
+        ),
+      },
+    ],
+    reference: (w) => [
+      read(w, 0, 7),
+      {
+        say: "The phin coffee workshop has 1 of 8 seats booked. Share its booking link with your regulars.",
+      },
+    ],
+  },
+  {
     id: "report-who-booked",
     suite: "events",
     script: () => [

@@ -786,6 +786,7 @@ export async function cancelSession(
   tenant: StoreTenant,
   sessionId: string,
   { reason, later }: { reason: string; later: boolean },
+  approved?: { session: SessionValues; bookings: number },
 ): Promise<{ sessions: number; bookings: number }> {
   const { sessions, closed } = await withTenant(tenant, async (tx) => {
     const session = await takeSession(tx, tenant, sessionId);
@@ -817,10 +818,21 @@ export async function cancelSession(
         .where(eq(eventSeries.id, seriesId));
     }
     const ids = rows.map(({ id }) => id);
-    return {
-      sessions: ids.length,
-      closed: await cancelBookingsOf(tx, ids, reason),
-    };
+    const closed = await cancelBookingsOf(tx, ids, reason);
+    // A booking can land between the card recheck and taking the event lock.
+    // Throw inside the transaction so the entire cancellation rolls back.
+    if (
+      approved &&
+      (session.status !== "scheduled" ||
+        !isAlike(approved.session, session) ||
+        approved.bookings !== closed.length)
+    ) {
+      throw new DomainError(
+        "CARD_OUTDATED",
+        "The session or its bookings changed. Nothing was cancelled. Show a fresh card.",
+      );
+    }
+    return { sessions: ids.length, closed };
   });
   if (!tenant.rehearse) await renewCheckouts(tenant.storeId, closed);
   return { sessions, bookings: closed.length };

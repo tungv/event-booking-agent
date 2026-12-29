@@ -99,6 +99,16 @@ export function toolSentence(step: Step): string {
       const days = from === until ? from : `${from} to ${until}`;
       return `${worked ? "Read" : "Tried to read"} the numbers of ${days}`;
     }
+    case "manageStore":
+      return worked
+        ? "Changed an event or host"
+        : "Tried to change an event or host";
+    case "checkSchedule":
+      return "Checked a host’s schedule";
+    case "reviewQueue":
+      return "Reviewed the booking queue";
+    case "createHost":
+      return worked ? "Added a host" : "Tried to add a host";
     case "createEvent": {
       const title = string(input.title);
       return `${worked ? "Created" : "Tried to create"} ${title ? `“${title}”` : "an event"}`;

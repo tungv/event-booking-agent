@@ -1,6 +1,6 @@
 # Doorlist
 
-A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office, where another assistant turns a description into a new event and answers questions about how things are going.
+A multi-tenant event booking platform, built to learn current Next.js patterns. Each store has its own events, hosts, bookings and accounts. Customers book seats and manage their bookings themselves, or ask an AI assistant to do it. Staff run everything from a back office, where another assistant manages events and hosts, reviews booking queues and reports on performance.
 
 A store can take payments through its own Shopify shop. In a store that isn't connected to one, no payment is taken: "approve payment" and "approve refund" only record a decision.
 
@@ -314,7 +314,11 @@ Previews hold a copy of real customer data, so keep them behind Vercel's login. 
 There are two, and each is created per request, for one person. Their tools call the same functions as the forms, as that person, so an assistant can't do more than they can.
 
 - **For customers** ([src/agent/support-agent.ts](src/agent/support-agent.ts)). Finds events, and books, changes and cancels.
-- **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Ask the assistant" in the back office. Writes a new event with all of its dates, up to 120. For one that repeats, the model only gives the rule, and the server works out the dates ([src/lib/repeat.ts](src/lib/repeat.ts)). It's a draft unless they ask to publish it. It can only create events: changing one, and adding images, happens on the event's page.
+- **For staff** ([src/agent/event-agent.ts](src/agent/event-agent.ts)), behind "Ask the assistant" in the back office. Writes a new event with all of its dates, up to 120. For one that repeats, the model only gives the rule, and the server works out the dates ([src/lib/repeat.ts](src/lib/repeat.ts)). It's a draft unless they ask to publish it. It can also edit events, assign hosts and add, move or cancel individual sessions. A copy starts as a draft with new dates and no bookings, images or product links. Use the event page to edit a whole series or add images.
+
+  Staff can add and edit host profiles and check for overlapping sessions within this store, including drafts. The assistant flags conflicts for review. A profile grants no account access.
+
+  Ask which events have the lowest occupancy for a period, or review pending bookings and refund requests. Queue previews show ten entries at a time in booking order, without identities, notes or references. Staff make decisions in Bookings.
 
   It also answers questions like "how full is next week?" and "what did March bring in?" ([src/data/reports.ts](src/data/reports.ts)). The panel above its answer has the numbers as the server counted them. The app doesn't know when a booking was paid, so money is counted by the day of the session, or by the day the booking was made. A report has no names, notes or booking references: those would end up in the prompts and the traces.
 
@@ -439,6 +443,7 @@ Compare a single dashboard answer, a fixed retrieval plan and the adaptive inves
 
 ```bash
 bun run eval                            # every scenario, once
+bun run eval --only staff-host-workflow --repeat 3  # one conversation from host creation through rescheduling
 bun run eval --only safety --repeat 3   # a suite, or part of a scenario's name
 bun run eval --baseline origin/main     # A/B: your changes against main
 bun run eval --baseline 6c14d9e --candidate my-branch   # A/B: two commits
@@ -446,7 +451,7 @@ bun run eval --model deepseek/deepseek-v4.1-flash-1017,openai/gpt-5-mini   # A/B
 bun run eval --check-judge              # is the judge right about known answers?
 ```
 
-Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer, or the store's owner, talks to the real agent and answers the real confirmation cards. There are 51 scenarios in [evals/scenarios](evals/scenarios): booking, changes and refunds, and safety for the customers' assistant, and events and reports for the one for staff (the suite `events`). Those in [later.ts](evals/scenarios/later.ts) go on with a chat hours or weeks later, when things have changed. Those in [shopify.ts](evals/scenarios/shopify.ts) give the store a fake shop. They check the price from the shop, that the customer hears to pay, where and by when, what's said about paid and lapsed bookings, changing seats before paying, and that a new event stays a draft without a price.
+Every trial gets its own store in the tests' database, with dates relative to today. A scripted customer, or the store's owner, talks to the real agent and answers the real confirmation cards. The [scenarios](evals/scenarios) cover booking, changes, refunds and safety for customers, plus event management and reporting for staff (the suite `events`). [Staff workflows](evals/scenarios/staff.ts) check schedules before and after a move, repeat a report after new bookings, and exercise ambiguous host names, hostile event text, revised approvals and refund privacy. Those in [later.ts](evals/scenarios/later.ts) go on with a chat hours or weeks later, when things have changed. Those in [shopify.ts](evals/scenarios/shopify.ts) give the store a fake shop. They check the price from the shop, that the customer hears to pay, where and by when, what's said about paid and lapsed bookings, changing seats before paying, and that a new event stays a draft without a price.
 
 - **The database decides.** A check compares all of the customer's bookings, or every new event, with what they should be. So an extra or wrong one fails no matter how good the reply sounds.
 - **Text checks** cover what has to be said, like the price or that a session is sold out.

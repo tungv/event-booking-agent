@@ -18,9 +18,9 @@ import {
 
 const suggestions = [
   "What needs my attention today?",
-  "How full are the next two weeks?",
+  "Which events need more bookings?",
   "A two-hour class next Saturday at 2 pm",
-  "The same evening every Thursday for a month",
+  "Add a new host",
 ];
 
 /**
@@ -32,14 +32,14 @@ export function EventAssistant({ slug }: { slug: string }) {
     <ChatPanel
       trigger={<ChatTrigger>Ask the assistant</ChatTrigger>}
       title="Event assistant"
-      description="Check performance or draft an event. You review it before it’s created."
+      description="Manage events and hosts, check performance or review bookings. You approve changes first."
     >
       <Conversation<EventMessage>
         api={`/s/${slug}/admin/assistant`}
         greeting="What would you like to plan or check?"
         suggestions={suggestions}
-        failure="The assistant couldn’t answer. Check your events before you try again."
-        unsure="The connection was lost, so check your events to see whether it was created."
+        failure="The assistant couldn’t answer. Check your events and hosts before you try again."
+        unsure="The connection was lost, so check your events and hosts before trying again."
         revisable
         renderPart={(part) => <Part part={part} slug={slug} />}
       />
@@ -56,6 +56,38 @@ function Part({
 }) {
   const onNavigate = useChatLink();
   switch (part.type) {
+    case "tool-reviewQueue":
+      if (part.state !== "output-available")
+        return <Progress part={part}>Checking requests…</Progress>;
+      if ("error" in part.output) return null;
+      return (
+        <Link
+          className={twMerge(
+            panelStyles,
+            "grid gap-2 px-3.5 py-2.5 hover:border-curtain",
+          )}
+          onClick={onNavigate}
+          href={`/s/${slug}/admin/bookings?view=${part.output.view}&sort=created&direction=ascending&size=10&page=${part.output.page}`}
+        >
+          <span className="font-medium">
+            {part.output.view === "review"
+              ? "Pending bookings"
+              : "Refund requests"}{" "}
+            · {part.output.total ?? "Open queue"}
+          </span>
+          {part.output.entries.map((row) => (
+            <span className="text-sm" key={row.position}>
+              {row.position} · {row.event} · {row.startsAt.replace("T", " ")} ·{" "}
+              {row.seats} {row.seats === 1 ? "seat" : "seats"} · {row.amount}
+            </span>
+          ))}
+          <span className="text-sm underline">Review in Bookings</span>
+        </Link>
+      );
+    case "tool-checkSchedule":
+      return part.state === "output-available" ? null : (
+        <Progress part={part}>Checking the host’s schedule…</Progress>
+      );
     case "tool-lookUpStore":
       return part.state === "output-available" ? null : (
         <Progress part={part}>Looking at your store…</Progress>
@@ -73,12 +105,29 @@ function Part({
         />
       );
 
+    case "tool-manageStore":
+    case "tool-createHost":
     case "tool-createEvent": {
       if (part.state === "approval-requested") {
         const { id, requestReason = "" } = part.approval;
         return (
           <ApprovalCard
-            confirm="Create event"
+            confirm={
+              part.type === "tool-manageStore"
+                ? (
+                    {
+                      editHost: "Save host",
+                      editEvent: "Save event",
+                      duplicate: "Create draft",
+                      addSession: "Add session",
+                      reschedule: "Save session",
+                      cancelSession: "Cancel session",
+                    } as const
+                  )[part.input.change.action]
+                : part.type === "tool-createHost"
+                  ? "Add host"
+                  : "Create event"
+            }
             dismiss="Not now"
             approvalId={id}
           >
@@ -87,7 +136,7 @@ function Part({
         );
       }
       if (part.state === "approval-responded" && part.approval.approved) {
-        return <p className="text-soft">Creating it…</p>;
+        return <p className="text-soft">Saving…</p>;
       }
       if (
         part.state === "approval-responded" ||
@@ -100,13 +149,41 @@ function Part({
         return part.approval.reason ? (
           <Said>{changeIn(part.approval.reason)}</Said>
         ) : (
-          <p className="text-soft">Nothing was created.</p>
+          <p className="text-soft">Nothing was changed.</p>
         );
       }
       if (part.state !== "output-available") {
         return <Progress part={part}>Writing it up…</Progress>;
       }
       if ("error" in part.output) return null;
+      if (part.type === "tool-manageStore") {
+        return (
+          <Link
+            href={`/s/${slug}/admin/${part.output.eventId ? `events/${part.output.eventId}` : "hosts"}`}
+            onClick={onNavigate}
+            className={twMerge(
+              panelStyles,
+              "block px-3.5 py-2.5 hover:border-curtain",
+            )}
+          >
+            {part.output.label}
+          </Link>
+        );
+      }
+      if (part.type === "tool-createHost") {
+        return (
+          <Link
+            href={`/s/${slug}/admin/hosts`}
+            onClick={onNavigate}
+            className={twMerge(
+              panelStyles,
+              "block px-3.5 py-2.5 hover:border-curtain",
+            )}
+          >
+            Added {part.output.name} · View hosts
+          </Link>
+        );
+      }
       const { event } = part.output;
       return (
         <Link

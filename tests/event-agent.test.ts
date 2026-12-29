@@ -11,7 +11,12 @@ import {
   wrapLanguageModel,
 } from "ai";
 import { createEventAgent } from "@/agent/event-agent";
-import { getEventForStaff, listEventsForStaff } from "@/data/events";
+import {
+  cancelSession,
+  getEventForStaff,
+  listEventsForStaff,
+} from "@/data/events";
+import { listHosts } from "@/data/hosts";
 import { withPayments } from "@/db/client";
 import { shopifyConnections } from "@/db/schema";
 import { scriptedModel } from "../evals/scripted";
@@ -49,13 +54,18 @@ const context = (at = world) => ({
   sent: [new Date()],
 });
 
-/** Has the model call createEvent, and returns the card or the refusal. */
-async function ask(input: object, tenant = world.staff.tenant, at = world) {
+/** Has the model call a creation tool, and returns the card or the refusal. */
+async function ask(
+  input: object,
+  tenant = world.staff.tenant,
+  at = world,
+  tool = "createEvent",
+) {
   let saved = 0;
   const agent = () =>
     createEventAgent(
       { ...context(at), tenant, onCreated: () => saved++ },
-      scriptedModel([{ tool: "createEvent", input }, { say: "OK." }]),
+      scriptedModel([{ tool, input }, { say: "OK." }]),
     );
   const messages: ModelMessage[] = [{ role: "user", content: "Go" }];
   const result = await agent().generate({ messages });
@@ -64,14 +74,14 @@ async function ask(input: object, tenant = world.staff.tenant, at = world) {
     (part) => part.type === "tool-approval-request",
   );
   const [card] = requests.filter((part) => !part.isAutomatic);
-  const confirm = async () => {
+  const answer = async (approved: boolean) => {
     messages.push({
       role: "tool",
       content: [
         {
           type: "tool-approval-response",
           approvalId: card.approvalId,
-          approved: true,
+          approved,
         },
       ],
     });
@@ -82,7 +92,8 @@ async function ask(input: object, tenant = world.staff.tenant, at = world) {
   return {
     card: card?.reason,
     said: JSON.stringify(result.responseMessages),
-    confirm,
+    confirm: () => answer(true),
+    decline: () => answer(false),
     /** Everything the model was told, also after confirming. */
     heard: () => JSON.stringify(messages),
   };
@@ -535,5 +546,227 @@ describe("refused before anyone is asked", () => {
     expect(card).toBeUndefined();
     expect(said).toContain("You don't have access to do that.");
     expect(await titled(input.title)).toEqual([]);
+  });
+});
+
+describe("adding hosts", () => {
+  test("previews the profile, then returns a usable host id only after approval", async () => {
+    const input = {
+      name: "Linh Đỗ",
+      title: "Chef",
+      bio: "Teaches dumpling classes.",
+    };
+    const find = async () =>
+      (await listHosts(world.staff.tenant)).find((h) => h.name === input.name);
+    const { card, confirm, heard } = await ask(
+      input,
+      world.staff.tenant,
+      world,
+      "createHost",
+    );
+    for (const value of Object.values(input)) expect(card).toContain(value);
+    expect(await find()).toBeUndefined();
+    expect(await confirm()).toBe(1);
+    const host = await find();
+    expect(host).toMatchObject(input);
+    if (!host) throw new Error("Missing approved host");
+    expect(heard()).toContain(host.id);
+    const draft = await ask({ ...valid(), hostIds: [host.id] });
+    expect(draft.card).toContain("With Linh Đỗ");
+  });
+
+  test("declining saves nothing and a second approval cannot duplicate a host", async () => {
+    const { tenant } = world.staff;
+    const input = { name: "An Trần" };
+    const askHost = () => ask(input, tenant, world, "createHost");
+    const first = await askHost();
+    expect(await first.decline()).toBe(0);
+    const pending = await askHost();
+    const other = await askHost();
+    expect(await other.confirm()).toBe(1);
+    expect(await pending.confirm()).toBe(0);
+    const matches = (await listHosts(tenant)).filter(
+      (h) => h.name === input.name,
+    );
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toMatchObject({ title: "", bio: "" });
+  });
+
+  test("rejects duplicates and customer writes before showing a card", async () => {
+    const duplicate = await ask(
+      { name: " mai PHẠM " },
+      world.staff.tenant,
+      world,
+      "createHost",
+    );
+    expect(duplicate.card).toBeUndefined();
+    expect(duplicate.said).toContain("already exists");
+    const denied = await ask(
+      { name: "Someone" },
+      world.customer.tenant,
+      world,
+      "createHost",
+    );
+    expect(denied.card).toBeUndefined();
+    expect(denied.said).toContain("You don't have access");
+  });
+});
+
+describe("staff changes", () => {
+  const stores: string[] = [];
+  afterAll(() => destroyWorlds(stores));
+  async function setup() {
+    const at = await createWorld([
+      { event: "coffee", session: 1, seats: 2, confirmed: true, paid: true },
+    ]);
+    stores.push(at.store.id);
+    const { tenant } = at.staff;
+    const eventId = at.eventId("coffee");
+    const change = (values: object) =>
+      ask({ change: { eventId, ...values } }, tenant, at, "manageStore");
+    const coffee = () => getEventForStaff(tenant, eventId);
+    return { at, tenant, change, coffee, eventId };
+  }
+  test("profile edits, assignment and draft copies preserve unrelated fields and warn on overlaps", async () => {
+    const { at, tenant, change, coffee } = await setup();
+    const hostId = at.hostId("quang");
+    const profile = await ask(
+      { change: { action: "editHost", hostId, bio: "Roasts coffee." } },
+      tenant,
+      at,
+      "manageStore",
+    );
+    expect(profile.card).toContain("Roasts coffee.");
+    expect(await profile.confirm()).toBe(1);
+    const edit = await change({
+      action: "editEvent",
+      hostIds: [hostId],
+      location: "Upstairs",
+    });
+    expect((await coffee())?.hosts).toHaveLength(0);
+    expect(await edit.confirm()).toBe(1);
+    const updated = await coffee();
+    expect(updated?.hosts[0].host).toMatchObject({
+      name: "Quang Lê",
+      title: "coffee roaster",
+      bio: "Roasts coffee.",
+    });
+    expect(updated).toMatchObject({
+      slug: "coffee",
+      priceMinor: 450000,
+      location: "Upstairs",
+    });
+    const start = at.inDays(7).date;
+    const busy = await ask(
+      { hostId, from: `${start}T15:00`, until: `${start}T16:00` },
+      tenant,
+      at,
+      "checkSchedule",
+    );
+    expect(busy.said).toContain("Phin coffee workshop");
+    const free = await ask(
+      { hostId, from: `${start}T16:00`, until: `${start}T17:00` },
+      tenant,
+      at,
+      "checkSchedule",
+    );
+    expect(free.said).not.toContain("Phin coffee workshop");
+    const copy = await change({
+      action: "duplicate",
+      sessions: [{ startsAt: `${start}T15:00`, minutes: 60, seats: 6 }],
+    });
+    expect(copy.card).toContain("Host schedule overlaps");
+    expect(await copy.confirm()).toBe(1);
+    expect(await at.created()).toMatchObject([
+      {
+        status: "draft",
+        location: "Upstairs",
+        priceMinor: 450000,
+        hosts: ["Quang Lê"],
+        sessions: [{ minutes: 60, seats: 6 }],
+      },
+    ]);
+  });
+  test("moving a session keeps its reservations and other dates intact", async () => {
+    const { at, change, coffee } = await setup();
+    const sessionId = at.sessionId("coffee", 1);
+    const move = await change({
+      action: "reschedule",
+      sessionId,
+      startsAt: `${at.inDays(15).date}T15:00`,
+    });
+    expect(move.card).toContain("2 booked seats");
+    expect(await move.confirm()).toBe(1);
+    const sessions = (await coffee())?.sessions;
+    expect(sessions?.[1]).toMatchObject({
+      id: sessionId,
+      capacity: 8,
+      seatsTaken: 2,
+    });
+    expect(sessions?.[0].id).toBe(at.sessionId("coffee", 0));
+    expect(
+      (await change({ action: "reschedule", sessionId, seats: 1 })).card,
+    ).toBeUndefined();
+    expect(
+      (
+        await change({
+          action: "cancelSession",
+          sessionId: at.sessionId("pho", 0),
+        })
+      ).card,
+    ).toBeUndefined();
+    expect(
+      (
+        await change({
+          action: "editEvent",
+          eventId: world.eventId("coffee"),
+          title: "Different store",
+        })
+      ).card,
+    ).toBeUndefined();
+  });
+  test("cancellation rechecks counts, queues paid refunds and excludes customer data", async () => {
+    const { at, tenant, change, coffee } = await setup();
+    const cancel = () =>
+      change({
+        action: "cancelSession",
+        sessionId: at.sessionId("coffee", 1),
+        reason: "Room closed",
+      });
+    const stale = await cancel();
+    expect(stale.card).toContain("1 open booking");
+    await at.takeSeats("coffee", 1, 1);
+    expect(await stale.confirm()).toBe(0);
+    const original = (await coffee())?.sessions[1];
+    if (!original) throw new Error("Missing coffee session");
+    await expect(
+      cancelSession(
+        tenant,
+        original.id,
+        { reason: "Room closed", later: false },
+        { session: original, bookings: 1 },
+      ),
+    ).rejects.toThrow("Nothing was cancelled");
+    const fresh = await cancel();
+    expect(fresh.card).toContain("2 open bookings");
+    expect((await coffee())?.sessions[1].status).toBe("scheduled");
+    expect(await fresh.confirm()).toBe(1);
+    expect((await coffee())?.sessions.map((s) => s.status)).toEqual([
+      "scheduled",
+      "cancelled",
+      "scheduled",
+    ]);
+    const refunds = await ask({ view: "refunds" }, tenant, at, "reviewQueue");
+    expect(refunds.said).not.toContain(at.given[0]);
+    expect(refunds.said).toContain("refund_requested");
+    expect(refunds.said).not.toContain(at.customer.customerName);
+    expect(refunds.said).not.toContain("@");
+    const pending = await ask({ view: "review" }, tenant, at, "reviewQueue");
+    expect(pending.said).not.toContain(at.neighbour);
+    expect(pending.said).toContain("Phin coffee workshop");
+    expect(pending.card).toBeUndefined();
+    expect(await at.bookings()).toMatchObject([
+      { payment: "refund_requested" },
+    ]);
   });
 });

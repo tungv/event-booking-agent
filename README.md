@@ -44,6 +44,21 @@ Or open a store of your own at `/new`. You'll be its owner.
 
 `bun run test` runs against the database `doorlist_test` on a Neon branch of its own, `tests`. `TEST_DATABASE_URL` points there, and `vercel env pull` writes it. Without a `.env.local` the tests use an in-memory Postgres instead. That one runs a single transaction at a time, so it can't catch a race.
 
+## Bounded verification
+
+Run `bun install --frozen-lockfile` and `bun run verify:tla` with Bun 1.4.2 and Node 24 or newer. GitHub Actions runs the same command on pull requests and pushes to main. The runner ignores database environment variables, uses the in-memory test database and fake shop, and removes temporary traces on exit.
+
+The payment tests record a sequence of states for each of three scenarios. [TLA-ts](https://tla-ts.com/) checks that the models allow those traces before exploring other orderings. A matching trace checks one execution. It cannot establish that every modeled ordering is possible in production.
+
+- Seats start at five. Each reservation of one to five seats is atomic. Use the authorization tests on a separate PostgreSQL test branch to exercise actual lock contention.
+- Refunds cover one booking, a shared idempotency key, two staff decisions and a delayed response. The fake shop deduplicates requests by key.
+- Checkout covers one replacement and payment in either tab. Restoring the original draft simulates a late payment. Whether Shopify permits it remains open.
+- Recurrence calls the application helpers directly for four starting dates, five modes and six indices. A separate check crosses the year 9999 boundary.
+
+A green run means the bounded checks passed and all four known failures in [#43](https://github.com/tungv/event-booking-agent/issues/43) reproduced. Look for `Known counterexample` in the log and read the numbered states above it. The runner accepts only exit 12 for the named invariant. Unexpected passes, other failures and trace mismatches fail CI.
+
+When fixing a finding, update its trace scenario and model to reflect the fix. Move its property from the expected failures in `verification/run.ts` into the corresponding model as a required invariant. For overflow, remove the expected failure argument. Run the suite again and review the explored states.
+
 ## Design mode
 
 ```sh

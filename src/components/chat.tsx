@@ -306,6 +306,7 @@ function OpenConversation<Message extends UIMessage>({
     },
   });
 
+  const hasMessages = messages.length > 0;
   const onReload = () => dispatch({ type: "open", id });
   const busy = status === "submitted" || status === "streaming";
   const cards = (messages.at(-1)?.parts ?? [])
@@ -339,14 +340,19 @@ function OpenConversation<Message extends UIMessage>({
 
   return (
     <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)]">
-      <History api={api} disabled={busy} current={id} />
+      <History
+        hasMessages={hasMessages}
+        api={api}
+        disabled={busy}
+        current={id}
+      />
       <div
         inert={history !== "hidden"}
         className="col-start-1 row-start-2 flex min-h-0 flex-col"
       >
         <ScrollArea
           controller={scroll}
-          stickToEnd={messages.length > 0}
+          stickToEnd={hasMessages}
           className="relative min-h-0 flex-1 rounded-none border-0"
         >
           <ScrollAreaViewport
@@ -357,7 +363,7 @@ function OpenConversation<Message extends UIMessage>({
           >
             <AnswerContext value={answer}>
               <ScrollAreaContent className="flex min-h-full flex-col gap-5 p-5 wrap-anywhere text-[0.9375rem] leading-relaxed">
-                {messages.length === 0 && (
+                {!hasMessages && (
                   <div className="my-auto grid gap-2 py-4">
                     <h2 className="mb-3 font-display text-2xl leading-tight font-semibold">
                       {greeting}

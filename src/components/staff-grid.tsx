@@ -1,0 +1,369 @@
+"use client";
+
+import {
+  GridList,
+  GridListBody,
+  GridListColumnHeader,
+  GridListContent,
+  GridListHeader,
+  GridListHeaderRow,
+  GridListHighlight,
+  GridListSort,
+  type GridListSortState,
+} from "@tungv/ui-sdk-grid-list";
+
+import { useLinkStatus } from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  type ReactNode,
+  useEffect,
+  useOptimistic,
+  useRef,
+  useTransition,
+} from "react";
+import {
+  defaultPageSize,
+  pageOffset,
+  pageSizes,
+  type StaffListView,
+} from "@/lib/staff-list";
+
+function Spinner() {
+  return (
+    <span
+      aria-hidden="true"
+      className="size-3 rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin"
+    />
+  );
+}
+
+function Updating() {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <Spinner />
+      Updating…
+    </span>
+  );
+}
+
+export function QueueCount({ count }: { count: number }) {
+  const { pending } = useLinkStatus();
+  return (
+    <span
+      aria-busy={pending}
+      className="queue-count relative tabular-nums opacity-75"
+    >
+      <span className={pending ? "invisible" : undefined}>{count}</span>
+      {pending && (
+        <span className="absolute inset-0 grid place-items-center">
+          <Spinner />
+          <span className="sr-only">Loading bookings</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function StaffGrid({
+  children,
+  view,
+  count,
+  noun,
+  placeholder,
+  columns,
+  layout,
+  filters,
+  filterKey = "filter",
+  queue,
+  created = false,
+  openRow = false,
+  empty,
+}: {
+  children: ReactNode;
+  view: StaffListView;
+  count: number;
+  noun: string;
+  placeholder: string;
+  columns: Record<string, string>;
+  layout: string;
+  filters?: Record<string, string>;
+  filterKey?: string;
+  queue?: string;
+  created?: boolean;
+  openRow?: boolean;
+  empty?: string;
+}) {
+  const path = usePathname();
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+
+  // Only the controls anticipate the next order. The server sorts across pages.
+  const [sort, setSort] = useOptimistic<GridListSortState>(view);
+  const pages = Math.ceil(count / view.size);
+  const offset = pageOffset(view);
+  const last = Math.min(offset + view.size, count);
+  const range = offset + 1 === last ? String(last) : `${offset + 1}–${last}`;
+  const summary = `${pages > 1 ? `${range} of ` : ""}${count} ${noun}${count === 1 ? "" : "s"}`;
+  const start = useRef<HTMLSpanElement>(null);
+  const previousPage = useRef(view.page);
+  useEffect(() => {
+    if (previousPage.current !== view.page) {
+      start.current?.focus({ preventScroll: true });
+      start.current?.scrollIntoView({ block: "start" });
+      previousPage.current = view.page;
+    }
+  }, [view.page]);
+
+  function navigate(
+    nextSort: GridListSortState,
+    q = view.q,
+    filter: string = view.filter,
+    page = 1,
+    size: number = view.size,
+  ) {
+    const params = new URLSearchParams({
+      sort: nextSort.column,
+      direction: nextSort.direction,
+    });
+    if (page > 1) params.set("page", String(page));
+    if (size !== defaultPageSize) params.set("size", String(size));
+    if (q.trim()) params.set("q", q.trim());
+    if (filter) params.set(filterKey, filter);
+    if (queue) params.set("view", queue);
+    startTransition(() => {
+      setSort(nextSort);
+      router.push(`${path}?${params}`, { scroll: false });
+    });
+  }
+
+  function arrow(column: string) {
+    return (
+      <span
+        aria-hidden="true"
+        className={sort.column === column ? "text-curtain" : "text-edge"}
+      >
+        {sort.column !== column
+          ? "↕"
+          : sort.direction === "ascending"
+            ? "↑"
+            : "↓"}
+      </span>
+    );
+  }
+
+  return (
+    <section className="pb-[20dvh] @container">
+      <form
+        className="mb-3 flex flex-wrap items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          navigate(
+            sort,
+            String(data.get("q")),
+            String(data.get(filterKey) ?? ""),
+          );
+        }}
+      >
+        <input
+          key={`query-${view.q}`}
+          type="search"
+          name="q"
+          defaultValue={view.q}
+          aria-label={placeholder}
+          placeholder={placeholder}
+          className="field h-10 min-w-0 basis-full @lg:flex-1"
+        />
+        {filters && (
+          <select
+            key={`filter-${view.filter}`}
+            name={filterKey}
+            className="field h-10 w-auto"
+            aria-label={filters[""]}
+            defaultValue={view.filter}
+            onChange={(event) => event.currentTarget.form?.requestSubmit()}
+          >
+            {Object.entries(filters).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        )}
+        <button type="submit" className="btn">
+          Search
+        </button>
+        {(view.q || view.filter) && (
+          <button
+            type="button"
+            className="text-sm text-curtain underline"
+            onClick={() => navigate(sort, "", "")}
+          >
+            Clear filters
+          </button>
+        )}
+      </form>
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-soft">
+        <span
+          ref={start}
+          tabIndex={-1}
+          aria-live="polite"
+          className="mr-auto scroll-mt-4 tabular-nums"
+        >
+          {pending ? (
+            <Updating />
+          ) : count === 0 && view.page > 1 ? (
+            "Page unavailable"
+          ) : (
+            summary
+          )}
+        </span>
+        <label className="flex items-center gap-1">
+          Per page
+          <select
+            className="field w-auto py-1 pl-2 pr-1 text-sm"
+            value={view.size}
+            onChange={(event) =>
+              navigate(
+                sort,
+                view.q,
+                view.filter,
+                1,
+                Number(event.currentTarget.value),
+              )
+            }
+          >
+            {pageSizes.map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </select>
+        </label>
+        {created && (
+          <button
+            type="button"
+            className="flex items-center gap-1 py-1 font-medium hover:text-curtain"
+            aria-label={
+              sort.column === "created"
+                ? `Created, sorted ${sort.direction}. Reverse order`
+                : "Sort by creation date, newest first"
+            }
+            onClick={() =>
+              navigate({
+                column: "created",
+                direction:
+                  sort.column === "created" && sort.direction === "descending"
+                    ? "ascending"
+                    : "descending",
+              })
+            }
+          >
+            {sort.column !== "created"
+              ? "Created"
+              : sort.direction === "descending"
+                ? "Newest first"
+                : "Oldest first"}{" "}
+            {arrow("created")}
+          </button>
+        )}
+      </div>
+      {pending && count === 0 ? (
+        <div className="panel px-4 py-10 text-center text-soft">
+          Loading {noun}s…
+        </div>
+      ) : count === 0 && view.page > 1 ? (
+        <div className="panel px-4 py-10 text-center">
+          <p className="text-soft">This page has no more results.</p>
+          <button
+            type="button"
+            className="btn mt-3"
+            onClick={() => navigate(sort)}
+          >
+            Go to first page
+          </button>
+        </div>
+      ) : count === 0 ? (
+        <p className="panel px-4 py-10 text-center text-soft">
+          {view.q || view.filter ? `No ${noun}s match these filters.` : empty}
+        </p>
+      ) : (
+        <>
+          <GridList
+            className="panel overflow-hidden [--gl-accent:var(--color-curtain)] [--gl-ring:var(--color-curtain)]"
+            sort={sort}
+            onSortChange={(next) => {
+              if (next) navigate(next);
+            }}
+            onAction={
+              openRow ? (id) => router.push(`${path}/${id}`) : undefined
+            }
+          >
+            <GridListContent
+              aria-label={`${noun[0].toUpperCase()}${noun.slice(1)}s`}
+              className={`${layout} gap-x-3 @lg:gap-x-6`}
+            >
+              <GridListHighlight />
+              <GridListHeader>
+                <GridListHeaderRow className="border-b border-line bg-paper px-4 py-3 text-sm font-semibold text-soft">
+                  {Object.entries(columns).map(([column, label]) => (
+                    <GridListColumnHeader
+                      key={column}
+                      value={column}
+                      className="[&[aria-sort]]:text-curtain"
+                    >
+                      <GridListSort className="hover:text-curtain hover:underline after:hidden">
+                        {label} {arrow(column)}
+                      </GridListSort>
+                    </GridListColumnHeader>
+                  ))}
+                </GridListHeaderRow>
+              </GridListHeader>
+              <GridListBody
+                aria-busy={pending}
+                className="staff-rows relative divide-y divide-line"
+              >
+                {children}
+              </GridListBody>
+            </GridListContent>
+          </GridList>
+          {pages > 1 && (
+            <nav
+              aria-label="Pagination"
+              className="mt-4 flex flex-wrap items-center justify-center gap-3 text-sm"
+            >
+              <button
+                type="button"
+                className="btn"
+                disabled={pending || view.page === 1}
+                onClick={() =>
+                  navigate(sort, view.q, view.filter, view.page - 1)
+                }
+              >
+                Previous
+              </button>
+              <span className="tabular-nums">
+                {pending ? <Updating /> : `Page ${view.page} of ${pages}`}
+              </span>
+              <button
+                type="button"
+                className="btn"
+                disabled={pending || view.page === pages}
+                onClick={() =>
+                  navigate(sort, view.q, view.filter, view.page + 1)
+                }
+              >
+                Next
+              </button>
+            </nav>
+          )}
+          {view.page === pages && (pages === 1 || !pending) && (
+            <p className="mx-auto mt-6 flex max-w-xs items-center justify-center gap-3 text-sm text-soft before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+              {pending ? <Updating /> : "End of list"}
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

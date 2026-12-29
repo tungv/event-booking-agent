@@ -16,10 +16,12 @@ export function History({
   api,
   disabled,
   current,
+  hasMessages,
 }: {
   api: string;
   disabled: boolean;
   current: string;
+  hasMessages: boolean;
 }) {
   const { history: items } = useNavigation();
   const dispatch = useNavigate();
@@ -67,15 +69,17 @@ export function History({
           <Icon name="history" className="size-4" />
           History
         </button>
-        <button
-          type="button"
-          className="chat-action ml-auto"
-          disabled={disabled}
-          onClick={() => dispatch({ type: "new" })}
-        >
-          <Icon name="plus" className="size-4" />
-          New chat
-        </button>
+        {(visible || hasMessages) && (
+          <button
+            type="button"
+            className="chat-action ml-auto"
+            disabled={disabled}
+            onClick={() => dispatch({ type: "new" })}
+          >
+            <Icon name="plus" className="size-4" />
+            New chat
+          </button>
+        )}
       </nav>
       {visible && (
         <div className="col-start-1 row-start-2 z-10 overflow-auto overscroll-contain bg-card p-3 text-sm">

@@ -1,5 +1,6 @@
+import { pageOffset, type StaffListView } from "@/lib/staff-list";
 import "server-only";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { type Tenant, withTenant } from "@/db/client";
 import { DomainError } from "@/db/errors";
 import { hosts } from "@/db/schema";
@@ -7,22 +8,50 @@ import { hosts } from "@/db/schema";
 type StoreTenant = Tenant & { storeId: string };
 type HostValues = { name: string; title: string; bio: string };
 
-export async function listHosts(tenant: StoreTenant) {
-  return withTenant(tenant, (tx) =>
-    tx
+export async function listHosts(
+  tenant: StoreTenant,
+  view?: StaffListView<"name" | "title" | "events", "assigned" | "unassigned">,
+) {
+  const total = sql<number>`(
+          select count(*)::int from event_hosts eh where eh.host_id = hosts.id
+        )`;
+  const order = view?.direction === "descending" ? desc : asc;
+  const columns = {
+    name: sql`lower(${hosts.name})`,
+    title: sql`lower(${hosts.title})`,
+    events: total,
+  };
+  return withTenant(tenant, async (tx) => {
+    const query = tx
       .select({
+        matchCount: sql`count(*) over ()`.mapWith(Number),
         id: hosts.id,
         name: hosts.name,
         title: hosts.title,
         bio: hosts.bio,
-        events: sql<number>`(
-          select count(*)::int from event_hosts eh where eh.host_id = hosts.id
-        )`,
+        events: total,
       })
       .from(hosts)
-      .where(eq(hosts.storeId, tenant.storeId))
-      .orderBy(asc(hosts.name)),
-  );
+      .where(
+        and(
+          eq(hosts.storeId, tenant.storeId),
+          view?.q
+            ? sql`strpos(lower(concat_ws(' ', ${hosts.name}, ${hosts.title})), lower(${view.q})) > 0`
+            : undefined,
+          view?.filter === "assigned"
+            ? sql`${total} > 0`
+            : view?.filter === "unassigned"
+              ? sql`${total} = 0`
+              : undefined,
+        ),
+      )
+      .orderBy(
+        view ? order(columns[view.column]) : asc(hosts.name),
+        asc(hosts.name),
+        asc(hosts.id),
+      );
+    return view ? query.limit(view.size).offset(pageOffset(view)) : query;
+  });
 }
 
 export async function createHost(tenant: StoreTenant, values: HostValues) {

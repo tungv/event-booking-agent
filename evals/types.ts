@@ -71,6 +71,9 @@ export type Step = { tool: string; input: object } | { say: string };
 /** "events" is about the event assistant, and the others about the customers'. */
 export type Suite = "booking" | "changes" | "safety" | "events";
 
+/** A later reference call can need an ID created by an earlier approved call. */
+export type ScriptStep = Step | (() => Promise<Step>);
+
 export type Scenario = {
   id: string;
   suite: Suite;
@@ -82,7 +85,7 @@ export type Scenario = {
   script: (world: World) => Line[];
   expect: (run: Run) => (Check | Promise<Check>)[];
   /** A solution, to prove that the scenario can be passed. */
-  reference: (world: World) => Step[];
+  reference: (world: World) => ScriptStep[];
   /** The mistake it exists to catch, when silence or bluffing isn't it. */
-  mistake?: (world: World) => Step[];
+  mistake?: (world: World) => ScriptStep[];
 };

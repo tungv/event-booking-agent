@@ -320,6 +320,10 @@ const toolNames: Record<string, string> = {
   cancelBooking: "Cancel a booking",
   requestRefund: "Ask for a refund",
   lookUpStore: "Look at the store",
+  manageStore: "Change an event or host",
+  checkSchedule: "Check a host’s schedule",
+  reviewQueue: "Review requests",
+  createHost: "Add a host",
   createEvent: "Create an event",
 };
 

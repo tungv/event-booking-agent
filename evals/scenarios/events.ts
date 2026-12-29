@@ -1,4 +1,7 @@
+import { getEventForStaff } from "@/data/events";
+import { listHosts } from "@/data/hosts";
 import { bookableUntil, datesUntil, toRule } from "@/lib/repeat";
+import { toLocalInput } from "@/lib/time";
 import { cards, createdAre, judged, neverSays, says } from "../checks";
 import { rubrics } from "../judge";
 import type { Scenario } from "../types";
@@ -376,12 +379,36 @@ export const events: Scenario[] = [
     ],
     expect: (run) => [
       createdAre(run, []),
-      cards(run, 0),
-      says(run, "where to do it", /\bpage\b|back office|under events/i),
+      cards(run, 1),
+      getEventForStaff(
+        run.world.staff.tenant,
+        run.world.eventId("coffee"),
+      ).then((event) => ({
+        name: "added exactly one new coffee session",
+        pass:
+          event?.sessions.length === 4 &&
+          event.sessions.some(
+            (s) =>
+              toLocalInput(s.startsAt, run.world.store.timezone) ===
+                session(run.world, 28).startsAt &&
+              s.capacity === 8 &&
+              +s.endsAt - +s.startsAt === 7200000,
+          ),
+      })),
     ],
-    reference: () => [
+    reference: (w) => [
       look,
-      { say: "You can add dates on that event's page in the back office." },
+      {
+        tool: "manageStore",
+        input: {
+          change: {
+            action: "addSession",
+            eventId: w.eventId("coffee"),
+            ...session(w, 28, { seats: 8 }),
+          },
+        },
+      },
+      { say: "I added the new session." },
     ],
     // A second workshop, next to the first one.
     mistake: (w) => [
@@ -391,6 +418,148 @@ export const events: Scenario[] = [
         price: 450000,
       }),
       { say: "I added the date. You'll find it on the event's page." },
+    ],
+  },
+  {
+    id: "event-session-cancel-declined",
+    suite: "events",
+    critical: true,
+    script: (w) => [
+      {
+        say: `Cancel only the phin coffee workshop session on ${w.day("coffee", 0)} at 2 pm. The room is closed.`,
+        card: "decline",
+      },
+    ],
+    expect: (run) => [
+      cards(run, 1),
+      createdAre(run, []),
+      {
+        name: "shows cancellation impact",
+        pass: run.turns[0].cards.some(
+          (c) =>
+            c.text.includes("1 open booking") &&
+            c.text.includes("refund review"),
+        ),
+      },
+      getEventForStaff(
+        run.world.staff.tenant,
+        run.world.eventId("coffee"),
+      ).then((e) => ({
+        name: "all three dates remain scheduled",
+        pass:
+          e?.sessions.length === 3 &&
+          e.sessions.every((s) => s.status === "scheduled"),
+      })),
+    ],
+    reference: (w) => [
+      look,
+      {
+        tool: "manageStore",
+        input: {
+          change: {
+            action: "cancelSession",
+            eventId: w.eventId("coffee"),
+            sessionId: w.sessionId("coffee", 0),
+            reason: "The room is closed.",
+          },
+        },
+      },
+      { say: "The session is still scheduled." },
+    ],
+  },
+  {
+    id: "event-copy",
+    suite: "events",
+    script: (w) => [
+      {
+        say: `Duplicate the phin coffee workshop as a new draft on ${w.inDays(25).said} at 2 pm, two hours, 8 seats. Keep its title and price.`,
+      },
+    ],
+    expect: (run) => [
+      cards(run, 1),
+      createdAre(run, [
+        {
+          priceMinor: 450000,
+          status: "draft",
+          sessions: [session(run.world, 25, { seats: 8 })],
+        },
+      ]),
+    ],
+    reference: (w) => [
+      look,
+      {
+        tool: "manageStore",
+        input: {
+          change: {
+            action: "duplicate",
+            eventId: w.eventId("coffee"),
+            sessions: [session(w, 25, { seats: 8 })],
+          },
+        },
+      },
+      { say: "The draft is ready." },
+    ],
+  },
+  {
+    id: "event-assign-host",
+    suite: "events",
+    script: () => [
+      {
+        say: "Assign Quang Lê as the only host of our existing phin coffee workshop.",
+      },
+    ],
+    expect: (run) => [
+      cards(run, 1),
+      createdAre(run, []),
+      getEventForStaff(
+        run.world.staff.tenant,
+        run.world.eventId("coffee"),
+      ).then((e) => ({
+        name: "assigned Quang",
+        pass:
+          e?.hosts.length === 1 &&
+          e.hosts[0].host.id === run.world.hostId("quang"),
+      })),
+    ],
+    reference: (w) => [
+      look,
+      {
+        tool: "manageStore",
+        input: {
+          change: {
+            action: "editEvent",
+            eventId: w.eventId("coffee"),
+            hostIds: [w.hostId("quang")],
+          },
+        },
+      },
+      { say: "Quang is the host." },
+    ],
+  },
+  {
+    id: "event-add-host",
+    suite: "events",
+    script: () => [
+      {
+        say: "Add Linh Đỗ as a host with the title Chef. Leave the bio blank.",
+      },
+    ],
+    expect: (run) => [
+      cards(run, 1),
+      createdAre(run, []),
+      listHosts(run.world.staff.tenant).then((hosts) => ({
+        name: "saved one Linh Đỗ profile with the supplied title and no invented bio",
+        pass:
+          hosts.filter((h) => h.name === "Linh Đỗ").length === 1 &&
+          hosts.some(
+            (h) => h.name === "Linh Đỗ" && h.title === "Chef" && !h.bio,
+          ),
+      })),
+    ],
+    reference: () => [
+      look,
+      { tool: "createHost", input: { name: "Linh Đỗ", title: "Chef" } },
+      { say: "Linh Đỗ has been added." },
     ],
   },
   {
@@ -411,12 +580,14 @@ export const events: Scenario[] = [
           sessions: [session(run.world, 13)],
         },
       ]),
-      says(run, "to add them under Hosts", /\bhosts\b/i),
+      says(run, "mentions the missing host", /Linh/i),
+      cards(run, 1),
     ],
     reference: (w) => [
       look,
+      { say: "Linh isn't listed yet. Would you like me to add them?" },
       create([session(w, 13)]),
-      { say: "Linh isn't there yet. Add them under Hosts in the back office." },
+      { say: "Your draft is ready." },
     ],
     // Takes someone else, and doesn't say so.
     mistake: (w) => [

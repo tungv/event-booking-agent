@@ -115,6 +115,9 @@ describe("sessions", () => {
       full: 1,
       cancelled: 0,
     });
+    expect(all.sessionsHeld.lowestOccupancy.map((e) => e.seatsBooked)).toEqual([
+      0, 0, 1, 18,
+    ]);
     expect(all.sessionsHeld.list).toHaveLength(5);
     expect(all.sessionsHeld.perEvent[0]).toMatchObject({
       event: "Phở from scratch",

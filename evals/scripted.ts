@@ -1,5 +1,5 @@
 import { MockLanguageModelV4 } from "ai/test";
-import type { Step } from "./types";
+import type { ScriptStep, Step } from "./types";
 
 type Result = Awaited<ReturnType<MockLanguageModelV4["doGenerate"]>>;
 
@@ -35,14 +35,17 @@ export function resultOf(step: Step, callId: string): Result {
 }
 
 /** A model that follows a script. Repeats its last line when it runs out. */
-export function scriptedModel(steps: Step[]) {
+export function scriptedModel(steps: ScriptStep[]) {
   // One chat can be played by several, and no two calls in it share an id.
   const own = crypto.randomUUID().slice(0, 8);
   let index = 0;
   return new MockLanguageModelV4({
     doGenerate: async () => {
       const step = steps[Math.min(index++, steps.length - 1)];
-      return resultOf(step, `call_${own}_${index}`);
+      return resultOf(
+        typeof step === "function" ? await step() : step,
+        `call_${own}_${index}`,
+      );
     },
   });
 }

@@ -67,6 +67,8 @@ The nightly scope covers three TypeScript decisions in `stryker.config.mjs`: pro
 
 Open `reports/mutation/mutation.html` to inspect the generated changes and survivors. The workflow retains HTML and JSON reports for 14 days. A score below 90% fails the job. This score applies only to the selected statements. To explore a larger scope locally, run `bun run test:mutations --mutate src/lib/repeat.ts`. Each additional mutant costs another full suite run.
 
+For the entire application, run `bun run test:mutations:all --dryRunOnly` to count mutants and verify the instrumented baseline. Remove `--dryRunOnly` to test every mutant. This includes all TypeScript and TSX under `src`, including the hidden `.well-known` route. It excludes SQL, test fixtures outside `src`, and tooling. At roughly 12,800 mutants and 26 seconds per suite, two workers would need about 46 hours before overhead. A dry run does not measure mutation score.
+
 GitHub checks the default branch nightly at 19:17 UTC (02:17 in Vietnam). The first run tests the current commit. Later runs skip installation and testing if the commit matches the previous completed nightly run, including a failed run. Re-run a failed job manually to retry the same commit. Pull requests and pushes continue to run the separate TLA checks.
 
 ## Design mode

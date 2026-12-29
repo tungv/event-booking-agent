@@ -14,6 +14,7 @@
     "test": "bun --env-file=.env.local test --concurrent --timeout 30000",
     "verify:tla": "bun --no-env-file verification/run.ts",
     "test:mutations": "stryker run",
+    "test:mutations:all": "stryker run --mutate 'src/**/*.ts,src/**/*.tsx,src/app/.well-known/**/*.ts'",
     "eval:investigator": "bun --env-file=.env.local --conditions=react-server --preload ./evals/cache.ts evals/investigator/run.ts",
     "eval:ablation": "bun --env-file=.env.local --conditions=react-server --preload ./evals/cache.ts evals/investigator/run.ts --ablation",
     "eval": "bun --env-file=.env.local --conditions=react-server --preload ./evals/preload.ts evals/run.ts",

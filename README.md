@@ -59,6 +59,12 @@ All properties are required. A trace mismatch or invariant failure fails CI. Rea
 
 Withdrawn drafts are archived from deployment onward. A sync checks the original shop for late charges and refunds matching booking lines with a stable key per attempt and booking. The daily job rechecks withdrawn drafts for seven days, including after the replacement payment closes. Older attempts still get checked on explicit sync. A refund decision becomes final once its key is saved, so a failed approval must be retried instead of declined.
 
+### Mutation testing
+
+Run `bun run test:mutations` to check whether the regression tests catch three deliberate mistakes in a temporary copy. The runner first checks that each test passes unchanged. It then disables the refund decision guard, skips reconciliation of a replaced checkout and removes the calendar year limit, one at a time. Each test must fail at its expected assertion. A surviving mutation, missing target, broken baseline or unrelated error fails the run. This measures coverage of these three mistakes only.
+
+GitHub checks the default branch nightly at 19:17 UTC (02:17 in Vietnam). The first run tests the current commit. Later runs skip installation and testing if the commit matches the previous completed nightly run, including a failed run. Re-run a failed job manually to retry the same commit. Pull requests and pushes continue to run the separate TLA checks.
+
 ## Design mode
 
 ```sh

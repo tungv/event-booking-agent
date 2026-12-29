@@ -1,5 +1,15 @@
 /** What the chat window and the server both have to know about a chat. */
 import { isToolUIPart, type UIMessage } from "ai";
+import { z } from "zod";
+
+export const chatHistorySchema = z.array(
+  z.object({
+    id: z.string(),
+    title: z.string().nullable(),
+    updated: z.string(),
+  }),
+);
+export type ChatSummary = z.infer<typeof chatHistorySchema>[number];
 
 /** Characters in one message. */
 export const longestMessage = 2000;

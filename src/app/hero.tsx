@@ -24,7 +24,7 @@ export function Hero({
     const actions = row;
     const gap = spacer;
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    const narrow = matchMedia("(max-width: 760px)");
+    const native = matchMedia("(max-width: 760px), (pointer: coarse)");
     let distance = 0;
     let frame = 0;
     function paint() {
@@ -38,27 +38,42 @@ export function Hero({
       if (!frame) frame = requestAnimationFrame(paint);
     }
     function measure() {
-      const extraRow = narrow.matches ? 56 : 0;
-      distance = Math.max(1, hero.offsetHeight - extraRow);
+      distance = Math.max(1, hero.offsetHeight);
       gap.style.height = `${hero.offsetHeight}px`;
-      const x = narrow.matches
-        ? (hero.offsetWidth - actions.offsetWidth) / 2
-        : hero.offsetWidth - actions.offsetWidth - 128;
+      const x = hero.offsetWidth - actions.offsetWidth - 128;
       hero.style.setProperty("--dx", `${x - actions.offsetLeft}px`);
       hero.style.setProperty(
         "--dy",
-        `${extraRow - (56 + actions.offsetHeight) / 2 - actions.offsetTop}px`,
+        `${-(56 + actions.offsetHeight) / 2 - actions.offsetTop}px`,
       );
       schedule();
     }
     const observer = new ResizeObserver(measure);
-    observer.observe(hero);
-    observer.observe(actions);
-    measure();
-    root.dataset.ready = "";
-    window.addEventListener("scroll", schedule, { passive: true });
-    motion.addEventListener("change", schedule);
+    const configure = () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      frame = 0;
+      window.removeEventListener("scroll", schedule);
+      motion.removeEventListener("change", schedule);
+      if (native.matches) {
+        delete root.dataset.ready;
+        gap.style.height = "";
+        for (const name of ["--progress", "--collapse", "--dx", "--dy"]) {
+          hero.style.removeProperty(name);
+        }
+        return;
+      }
+      observer.observe(hero);
+      observer.observe(actions);
+      measure();
+      root.dataset.ready = "";
+      window.addEventListener("scroll", schedule, { passive: true });
+      motion.addEventListener("change", schedule);
+    };
+    configure();
+    native.addEventListener("change", configure);
     return () => {
+      native.removeEventListener("change", configure);
       observer.disconnect();
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", schedule);
@@ -71,16 +86,18 @@ export function Hero({
         {children}
         <div className="gather">
           <div>
-            <h1>
-              {explore ? "Explore" : "Bring people"}
-              <br />
-              <em>{explore ? "events" : "together."}</em>
-            </h1>
-            <p>
-              {explore
-                ? "Find a workshop, a shared meal or a night out. Search upcoming events from every store on Doorlist."
-                : "From pottery classes to supper clubs, open a store to share your events and take bookings."}
-            </p>
+            <div className="hero-copy">
+              <h1>
+                {explore ? "Explore" : "Bring people"}
+                <br />
+                <em>{explore ? "events" : "together."}</em>
+              </h1>
+              <p>
+                {explore
+                  ? "Find a workshop, a shared meal or a night out. Search upcoming events from every store on Doorlist."
+                  : "From pottery classes to supper clubs, open a store to share your events and take bookings."}
+              </p>
+            </div>
             <div className="hero-actions">
               <CreateStore />
               <Link

@@ -315,6 +315,8 @@ function OpenConversation<Message extends UIMessage>({
     },
   });
 
+  const hasMessages = messages.length > 0;
+  const showNewChat = historyOpen || hasMessages;
   const onReload = () => onOpen(id);
   const busy = status === "submitted" || status === "streaming";
   const cards = (messages.at(-1)?.parts ?? [])
@@ -350,6 +352,7 @@ function OpenConversation<Message extends UIMessage>({
     <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)]">
       <History
         visible={historyOpen}
+        showNewChat={showNewChat}
         onVisible={setHistoryOpen}
         api={api}
         disabled={busy}
@@ -363,7 +366,7 @@ function OpenConversation<Message extends UIMessage>({
       >
         <ScrollArea
           controller={scroll}
-          stickToEnd={messages.length > 0}
+          stickToEnd={hasMessages}
           className="relative min-h-0 flex-1 rounded-none border-0"
         >
           <ScrollAreaViewport
@@ -373,7 +376,7 @@ function OpenConversation<Message extends UIMessage>({
             className="size-full overscroll-contain"
           >
             <ScrollAreaContent className="flex min-h-full flex-col gap-5 p-5 wrap-anywhere text-[0.9375rem] leading-relaxed">
-              {messages.length === 0 && (
+              {!hasMessages && (
                 <div className="my-auto grid gap-2 py-4">
                   <h2 className="mb-3 font-display text-2xl leading-tight font-semibold">
                     {greeting}
@@ -499,6 +502,7 @@ function OpenConversation<Message extends UIMessage>({
 
 function History({
   visible,
+  showNewChat,
   onVisible,
   api,
   disabled,
@@ -509,6 +513,7 @@ function History({
   api: string;
   disabled: boolean;
   visible: boolean;
+  showNewChat: boolean;
   onVisible: (open: boolean) => void;
   current: string;
   onClear: () => void;
@@ -554,15 +559,17 @@ function History({
           <Icon name="history" className="size-4" />
           History
         </button>
-        <button
-          type="button"
-          className="chat-action ml-auto"
-          disabled={disabled}
-          onClick={() => onOpen("")}
-        >
-          <Icon name="plus" className="size-4" />
-          New chat
-        </button>
+        {showNewChat && (
+          <button
+            type="button"
+            className="chat-action ml-auto"
+            disabled={disabled}
+            onClick={() => onOpen("")}
+          >
+            <Icon name="plus" className="size-4" />
+            New chat
+          </button>
+        )}
       </nav>
       {visible && (
         <div className="col-start-1 row-start-2 z-10 overflow-auto overscroll-contain bg-card p-3 text-sm">

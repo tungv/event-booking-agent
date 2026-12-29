@@ -1,3 +1,4 @@
+import { staffSearch } from "./staff-search";
 import "server-only";
 import {
   and,
@@ -207,6 +208,7 @@ export function listStaffEventRows(tenant: StoreTenant, view: StaffEventView) {
     const booked = sql`coalesce(sum(${eventSessions.seatsTaken}), 0)`.mapWith(
       Number,
     );
+    const search = staffSearch(view.q, [events.title, names.names]);
     const order = view.direction === "ascending" ? asc : desc;
     const columns = {
       created: events.createdAt,
@@ -243,13 +245,12 @@ export function listStaffEventRows(tenant: StoreTenant, view: StaffEventView) {
         and(
           eq(events.storeId, tenant.storeId),
           view.filter ? eq(events.status, view.filter) : undefined,
-          view.q
-            ? sql`strpos(lower(concat_ws(' ', ${events.title}, ${names.names})), lower(${view.q})) > 0`
-            : undefined,
+          search.where,
         ),
       )
       .groupBy(events.id, names.names)
       .orderBy(
+        ...search.priority,
         order(columns[view.column]),
         desc(events.createdAt),
         asc(events.id),

@@ -1,3 +1,4 @@
+import { staffSearch } from "./staff-search";
 import "server-only";
 import {
   and,
@@ -469,6 +470,11 @@ export async function listBookingsForStaff(
     filter: "",
   },
 ) {
+  const search = staffSearch(
+    list.q,
+    [storeAccounts.name, events.title],
+    [storeAccounts.email, bookings.reference],
+  );
   const order = list.direction === "ascending" ? asc : desc;
   const sorts = {
     created: bookings.createdAt,
@@ -501,15 +507,9 @@ export async function listBookingsForStaff(
       .innerJoin(storeAccounts, eq(storeAccounts.id, bookings.accountId))
       .innerJoin(eventSessions, eq(eventSessions.id, bookings.sessionId))
       .innerJoin(events, eq(events.id, eventSessions.eventId))
-      .where(
-        and(
-          eq(bookings.storeId, tenant.storeId),
-          list.q
-            ? sql`strpos(lower(concat_ws(' ', ${storeAccounts.name}, ${storeAccounts.email}, ${events.title}, ${bookings.reference})), lower(${list.q})) > 0`
-            : undefined,
-        ),
-      )
+      .where(and(eq(bookings.storeId, tenant.storeId), search.where))
       .orderBy(
+        ...search.priority,
         order(sorts[list.column]),
         desc(bookings.createdAt),
         asc(eventSessions.startsAt),

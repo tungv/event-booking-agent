@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { listAccounts } from "@/data/accounts";
+import { joinStore, listAccounts } from "@/data/accounts";
 import { createBookings, listBookingsForStaff } from "@/data/bookings";
 import { createHost, listHosts } from "@/data/hosts";
 import { staffListView } from "@/lib/staff-list";
@@ -117,6 +117,46 @@ test("staff pages count only matches and break sort ties by ID", async () => {
     expect(ids).toEqual(ids.toSorted());
     expect(await listHosts(tenant, { ...view, page: 3 })).toEqual([]);
     expect(await listHosts(tenant)).toHaveLength(9);
+  } finally {
+    await destroyWorlds([world.store.id]);
+  }
+});
+
+test("staff search matches words across fields and keeps identifiers literal", async () => {
+  const world = await createWorld();
+  try {
+    const { tenant } = world.staff;
+    expect(
+      await listBookingsForStaff(
+        tenant,
+        "all",
+        staffListView({ q: "cofee   tran" }, ["created"]),
+      ),
+    ).toMatchObject([{ reference: world.neighbour }]);
+    expect(
+      await listHosts(tenant, staffListView({ q: "roaster le" }, ["name"])),
+    ).toMatchObject([{ name: "Quang Lê" }]);
+    expect(
+      await listAccounts(tenant, staffListView({ q: "tran linh" }, ["name"])),
+    ).toMatchObject([{ name: "Linh Trần" }]);
+    expect(
+      await listAccounts(
+        tenant,
+        staffListView({ q: "linh@exampl.com" }, ["name"]),
+      ),
+    ).toEqual([]);
+    await joinStore(
+      { ...tenant, userId: crypto.randomUUID() },
+      { name: "Aardvark", email: "other-linh@example.com" },
+    );
+    expect(
+      (
+        await listAccounts(
+          tenant,
+          staffListView({ q: "LINH@example.com" }, ["name"]),
+        )
+      ).map((row) => row.email),
+    ).toEqual(["linh@example.com", "other-linh@example.com"]);
   } finally {
     await destroyWorlds([world.store.id]);
   }

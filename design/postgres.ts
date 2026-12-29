@@ -6,11 +6,13 @@
  */
 import { createServer, type Socket } from "node:net";
 import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 
 export async function openDatabase() {
-  const db = await PGlite.create();
+  const db = await PGlite.create({ extensions: { pg_trgm, unaccent } });
   await migrate(drizzle(db), { migrationsFolder: "./drizzle" });
   return db;
 }

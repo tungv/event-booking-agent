@@ -3,6 +3,7 @@ import { type Tenant, withTenant } from "@/db/client";
 import { DomainError } from "@/db/errors";
 import { type Role, storeAccounts, stores } from "@/db/schema";
 import { pageOffset, type StaffListView } from "@/lib/staff-list";
+import { staffSearch } from "./staff-search";
 
 export type Membership = { accountId: string; role: Role };
 
@@ -54,6 +55,11 @@ export async function listAccounts(
   const total = sql<number>`(
           select count(*)::int from bookings b where b.account_id = store_accounts.id
         )`;
+  const search = staffSearch(
+    view?.q,
+    [storeAccounts.name],
+    [storeAccounts.email],
+  );
   const order = view?.direction === "descending" ? desc : asc;
   const columns = {
     role: storeAccounts.role,
@@ -77,13 +83,12 @@ export async function listAccounts(
       .where(
         and(
           eq(storeAccounts.storeId, tenant.storeId),
-          view?.q
-            ? sql`strpos(lower(concat_ws(' ', ${storeAccounts.name}, ${storeAccounts.email})), lower(${view.q})) > 0`
-            : undefined,
+          search.where,
           view?.filter ? eq(storeAccounts.role, view.filter) : undefined,
         ),
       )
       .orderBy(
+        ...search.priority,
         order(columns[view?.column ?? "role"]),
         asc(storeAccounts.name),
         asc(storeAccounts.id),

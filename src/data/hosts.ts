@@ -1,4 +1,5 @@
 import { pageOffset, type StaffListView } from "@/lib/staff-list";
+import { staffSearch } from "./staff-search";
 import "server-only";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { type Tenant, withTenant } from "@/db/client";
@@ -15,6 +16,7 @@ export async function listHosts(
   const total = sql<number>`(
           select count(*)::int from event_hosts eh where eh.host_id = hosts.id
         )`;
+  const search = staffSearch(view?.q, [hosts.name, hosts.title]);
   const order = view?.direction === "descending" ? desc : asc;
   const columns = {
     name: sql`lower(${hosts.name})`,
@@ -35,9 +37,7 @@ export async function listHosts(
       .where(
         and(
           eq(hosts.storeId, tenant.storeId),
-          view?.q
-            ? sql`strpos(lower(concat_ws(' ', ${hosts.name}, ${hosts.title})), lower(${view.q})) > 0`
-            : undefined,
+          search.where,
           view?.filter === "assigned"
             ? sql`${total} > 0`
             : view?.filter === "unassigned"
@@ -46,6 +46,7 @@ export async function listHosts(
         ),
       )
       .orderBy(
+        ...search.priority,
         view ? order(columns[view.column]) : asc(hosts.name),
         asc(hosts.name),
         asc(hosts.id),

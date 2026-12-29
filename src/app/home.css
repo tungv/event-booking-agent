@@ -15,37 +15,20 @@
 .home header a:first-child.font-display,
 .home main section > h2,
 .home #soon,
-.gather h1 {
+.hero-copy h1 {
   font-family: Georgia, serif;
   letter-spacing: -0.045em;
   font-weight: normal;
   font-size: 2rem;
 }
-.gather {
-  display: grid;
-  grid-template-columns: 1.1fr 1fr;
-  align-items: center;
-  --hero-gap: 1.5rem;
-  --gap-left: max(0px, var(--hero-gap) - var(--collapse, 0px));
-  padding: calc(5% + var(--hero-gap)) 3% 5% 5%;
-  position: relative;
-  max-width: 64rem;
-  margin: auto;
-  pointer-events: none;
-  /* Only the action row enters the navigation after the artwork fades. */
-  clip-path: inset(
-    clamp(-56px, (0.72 - var(--progress, 0)) * 560px, var(--gap-left)) 0
-      var(--collapse, 0px)
-  );
-}
-.gather h1 {
+.hero-copy h1 {
   font-size: clamp(3rem, 7.3vw, 4.9rem);
   line-height: 0.99;
 }
-.gather em {
+.hero-copy em {
   color: var(--color-curtain);
 }
-.gather p {
+.hero-copy p {
   margin: 1.4rem 0 1.8rem;
   max-width: 36ch;
   line-height: 1.65;
@@ -75,46 +58,69 @@
   background: #762719;
 }
 html:has(.home) {
-  --bar: 56px;
+  --bar: 112px;
   scroll-padding-top: calc(var(--bar) + 1rem);
 }
 .home section[aria-labelledby="stores"],
 .home #events {
   min-height: calc(100dvh - var(--bar));
 }
-.masthead[data-ready] {
+
+.home > header {
   position: sticky;
   top: 0;
-  height: 56px;
-  z-index: 20;
+  z-index: 21;
 }
-.gather::before {
-  content: "";
-  position: absolute;
-  inset: var(--gap-left) 0 var(--collapse, 0px);
+.hero-copy,
+.hero-actions {
+  max-width: 64rem;
+  margin-inline: auto;
   background: #f7e6cf;
-  border-radius: calc(2rem * (1 - var(--progress, 0)));
 }
-.gather h1,
-.gather p,
-.shop-art {
+.hero-copy {
   position: relative;
-  opacity: clamp(0, 1 - var(--progress, 0) * 2, 1);
-  translate: 0 calc(-1 * var(--collapse, 0px));
-  scale: calc(1 - var(--progress, 0) * 0.2);
-  transform-origin: left top;
+  margin-top: 1.5rem;
+  padding: 3rem min(46vw, 29rem) 0 min(5vw, 3rem);
+  border-radius: 2rem 2rem 0 0;
+}
+.hero-copy h1,
+.hero-copy p {
+  position: relative;
+}
+.hero-copy p {
+  margin-bottom: 0;
+  padding-bottom: 1.5rem;
+}
+.shop-art {
+  position: absolute;
+  inset: 1rem 3% -2rem 54%;
+  aspect-ratio: auto;
 }
 .hero-actions {
+  position: sticky;
+  top: 56px;
+  z-index: 20;
+  padding-inline: min(5vw, 3rem);
+  container-type: inline-size;
+}
+.hero-links {
   display: flex;
   align-items: center;
   gap: 1rem;
   width: max-content;
-  pointer-events: auto;
-  position: relative;
-  z-index: 1;
-  translate: calc(var(--dx, 0px) * var(--progress, 0))
-    calc(var(--dy, 0px) * var(--progress, 0));
-  scale: calc(1 - 0.12 * var(--progress, 0));
+  height: 56px;
+}
+.hero-actions::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 2rem;
+  background: #f7e6cf;
+  border-radius: 0 0 2rem 2rem;
+  pointer-events: none;
+}
+.home main {
+  margin-top: 2rem;
 }
 .home .create-store {
   border: 0;
@@ -127,69 +133,30 @@ html:has(.home) {
   padding-inline: 1.25rem;
 }
 
-@media (max-width: 760px), (pointer: coarse) {
-  /* Both sticky rows share the page as their containing block. */
-  .masthead,
-  .gather,
-  .gather > div:first-child {
-    display: contents;
-  }
-  .gather::before {
-    content: none;
-  }
-  .masthead header,
-  .hero-actions {
-    position: sticky;
-    top: 0;
-    z-index: 21;
-    background: #f7e6cf;
-  }
+@media (max-width: 760px) {
   .hero-copy {
     margin-top: 1rem;
     padding: 2rem 6% 0;
-    display: flow-root;
-    border-radius: 2rem 2rem 0 0;
-    background: #f7e6cf;
-    pointer-events: auto;
   }
-  .hero-actions {
-    top: 56px;
-    height: 56px;
-    z-index: 20;
-    width: 100%;
-    justify-content: center;
-    transform: none;
-    translate: none;
-    scale: none;
+  .hero-copy p {
+    padding-bottom: 0;
   }
   .shop-art {
-    aspect-ratio: auto;
-    height: min(68vw, 274px);
-    box-sizing: content-box;
-    padding: 1rem 0;
-    background-origin: content-box;
-    background-color: #f7e6cf;
-    border-radius: 0 0 2rem 2rem;
+    position: static;
+    height: min(42vw, 190px);
+    margin: auto;
   }
-  .gather h1,
-  .gather p,
-  .shop-art {
-    translate: none;
-    scale: none;
+  .hero-links {
+    margin: auto;
+    gap: 0.6rem;
   }
   .home header a:first-child.font-display {
     font-size: 1.4rem;
   }
-  .gather p {
+  .hero-copy p {
     margin: 1rem 0;
   }
 
-  html:has(.home) {
-    --bar: 112px;
-  }
-  .hero-actions {
-    gap: 0.6rem;
-  }
   .home .create-store {
     width: auto;
     padding-inline: 0.8rem;
@@ -200,7 +167,7 @@ html:has(.home) {
   }
 }
 @media (max-width: 380px) {
-  .hero-actions {
+  .hero-links {
     gap: 0.4rem;
   }
   .hero-actions a {
@@ -214,30 +181,73 @@ html:has(.home) {
   }
 }
 
-.shop-art {
-  opacity: clamp(0, 1 - var(--progress, 0) * 1.4, 1);
-  translate: 0 calc(-0.35 * var(--collapse, 0px));
+@supports (animation-timeline: scroll(root)) and (animation-range: 0px 100px) {
+  @media (prefers-reduced-motion: no-preference) {
+    .hero-copy h1,
+    .hero-copy p,
+    .shop-art {
+      animation: hero-fade linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0px 280px;
+    }
+    .hero-actions::after {
+      animation: hero-fade linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0px 160px;
+    }
+    .hero-links {
+      animation: hero-dock linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0px 300px;
+    }
+    @media (max-width: 760px) {
+      .shop-art {
+        animation-range: 180px 400px;
+      }
+      .hero-links {
+        animation-range: 180px 390px;
+      }
+    }
+    @media (min-width: 761px) {
+      html:has(.home) {
+        --bar: 56px;
+      }
+      .hero-actions {
+        top: 0;
+        z-index: 22;
+        pointer-events: none;
+        background: transparent;
+      }
+      .hero-actions::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: #f7e6cf;
+        z-index: -1;
+        animation: hero-fade linear both;
+        animation-timeline: scroll(root);
+        animation-range: 280px 340px;
+      }
+      .hero-links {
+        --dock-x: calc(100cqw - 100% - 5rem);
+        pointer-events: auto;
+      }
+    }
+  }
 }
-@media (prefers-reduced-motion: reduce) and (min-width: 761px) and (
-    pointer: fine
-  ) {
-  .hero-actions {
-    scale: 1;
+@keyframes hero-fade {
+  from {
+    opacity: 1;
   }
-  .shop-art,
-  .gather p,
-  .gather h1 {
-    scale: 1;
-    translate: 0 calc(-1 * var(--collapse, 0px));
+  to {
+    opacity: 0;
   }
-  .hero-actions {
-    translate: calc(var(--dx, 0px) * var(--progress, 0))
-      calc(
-        -1 *
-        var(--collapse, 0px) *
-        (1 - var(--progress, 0)) +
-        var(--dy, 0px) *
-        var(--progress, 0)
-      );
+}
+@keyframes hero-dock {
+  from {
+    transform: translateX(0) scale(1);
+  }
+  to {
+    transform: translateX(var(--dock-x, 0px)) scale(0.88);
   }
 }

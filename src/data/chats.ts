@@ -133,9 +133,29 @@ const chatsOf = ({ tenant, accountId, agent }: ChatOwner) =>
     eq(agentConversations.agent, agent),
   );
 
-/** The chat they were in last. Null if there's none, or they started over. */
+export async function chatHistory(owner: ChatOwner) {
+  const c = agentConversations;
+  const m = agentMessages;
+  const updated = max(m.savedAt);
+  return withTenant(owner.tenant, (tx) =>
+    tx
+      .select({
+        id: c.chatId,
+        title: sql<string>`left(max(${m.content}->'parts'->0->>'text') filter (where ${m.turn}=0 and ${m.role}='user'), 80)`,
+        updated,
+      })
+      .from(c)
+      .innerJoin(m, eq(c.id, m.conversationId))
+      .where(chatsOf(owner))
+      .groupBy(c.id, c.chatId)
+      .orderBy(desc(updated), asc(c.id)),
+  );
+}
+
+/** Opens the selected chat, defaulting to the most recent. */
 export async function latestChat(
   owner: ChatOwner,
+  selected?: string,
 ): Promise<{ id: string; saved: SavedMessage[] } | null> {
   return withTenant(owner.tenant, async (tx) => {
     const [latest] = await tx
@@ -148,8 +168,15 @@ export async function latestChat(
         agentConversations,
         eq(agentConversations.id, agentMessages.conversationId),
       )
-      .where(chatsOf(owner))
-      .orderBy(desc(agentMessages.savedAt))
+      .where(
+        and(
+          chatsOf(owner),
+          selected === undefined
+            ? undefined
+            : eq(agentConversations.chatId, selected),
+        ),
+      )
+      .orderBy(desc(agentMessages.savedAt), asc(agentConversations.id))
       .limit(1);
     if (!latest) return null;
     const { chatId, conversationId } = latest;

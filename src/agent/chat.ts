@@ -292,8 +292,9 @@ export async function restore(
   owner: ChatOwner,
   timeZone: string,
   now = new Date(),
+  selected?: string,
 ): Promise<RestoredChat> {
-  const chat = await latestChat(owner);
+  const chat = await latestChat(owner, selected);
   if (!chat) return { messages: [] };
   const saved = chat.saved.filter(hasStarted);
   let last = 0;

@@ -15,6 +15,9 @@ import {
   exploreTimes,
 } from "@/lib/validation";
 
+import { Hero } from "../hero";
+import "../home.css";
+
 type Props = PageProps<"/explore">;
 
 export const metadata: Metadata = {
@@ -24,20 +27,16 @@ export const metadata: Metadata = {
 
 export default function ExplorePage({ searchParams }: Props) {
   return (
-    <>
-      <SiteHeader />
-      <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
-        <h1 className="font-display text-4xl font-bold tracking-tight">
-          Explore events
-        </h1>
-        <p className="mt-2 text-lg text-soft">
-          What’s coming up, from every store on Doorlist.
-        </p>
+    <div className="home" id="top">
+      <Hero explore>
+        <SiteHeader />
+      </Hero>
+      <main id="events" className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
         <Suspense fallback={<Loading />}>
           <Explore searchParams={searchParams} />
         </Suspense>
       </main>
-    </>
+    </div>
   );
 }
 

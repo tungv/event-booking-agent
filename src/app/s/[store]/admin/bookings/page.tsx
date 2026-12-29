@@ -226,8 +226,7 @@ function BookingRow({
   return (
     <BookingCard
       id={booking.id}
-      customer={customer}
-      email={booking.customerName ? booking.customerEmail : undefined}
+      customer={booking.customerName || "Customer"}
       reference={booking.reference}
       event={booking.eventTitle}
       session={formatSession(booking, store.timezone)}

@@ -1,8 +1,10 @@
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import { EventFields } from "@/components/event-fields";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { SessionFields } from "@/components/session-fields";
 import { Lines } from "@/components/skeleton";
+import { panelStyles } from "@/components/styles";
 import { listHosts } from "@/data/hosts";
 import { getConnection } from "@/data/shopify";
 import { requireStaff } from "@/lib/session";
@@ -20,7 +22,7 @@ export default function NewEventPage({ params }: Props) {
       <p className="mt-2 text-soft">
         You can add images and other sessions once it’s saved.
       </p>
-      <div className="panel mt-6 p-6">
+      <div className={twMerge(panelStyles, "mt-6 p-6")}>
         <Suspense fallback={<Lines count={8} />}>
           <NewEventForm params={params} />
         </Suspense>

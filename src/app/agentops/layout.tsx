@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { twMerge } from "tailwind-merge";
+import { linkStyles } from "@/components/styles";
 export const metadata = {
   title: "AgentOps",
   robots: { index: false, follow: false },
@@ -10,7 +12,7 @@ export default function Layout({ children }: LayoutProps<"/agentops">) {
         <Link href="/agentops" className="font-display text-xl font-bold">
           Doorlist · Platform operations
         </Link>
-        <Link href="/" className="link text-sm">
+        <Link href="/" className={twMerge(linkStyles, "text-sm")}>
           Stores
         </Link>
       </header>

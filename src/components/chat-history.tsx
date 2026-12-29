@@ -7,9 +7,13 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@ui-sdk/react/alert-dialog";
+import type { ComponentProps } from "react";
 import { useEffect } from "react";
+import { twMerge } from "tailwind-merge";
+import { buttonStyles, PrimaryButton } from "@/components/button";
 import { chatHistorySchema } from "@/lib/chat";
 import { useNavigate, useNavigation } from "./chat-navigation";
+import { DisplayTime } from "./display-time";
 import { Icon } from "./icon";
 
 export function History({
@@ -50,35 +54,30 @@ export function History({
         aria-label="Assistant"
         className="flex items-center gap-1 border-b border-line px-2 py-2 sm:px-3"
       >
-        <button
-          type="button"
-          className="chat-action"
+        <ChatAction
           aria-current={!visible ? "page" : undefined}
           onClick={() => dispatch({ type: "hideHistory" })}
         >
           <Icon name="agent" className="size-4" />
           Chat
-        </button>
-        <button
-          type="button"
-          className="chat-action"
+        </ChatAction>
+        <ChatAction
           disabled={disabled || (visible && items === "loading")}
           aria-current={visible ? "page" : undefined}
           onClick={showHistory}
         >
           <Icon name="history" className="size-4" />
           History
-        </button>
+        </ChatAction>
         {(visible || hasMessages) && (
-          <button
-            type="button"
-            className="chat-action ml-auto"
+          <ChatAction
+            className="ml-auto"
             disabled={disabled}
             onClick={() => dispatch({ type: "new" })}
           >
             <Icon name="plus" className="size-4" />
             New chat
-          </button>
+          </ChatAction>
         )}
       </nav>
       {visible && (
@@ -106,7 +105,7 @@ export function History({
                         {item.title || "Untitled chat"}
                       </span>
                       <span className="text-xs text-soft">
-                        {new Date(item.updated).toLocaleString()}
+                        <DisplayTime value={item.updated} />
                         {current === item.id && " · Current"}
                       </span>
                     </button>
@@ -153,15 +152,30 @@ function StartOver({ api, disabled }: { api: string; disabled: boolean }) {
                 {state.error instanceof Error && state.error.message}
               </p>
               <div className="flex flex-wrap justify-end gap-2">
-                <AlertDialogClose className="btn">Cancel</AlertDialogClose>
-                <button {...props} className="btn btn-primary">
+                <AlertDialogClose className={buttonStyles()}>
+                  Cancel
+                </AlertDialogClose>
+                <PrimaryButton {...props}>
                   {state.pending ? "Clearing…" : "Clear all chats"}
-                </button>
+                </PrimaryButton>
               </div>
             </div>
           )}
         />
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+export const chatActionStyles =
+  "inline-flex items-center gap-2 rounded-xl border-0 bg-transparent px-3 py-2 text-sm font-medium text-soft shadow-none transition-colors hover:bg-paper hover:text-ink disabled:opacity-50 aria-[current=page]:bg-curtain-wash aria-[current=page]:text-curtain";
+
+function ChatAction({ className, ...props }: ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={twMerge(chatActionStyles, className)}
+    />
   );
 }

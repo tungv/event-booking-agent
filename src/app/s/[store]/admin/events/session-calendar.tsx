@@ -3,8 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { startTransition, useOptimistic } from "react";
+import { twMerge } from "tailwind-merge";
+import { buttonStyles } from "@/components/button";
+import { DisplayTime } from "@/components/display-time";
+import { panelStyles } from "@/components/styles";
 import type { listEventsForStaff } from "@/data/events";
 import { formatTime, locale } from "@/lib/format";
+
+const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 type StaffEvent = Awaited<ReturnType<typeof listEventsForStaff>>[number];
 
@@ -58,16 +64,20 @@ export function SessionCalendar({
   return (
     <section
       aria-label="Session calendar"
-      className="panel mt-6 overflow-hidden"
+      className={twMerge(panelStyles, "mt-6 overflow-hidden")}
     >
       <div className="flex flex-wrap items-center justify-between gap-3 p-4">
         <div>
           <h2 className="font-display text-xl font-bold">
-            {first.toLocaleDateString(locale, {
-              month: "long",
-              year: "numeric",
-              timeZone: "UTC",
-            })}
+            <DisplayTime
+              value={first}
+              locale={locale}
+              options={{
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC",
+              }}
+            />
           </h2>
           <p className="text-sm text-soft">
             {sessions.length} {sessions.length === 1 ? "session" : "sessions"} ·{" "}
@@ -76,17 +86,17 @@ export function SessionCalendar({
         </div>
         <nav aria-label="Calendar months" className="flex gap-2">
           <Link
-            className="btn"
+            className={buttonStyles()}
             aria-label="Previous month"
             {...monthLink(date(-1).toISOString().slice(0, 7))}
           >
             ←
           </Link>
-          <Link className="btn" {...monthLink(current.slice(0, 7))}>
+          <Link className={buttonStyles()} {...monthLink(current.slice(0, 7))}>
             Today
           </Link>
           <Link
-            className="btn"
+            className={buttonStyles()}
             aria-label="Next month"
             {...monthLink(date(1).toISOString().slice(0, 7))}
           >
@@ -100,7 +110,7 @@ export function SessionCalendar({
         </p>
       )}
       <div className="grid gap-px border-t border-line bg-line md:grid-cols-7">
-        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => (
+        {weekdays.map((day) => (
           <div
             key={day}
             className="hidden bg-paper p-2 text-center text-xs font-semibold text-soft md:block"
@@ -126,10 +136,7 @@ export function SessionCalendar({
                 className="inline-flex min-w-6 justify-center rounded-full px-1 text-sm font-semibold leading-6 aria-[current=date]:bg-curtain aria-[current=date]:text-white"
               >
                 <span className="md:hidden">
-                  {value.toLocaleDateString(locale, {
-                    weekday: "short",
-                    timeZone: "UTC",
-                  })}
+                  {weekdays[i % 7]}
                   &nbsp;
                 </span>
                 {day}

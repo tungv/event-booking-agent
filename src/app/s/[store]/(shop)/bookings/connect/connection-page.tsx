@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import { AgentSetup } from "@/components/agent-setup";
+import { Button } from "@/components/button";
+import { linkStyles, panelStyles } from "@/components/styles";
 import { oauthResource } from "@/lib/mcp-oauth";
 import { getStoreContext, requireUser } from "@/lib/session";
 
@@ -23,7 +26,10 @@ async function Connections({ params, openai = false }: Props) {
   const manual = (process.env.MCP_TOKEN_SECRET?.length ?? 0) >= 32;
   return (
     <div className="mx-auto max-w-2xl">
-      <Link className="link text-sm" href={`/s/${slug}/bookings`}>
+      <Link
+        className={twMerge(linkStyles, "text-sm")}
+        href={`/s/${slug}/bookings`}
+      >
         ← My bookings
       </Link>
       <h1 className="mt-4 font-display text-4xl font-bold tracking-tight">
@@ -70,7 +76,7 @@ async function Connections({ params, openai = false }: Props) {
         )
       )}
       {manual && (
-        <details className="panel mt-6 p-5">
+        <details className={twMerge(panelStyles, "mt-6 p-5")}>
           <summary className="cursor-pointer font-semibold">
             Use a manual token
           </summary>
@@ -84,13 +90,11 @@ async function Connections({ params, openai = false }: Props) {
             action={`/api/mcp/${slug}/connect`}
             className="flex flex-wrap gap-3"
           >
-            <button type="submit" className="btn">
-              Get booking token
-            </button>
+            <Button type="submit">Get booking token</Button>
             {owner && (
-              <button type="submit" className="btn" name="owner" value="yes">
+              <Button type="submit" name="owner" value="yes">
                 Get owner token
-              </button>
+              </Button>
             )}
           </form>
         </details>

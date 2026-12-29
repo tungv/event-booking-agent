@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { twMerge } from "tailwind-merge";
+import { PrimaryButton } from "@/components/button";
 import { CopyEndpoint } from "@/components/copy-endpoint";
+import { linkStyles, panelStyles } from "@/components/styles";
 
 export function AgentSetup({
   openai,
@@ -27,7 +30,10 @@ export function AgentSetup({
             {[false, true].map((isOwner) => (
               <label
                 key={String(isOwner)}
-                className="panel cursor-pointer p-4 has-checked:border-curtain has-checked:ring-1 has-checked:ring-curtain"
+                className={twMerge(
+                  panelStyles,
+                  "cursor-pointer p-4 has-checked:border-curtain has-checked:ring-1 has-checked:ring-curtain",
+                )}
               >
                 <span className="flex items-center gap-2 font-semibold">
                   <input
@@ -105,7 +111,7 @@ function SetupActions({
   }
   return (
     <>
-      <section className="panel mt-6 p-5 sm:p-6">
+      <section className={twMerge(panelStyles, "mt-6 p-5 sm:p-6")}>
         <h2 className="font-display text-xl font-semibold">{app}</h2>
         <p className="mt-1 text-sm text-soft">
           {openai ? "ChatGPT on the web" : "Web, Desktop and Cowork"}
@@ -135,15 +141,15 @@ function SetupActions({
             permissions before allowing access.
           </li>
         </ol>
-        <button type="button" className="btn btn-primary" onClick={connect}>
+        <PrimaryButton type="button" onClick={connect}>
           Copy URL and open {app} ↗
-        </button>
+        </PrimaryButton>
         <output className="mt-2 block text-sm text-soft empty:hidden">
           {message}
         </output>
         {message && (
           <a
-            className="link text-sm"
+            className={twMerge(linkStyles, "text-sm")}
             href={destination}
             target="_blank"
             rel="noreferrer"
@@ -156,7 +162,7 @@ function SetupActions({
             ? "If Create is missing, check developer mode and your workspace’s app permissions."
             : "On Team or Enterprise, an administrator may need to add Doorlist first. Each person then connects their own account."}{" "}
           <a
-            className="link"
+            className={linkStyles}
             href={
               openai
                 ? "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"
@@ -170,7 +176,7 @@ function SetupActions({
         </p>
         {manual && <CopyEndpoint url={url} label="server URL" />}
       </section>
-      <details className="panel mt-4 p-5">
+      <details className={twMerge(panelStyles, "mt-4 p-5")}>
         <summary className="cursor-pointer font-semibold">{cli}</summary>
         <p className="mt-3 text-soft">
           Run this command in your terminal and follow the browser prompts. To
@@ -182,7 +188,7 @@ function SetupActions({
         </p>
         <CopyEndpoint url={command} label={`${cli} command`} command />
       </details>
-      <details className="panel mt-4 p-5">
+      <details className={twMerge(panelStyles, "mt-4 p-5")}>
         <summary className="cursor-pointer font-semibold">
           Other MCP clients
         </summary>

@@ -1,5 +1,6 @@
 "use client";
 
+import { PrimaryButton } from "@/components/button";
 import { SiteHeader } from "@/components/site-header";
 
 export default function ErrorPage({ reset }: { reset: () => void }) {
@@ -13,9 +14,9 @@ export default function ErrorPage({ reset }: { reset: () => void }) {
         <p className="mt-3 text-soft">
           Something failed on our side. Trying again usually works.
         </p>
-        <button type="button" onClick={reset} className="btn btn-primary mt-6">
+        <PrimaryButton type="button" onClick={reset} className="mt-6">
           Try again
-        </button>
+        </PrimaryButton>
       </main>
     </>
   );

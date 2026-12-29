@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import { AgentLink } from "@/components/agent-link";
 import { Blocks } from "@/components/skeleton";
 import { SeatsLeft } from "@/components/status";
+import { linkStyles, panelStyles } from "@/components/styles";
 import { countBookings } from "@/data/bookings";
 import { getAvailability, listEventsForStaff } from "@/data/events";
 import { formatSession } from "@/lib/format";
@@ -55,7 +57,7 @@ async function Overview({ params }: Pick<Props, "params">) {
           <li key={queue.view}>
             <Link
               href={`/s/${slug}/admin/bookings?view=${queue.view}`}
-              className="panel block p-5 hover:border-curtain"
+              className={twMerge(panelStyles, "block p-5 hover:border-curtain")}
             >
               <span className="block font-display text-4xl font-bold tabular-nums">
                 {queue.count}
@@ -70,14 +72,14 @@ async function Overview({ params }: Pick<Props, "params">) {
           Next sessions
         </h2>
         {sessions.length === 0 ? (
-          <p className="panel mt-4 p-6 text-soft">
+          <p className={twMerge(panelStyles, "mt-4 p-6 text-soft")}>
             Nothing is coming up.{" "}
-            <Link href={`/s/${slug}/admin/events/new`} className="link">
+            <Link href={`/s/${slug}/admin/events/new`} className={linkStyles}>
               Create an event
             </Link>
           </p>
         ) : (
-          <ul className="panel mt-4 divide-y divide-line">
+          <ul className={twMerge(panelStyles, "mt-4 divide-y divide-line")}>
             {sessions.slice(0, 8).map((session) => (
               <li
                 key={session.sessionId}

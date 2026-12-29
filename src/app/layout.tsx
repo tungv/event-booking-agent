@@ -11,8 +11,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={fontVariables}>
-      <body>
+    <html
+      lang="en"
+      className={`${fontVariables} has-[[data-landing]]:scroll-pt-32 scrolling:min-[761px]:has-[[data-landing]]:scroll-pt-18`}
+    >
+      <body className="[--assistant-width:clamp(23rem,32vw,30rem)] lg:has-[[data-assistant][data-open]]:mr-(--assistant-width)">
         <ClerkProvider
           signInUrl="/sign-in"
           signUpUrl="/sign-up"

@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import { AgentLink } from "@/components/agent-link";
 import { Blocks } from "@/components/skeleton";
 import { BookingBadges } from "@/components/status";
+import { linkStyles, panelStyles } from "@/components/styles";
 import { type Booking, listMyBookings } from "@/data/bookings";
 import { getBookingPayment } from "@/data/payments";
 import type { PublicStore } from "@/data/stores";
@@ -41,9 +43,9 @@ async function Bookings({ params }: Pick<Props, "params">) {
   const { bookings, payments } = await readBookings(tenant);
   if (bookings.length === 0) {
     return (
-      <p className="panel p-6 text-soft">
+      <p className={twMerge(panelStyles, "p-6 text-soft")}>
         You haven’t booked anything at {store.name} yet.{" "}
-        <Link href={`/s/${slug}`} className="link">
+        <Link href={`/s/${slug}`} className={linkStyles}>
           See what’s on
         </Link>
       </p>
@@ -57,7 +59,10 @@ async function Bookings({ params }: Pick<Props, "params">) {
         return (
           <li
             key={booking.id}
-            className="panel relative flex flex-wrap items-start gap-x-6 gap-y-3 p-5 hover:border-curtain"
+            className={twMerge(
+              panelStyles,
+              "relative flex flex-wrap items-start gap-x-6 gap-y-3 p-5 hover:border-curtain",
+            )}
           >
             <div className="min-w-0 flex-1 basis-72">
               <h2 className="font-display text-xl font-semibold">

@@ -13,7 +13,9 @@ import {
   DialogTrigger,
 } from "@ui-sdk/react/dialog";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import { AdminTabs } from "@/components/admin-tabs";
+import { buttonStyles } from "@/components/button";
 import { ConfirmForm } from "@/components/confirm-form";
 import {
   ActionForm,
@@ -24,6 +26,7 @@ import {
 import { Blocks } from "@/components/skeleton";
 import { StaffGrid } from "@/components/staff-grid";
 import { StaffListBoundary } from "@/components/staff-list-boundary";
+import { panelStyles } from "@/components/styles";
 import { listHosts } from "@/data/hosts";
 import { requireStaff } from "@/lib/session";
 import { staffListView } from "@/lib/staff-list";
@@ -136,7 +139,7 @@ async function Hosts({ params, searchParams }: Props) {
                         <DialogTitle className="text-lg font-semibold">
                           Edit {host.name}
                         </DialogTitle>
-                        <DialogClose className="btn btn-small">
+                        <DialogClose className={buttonStyles({ small: true })}>
                           Close
                         </DialogClose>
                       </div>
@@ -147,7 +150,9 @@ async function Hosts({ params, searchParams }: Props) {
                         >
                           <HostFields host={host} />
                           <SubmitButton
-                            className="btn btn-small justify-self-start"
+                            variant="default"
+                            small
+                            className="justify-self-start"
                             pending="Saving…"
                           >
                             Save host
@@ -185,7 +190,10 @@ async function Hosts({ params, searchParams }: Props) {
         "Add a host": (
           <ActionForm
             action={createHostAction.bind(null, slug)}
-            className="panel grid content-start gap-4 self-start p-5"
+            className={twMerge(
+              panelStyles,
+              "grid content-start gap-4 self-start p-5",
+            )}
           >
             <h2 className="font-display text-lg font-semibold">Add a host</h2>
             <HostFields />

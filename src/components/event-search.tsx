@@ -1,5 +1,8 @@
 import Form from "next/form";
 import type { ReactNode } from "react";
+import { twMerge } from "tailwind-merge";
+import { PrimaryButton } from "@/components/button";
+import { fieldStyles } from "@/components/styles";
 
 /** Searches the events of all stores. Works without JavaScript too. */
 export function EventSearch({
@@ -11,7 +14,7 @@ export function EventSearch({
   children?: ReactNode;
 }) {
   return (
-    <Form action="/explore" role="search" className="flex max-w-xl gap-2">
+    <Form action="/explore" role="search" className="flex gap-2">
       <input
         // The address can change without this, so it has to start over.
         key={query}
@@ -21,12 +24,12 @@ export function EventSearch({
         aria-label="Search events"
         placeholder="Pottery, dinner, a host’s name…"
         maxLength={200}
-        className="field"
+        className={twMerge(fieldStyles, "rounded-3xl px-5")}
       />
       {children}
-      <button type="submit" className="btn btn-primary h-auto">
+      <PrimaryButton type="submit" className="h-auto rounded-3xl px-5">
         Search
-      </button>
+      </PrimaryButton>
     </Form>
   );
 }

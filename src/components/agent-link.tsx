@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { buttonStyles } from "@/components/button";
 import { Icon } from "@/components/icon";
 import { getStoreContext } from "@/lib/session";
 
@@ -14,7 +15,7 @@ export async function AgentLink({
     return null;
   return (
     <Link
-      className="btn btn-small"
+      className={buttonStyles({ small: true })}
       href={`/s/${store}/bookings/connect${admin ? "#owner" : ""}`}
     >
       <Icon name="agent" className="size-4" />

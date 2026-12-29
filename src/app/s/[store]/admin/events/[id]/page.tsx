@@ -2,7 +2,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import { AdminTabs } from "@/components/admin-tabs";
+import { Button } from "@/components/button";
 import { ConfirmForm } from "@/components/confirm-form";
 import { EventFields } from "@/components/event-fields";
 import {
@@ -13,9 +15,11 @@ import {
   TextArea,
 } from "@/components/form";
 import { MediaInput } from "@/components/media-input";
+import { Select } from "@/components/select";
 import { SessionFields } from "@/components/session-fields";
 import { Blocks } from "@/components/skeleton";
 import { EventBadge } from "@/components/status";
+import { fieldStyles, linkStyles, panelStyles } from "@/components/styles";
 import { getEventForStaff } from "@/data/events";
 import { listHosts } from "@/data/hosts";
 import {
@@ -79,7 +83,7 @@ async function EditEvent({ params, searchParams }: Props) {
         {event.status !== "draft" && (
           <Link
             href={`/s/${slug}/events/${event.slug}`}
-            className="link ml-auto text-sm"
+            className={twMerge(linkStyles, "ml-auto text-sm")}
           >
             View public page
           </Link>
@@ -89,7 +93,7 @@ async function EditEvent({ params, searchParams }: Props) {
       {connection?.status === "active" &&
         event.status === "published" &&
         !event.shopifyVariantId && (
-          <p role="alert" className="panel p-5 font-medium">
+          <p role="alert" className={twMerge(panelStyles, "p-5 font-medium")}>
             This event is published but not sold in Shopify, so there’s no
             checkout.{" "}
             {event.priceMinor > 0
@@ -107,7 +111,7 @@ async function EditEvent({ params, searchParams }: Props) {
               <h2 id="details" className="font-display text-xl font-semibold">
                 Details
               </h2>
-              <div className="panel mt-4 p-6">
+              <div className={twMerge(panelStyles, "mt-4 p-6")}>
                 {cancelled ? (
                   <p className="text-soft">
                     This event is cancelled, so it can’t be edited any more.
@@ -215,7 +219,7 @@ async function ShopifyProduct({
       <h2 id="shopify" className="font-display text-xl font-semibold">
         Shopify product
       </h2>
-      <div className="panel mt-4 grid gap-4 p-4">
+      <div className={twMerge(panelStyles, "mt-4 grid gap-4 p-4")}>
         {!active && (
           <p>
             The connection to Shopify is lost. An owner has to connect it again.
@@ -240,7 +244,7 @@ async function ShopifyProduct({
             {!active && <p>This event is linked to a product.</p>}
             <ActionForm action={action}>
               <input type="hidden" name="variantId" value="" />
-              <SubmitButton className="btn btn-small" pending="Unlinking…">
+              <SubmitButton variant="default" small pending="Unlinking…">
                 Unlink
               </SubmitButton>
             </ActionForm>
@@ -263,24 +267,27 @@ async function ShopifyProduct({
                   key={query}
                   name="q"
                   type="search"
-                  className="field"
+                  className={fieldStyles}
                   defaultValue={query}
                 />
               </label>
-              <button type="submit" className="btn btn-small">
+              <Button type="submit" small>
                 Search
-              </button>
+              </Button>
             </form>
             {shop.variants.length === 0 ? (
               <p className="text-soft">No product variants match.</p>
             ) : (
               <ActionForm action={action} className="grid gap-3">
-                <label className="grid gap-1.5 text-sm font-medium">
+                <label
+                  htmlFor="product-variant"
+                  className="grid gap-1.5 text-sm font-medium"
+                >
                   Product variant
-                  <select
+                  <Select
+                    id="product-variant"
                     key={`${shopifyVariantId} ${query}`}
                     name="variantId"
-                    className="field"
                     defaultValue={shopifyVariantId ?? undefined}
                   >
                     {shop.variants.map((variant) => (
@@ -289,7 +296,7 @@ async function ShopifyProduct({
                         {formatMoney(variant.priceMinor, variant.currency)}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 {shop.variants.length >= 50 && (
                   <p className="text-[0.8125rem] text-soft">
@@ -297,7 +304,9 @@ async function ShopifyProduct({
                   </p>
                 )}
                 <SubmitButton
-                  className="btn btn-small justify-self-start"
+                  variant="default"
+                  small
+                  className="justify-self-start"
                   pending="Linking…"
                 >
                   Link
@@ -367,7 +376,10 @@ function Sessions({
       <li
         key={session.id}
         id={`session-${session.id}`}
-        className="panel scroll-mt-20 target:ring-2 target:ring-curtain"
+        className={twMerge(
+          panelStyles,
+          "scroll-mt-20 target:ring-2 target:ring-curtain",
+        )}
       >
         <details>
           <summary className="flex flex-wrap items-baseline gap-x-4 px-4 py-3">
@@ -416,7 +428,9 @@ function Sessions({
                   </p>
                 )}
                 <SubmitButton
-                  className="btn btn-small justify-self-start"
+                  variant="default"
+                  small
+                  className="justify-self-start"
                   pending="Saving…"
                 >
                   Save session
@@ -493,7 +507,7 @@ function Sessions({
         </details>
       )}
       {!locked && (
-        <details className="panel mt-3 p-4">
+        <details className={twMerge(panelStyles, "mt-3 p-4")}>
           <summary className="cursor-pointer font-semibold">
             Add appointment slots
           </summary>
@@ -508,7 +522,7 @@ function Sessions({
             <label>
               First start ({store.timezone})
               <input
-                className="field"
+                className={fieldStyles}
                 name="startsAt"
                 type="datetime-local"
                 required
@@ -519,7 +533,7 @@ function Sessions({
               <label>
                 Minutes per slot
                 <input
-                  className="field"
+                  className={fieldStyles}
                   type="number"
                   name="duration"
                   min="5"
@@ -532,7 +546,7 @@ function Sessions({
               <label>
                 Slots (1–48)
                 <input
-                  className="field"
+                  className={fieldStyles}
                   type="number"
                   name="slots"
                   min="1"
@@ -544,7 +558,9 @@ function Sessions({
               </label>
             </div>
             <SubmitButton
-              className="btn btn-small justify-self-start"
+              variant="default"
+              small
+              className="justify-self-start"
               pending="Adding…"
             >
               Add slots
@@ -555,7 +571,7 @@ function Sessions({
       {!locked && (
         <ActionForm
           action={addSessionAction.bind(null, store.slug, event.id)}
-          className="panel mt-3 grid gap-4 p-4"
+          className={twMerge(panelStyles, "mt-3 grid gap-4 p-4")}
         >
           <h3 className="font-semibold">Add a session</h3>
           {/* Starts over, empty, after each session. */}
@@ -566,7 +582,9 @@ function Sessions({
             repeats
           />
           <SubmitButton
-            className="btn btn-small justify-self-start"
+            variant="default"
+            small
+            className="justify-self-start"
             pending="Adding…"
           >
             Add session
@@ -598,7 +616,7 @@ function Media({ event, slug }: { event: StaffEvent; slug: string }) {
               </div>
               <ActionForm action={deleteMediaAction.bind(null, slug, image.id)}>
                 <SubmitButton
-                  className="link text-[0.8125rem]"
+                  className={twMerge(linkStyles, "text-[0.8125rem]")}
                   pending="Removing…"
                 >
                   {`Remove image ${index + 1}`}
@@ -615,7 +633,9 @@ function Media({ event, slug }: { event: StaffEvent; slug: string }) {
         {/* Starts over, empty, after each upload. */}
         <MediaInput key={event.media.length} />
         <SubmitButton
-          className="btn btn-small justify-self-start"
+          variant="default"
+          small
+          className="justify-self-start"
           pending="Uploading…"
         >
           Upload

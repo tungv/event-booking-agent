@@ -3,11 +3,14 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
+import { buttonStyles } from "@/components/button";
 import { ActionForm, SubmitButton, TextArea } from "@/components/form";
 import { seatPrice } from "@/components/price";
 import { SeatsInput } from "@/components/seats-input";
 import { SessionPicker } from "@/components/session-picker";
 import { Lines } from "@/components/skeleton";
+import { panelStyles } from "@/components/styles";
 import {
   getPublicEvent,
   listPublishedEvents,
@@ -132,7 +135,7 @@ async function EventDetails({ params }: Pick<Props, "params">) {
       </div>
 
       <aside className="lg:sticky lg:top-6 lg:self-start" aria-label="Booking">
-        <div className="panel grid gap-5 p-5">
+        <div className={twMerge(panelStyles, "grid gap-5 p-5")}>
           <div>
             <p className="font-display text-2xl font-semibold">
               {price.text}
@@ -212,7 +215,7 @@ async function BookingForm({
       ) : (
         <Link
           href={`/sign-in?redirect_url=${encodeURIComponent(path)}`}
-          className="btn btn-primary"
+          className={buttonStyles({ variant: "primary" })}
         >
           Sign in to book
         </Link>

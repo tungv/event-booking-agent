@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import {
   ActionForm,
   SelectField,
@@ -8,6 +9,7 @@ import {
 } from "@/components/form";
 import { SiteHeader } from "@/components/site-header";
 import { Lines } from "@/components/skeleton";
+import { panelStyles } from "@/components/styles";
 import { TimeZoneField } from "@/components/time-zone-field";
 import { requireUser } from "@/lib/session";
 import { currencies } from "@/lib/validation";
@@ -27,7 +29,7 @@ export default function NewStorePage() {
           You’ll be its owner. Events, bookings and accounts stay separate from
           every other store’s.
         </p>
-        <div className="panel mt-8 p-6">
+        <div className={twMerge(panelStyles, "mt-8 p-6")}>
           <Suspense fallback={<Lines count={6} />}>
             <NewStoreForm />
           </Suspense>

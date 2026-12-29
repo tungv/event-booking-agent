@@ -11,16 +11,20 @@ import {
   GridListSort,
   type GridListSortState,
 } from "@tungv/ui-sdk-grid-list";
-
 import { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   type ReactNode,
   useEffect,
+  useId,
   useOptimistic,
   useRef,
   useTransition,
 } from "react";
+import { twJoin, twMerge } from "tailwind-merge";
+import { Button } from "@/components/button";
+import { Select } from "@/components/select";
+import { fieldStyles, panelStyles } from "@/components/styles";
 import {
   defaultPageSize,
   pageOffset,
@@ -49,10 +53,7 @@ function Updating() {
 export function QueueCount({ count }: { count: number }) {
   const { pending } = useLinkStatus();
   return (
-    <span
-      aria-busy={pending}
-      className="queue-count relative tabular-nums opacity-75"
-    >
+    <span aria-busy={pending} className="relative tabular-nums opacity-75">
       <span className={pending ? "invisible" : undefined}>{count}</span>
       {pending && (
         <span className="absolute inset-0 grid place-items-center">
@@ -93,6 +94,7 @@ export function StaffGrid({
   openRow?: boolean;
   empty?: string;
 }) {
+  const pageSizeId = useId();
   const path = usePathname();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -172,13 +174,13 @@ export function StaffGrid({
           defaultValue={view.q}
           aria-label={placeholder}
           placeholder={placeholder}
-          className="field h-10 min-w-0 basis-full @lg:flex-1"
+          className={twMerge(fieldStyles, "h-10 min-w-0 basis-full @lg:flex-1")}
         />
         {filters && (
-          <select
+          <Select
             key={`filter-${view.filter}`}
             name={filterKey}
-            className="field h-10 w-auto"
+            className="h-10 w-auto"
             aria-label={filters[""]}
             defaultValue={view.filter}
             onChange={(event) => event.currentTarget.form?.requestSubmit()}
@@ -188,11 +190,9 @@ export function StaffGrid({
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         )}
-        <button type="submit" className="btn">
-          Search
-        </button>
+        <Button type="submit">Search</Button>
         {(view.q || view.filter) && (
           <button
             type="button"
@@ -218,10 +218,11 @@ export function StaffGrid({
             summary
           )}
         </span>
-        <label className="flex items-center gap-1">
+        <label htmlFor={pageSizeId} className="flex items-center gap-1">
           Per page
-          <select
-            className="field w-auto py-1 pl-2 pr-1 text-sm"
+          <Select
+            id={pageSizeId}
+            className="w-auto py-1 pl-2 pr-1 text-sm"
             value={view.size}
             onChange={(event) =>
               navigate(
@@ -238,7 +239,7 @@ export function StaffGrid({
                 {size}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         {created && (
           <button
@@ -269,28 +270,29 @@ export function StaffGrid({
         )}
       </div>
       {pending && count === 0 ? (
-        <div className="panel px-4 py-10 text-center text-soft">
+        <div
+          className={twMerge(panelStyles, "px-4 py-10 text-center text-soft")}
+        >
           Loading {noun}s…
         </div>
       ) : count === 0 && view.page > 1 ? (
-        <div className="panel px-4 py-10 text-center">
+        <div className={twMerge(panelStyles, "px-4 py-10 text-center")}>
           <p className="text-soft">This page has no more results.</p>
-          <button
-            type="button"
-            className="btn mt-3"
-            onClick={() => navigate(sort)}
-          >
+          <Button type="button" className="mt-3" onClick={() => navigate(sort)}>
             Go to first page
-          </button>
+          </Button>
         </div>
       ) : count === 0 ? (
-        <p className="panel px-4 py-10 text-center text-soft">
+        <p className={twMerge(panelStyles, "px-4 py-10 text-center text-soft")}>
           {view.q || view.filter ? `No ${noun}s match these filters.` : empty}
         </p>
       ) : (
         <>
           <GridList
-            className="panel overflow-hidden [--gl-accent:var(--color-curtain)] [--gl-ring:var(--color-curtain)]"
+            className={twMerge(
+              panelStyles,
+              "overflow-hidden [--gl-accent:var(--color-curtain)] [--gl-ring:var(--color-curtain)]",
+            )}
             sort={sort}
             onSortChange={(next) => {
               if (next) navigate(next);
@@ -321,7 +323,12 @@ export function StaffGrid({
               </GridListHeader>
               <GridListBody
                 aria-busy={pending}
-                className="staff-rows relative divide-y divide-line"
+                className={twJoin(
+                  "relative divide-y divide-line refreshing:before:pointer-events-none refreshing:before:absolute refreshing:before:inset-x-0",
+                  "refreshing:before:top-0 refreshing:before:h-0.5 refreshing:before:bg-curtain",
+                  "motion-safe:refreshing:before:animate-staff-progress motion-safe:refreshing:[&>[role=row]]:opacity-75",
+                  "motion-safe:refreshing:[&>[role=row]]:transition-opacity motion-safe:refreshing:[&>[role=row]]:delay-[120ms]",
+                )}
               >
                 {children}
               </GridListBody>
@@ -332,29 +339,27 @@ export function StaffGrid({
               aria-label="Pagination"
               className="mt-4 flex flex-wrap items-center justify-center gap-3 text-sm"
             >
-              <button
+              <Button
                 type="button"
-                className="btn"
                 disabled={pending || view.page === 1}
                 onClick={() =>
                   navigate(sort, view.q, view.filter, view.page - 1)
                 }
               >
                 Previous
-              </button>
+              </Button>
               <span className="tabular-nums">
                 {pending ? <Updating /> : `Page ${view.page} of ${pages}`}
               </span>
-              <button
+              <Button
                 type="button"
-                className="btn"
                 disabled={pending || view.page === pages}
                 onClick={() =>
                   navigate(sort, view.q, view.filter, view.page + 1)
                 }
               >
                 Next
-              </button>
+              </Button>
             </nav>
           )}
           {view.page === pages && (pages === 1 || !pending) && (

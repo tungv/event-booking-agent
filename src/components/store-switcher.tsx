@@ -2,6 +2,8 @@
 
 import { Menu } from "@base-ui/react/menu";
 import Link from "next/link";
+import { twMerge } from "tailwind-merge";
+import { panelStyles } from "@/components/styles";
 import { Icon } from "./icon";
 import { SidebarText, useSidebar } from "./sidebar";
 
@@ -33,7 +35,12 @@ export function StoreSwitcher({
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner align="start" sideOffset={6} className="outline-none">
-          <Menu.Popup className="panel max-h-(--available-height) w-64 origin-(--transform-origin) overflow-y-auto p-1.5 shadow-xl outline-none transition-[scale,opacity] duration-100 data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0 motion-reduce:transition-none">
+          <Menu.Popup
+            className={twMerge(
+              panelStyles,
+              "max-h-(--available-height) w-64 origin-(--transform-origin) overflow-y-auto p-1.5 shadow-xl outline-none transition-[scale,opacity] duration-100 data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0 motion-reduce:transition-none",
+            )}
+          >
             <Menu.Group>
               <Menu.GroupLabel className="px-2.5 py-1.5 text-xs font-medium text-soft">
                 Stores you work in

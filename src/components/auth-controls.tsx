@@ -4,12 +4,13 @@ import { Show, UserButton } from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense } from "react";
+import { buttonStyles } from "@/components/button";
 
 function SignInLink() {
   const pathname = usePathname();
   return (
     <Link
-      className="btn btn-small"
+      className={buttonStyles({ small: true })}
       href={`/sign-in?redirect_url=${encodeURIComponent(pathname)}`}
     >
       Sign in

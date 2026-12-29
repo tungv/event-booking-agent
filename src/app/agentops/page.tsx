@@ -1,8 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
+import { Button, buttonStyles } from "@/components/button";
+import { Select } from "@/components/select";
 import { Blocks } from "@/components/skeleton";
 import { AgentBadge, ProblemBadge, RunBadge } from "@/components/status";
+import { fieldStyles, panelStyles } from "@/components/styles";
 import {
   type ConversationSummary,
   getTraceStats,
@@ -84,12 +88,12 @@ async function AgentOps({ searchParams }: Props) {
         <label htmlFor="store" className="font-medium">
           Store
         </label>
-        <select
+        <Select
           key={store?.slug ?? ""}
           id="store"
           name="store"
           defaultValue={store?.slug ?? ""}
-          className="field max-w-xs"
+          className="max-w-xs"
         >
           <option value="">All stores</option>
           {stores.map((s) => (
@@ -97,13 +101,13 @@ async function AgentOps({ searchParams }: Props) {
               {s.name} · {s.slug}
             </option>
           ))}
-        </select>
+        </Select>
         {agent && <input type="hidden" name="agent" value={agent} />}
         <input type="hidden" name="view" value={view} />
         {q && <input type="hidden" name="q" value={q} />}
-        <button className="btn btn-small" type="submit">
+        <Button small type="submit">
           Apply
-        </button>
+        </Button>
       </form>
       {/* Above the numbers, because those are filtered too. */}
       <nav aria-label="Assistant" className="-mb-4 flex flex-wrap gap-2">
@@ -164,11 +168,11 @@ async function AgentOps({ searchParams }: Props) {
               maxLength={200}
               aria-label="Search messages, tools and errors"
               placeholder="Message, tool or error"
-              className="field h-8 w-56 py-1 text-sm"
+              className={twMerge(fieldStyles, "h-8 w-56 py-1 text-sm")}
             />
-            <button type="submit" className="btn btn-small">
+            <Button type="submit" small>
               Search
-            </button>
+            </Button>
           </form>
         </div>
         {view === "abandoned" && (
@@ -178,13 +182,13 @@ async function AgentOps({ searchParams }: Props) {
           </p>
         )}
         {conversations.length === 0 ? (
-          <p className="panel mt-5 p-6 text-soft">
+          <p className={twMerge(panelStyles, "mt-5 p-6 text-soft")}>
             {q
               ? `Nothing in the last ${listDays} days matches “${q}”.`
               : nothing[view]}
           </p>
         ) : (
-          <ul className="panel mt-5 divide-y divide-line">
+          <ul className={twMerge(panelStyles, "mt-5 divide-y divide-line")}>
             {conversations.map((conversation) => (
               <Row
                 key={conversation.id}
@@ -220,7 +224,11 @@ function FilterLink({
     <Link
       href={href}
       aria-current={current ? "page" : undefined}
-      className="btn btn-small aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-white"
+      className={buttonStyles({
+        small: true,
+        className:
+          "aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-white",
+      })}
     >
       {children}
     </Link>
@@ -247,7 +255,10 @@ function Numbers({ stats }: { stats: TraceStats }) {
         {numbers.map(({ value, label }) => (
           <div
             key={label}
-            className="panel flex flex-col-reverse p-5 sm:col-span-2 sm:nth-[n+4]:col-span-3"
+            className={twMerge(
+              panelStyles,
+              "flex flex-col-reverse p-5 sm:col-span-2 sm:nth-[n+4]:col-span-3",
+            )}
           >
             <dt className="mt-1 text-soft">{label}</dt>
             <dd className="font-display text-4xl font-bold">{value}</dd>
@@ -323,7 +334,7 @@ function Tools({ tools }: Pick<TraceStats, "tools">) {
         In the last {statsDays} days. “Refused” is a rule doing its job, like no
         seats left. “Failed” is a fault to look into.
       </p>
-      <div className="panel mt-4 overflow-x-auto">
+      <div className={twMerge(panelStyles, "mt-4 overflow-x-auto")}>
         <table className="w-full text-sm">
           <thead className="text-left text-soft">
             <tr className="border-b border-line [&>th]:px-5 [&>th]:py-3 [&>th]:font-medium">

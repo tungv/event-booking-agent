@@ -16,7 +16,7 @@ export async function SeatPrice({
   return (await seatPrice(store, event)).text;
 }
 
-/** An event among those of other stores. Goes in an element with `ticket-slot`. */
+/** An event among those of other stores. */
 export function EventCard({
   event,
   store,
@@ -33,8 +33,8 @@ export function EventCard({
 }) {
   const [cover] = event.media;
   return (
-    <article className="ticket event-card group relative">
-      <div className="ticket-body overflow-hidden">
+    <article className="group relative row-span-full grid grid-cols-1 grid-rows-subgrid drop-shadow-[0_1px_1px_rgb(24_26_33/0.1)]">
+      <div className="row-span-5 grid grid-rows-subgrid overflow-hidden rounded-xl bg-card [mask:var(--stacked-body)]">
         <div className="relative aspect-3/2 bg-curtain-wash">
           {cover && (
             <Image
@@ -47,7 +47,7 @@ export function EventCard({
             />
           )}
         </div>
-        <div className="event-details p-4 pb-5">
+        <div className="row-span-4 grid grid-rows-subgrid p-4 pb-5">
           <p className="text-sm">
             {/* Above the link that covers the whole card. */}
             <Link
@@ -76,12 +76,12 @@ export function EventCard({
           </p>
         </div>
       </div>
-      <div className="ticket-stub flex items-center p-4">
+      <div className="relative flex items-start rounded-xl bg-card p-4 [mask:var(--stacked-stub)] before:absolute before:inset-x-3.5 before:top-0 before:border-t-2 before:border-dashed before:border-line">
         <NextSession event={event} store={store} until={until} />
       </div>
     </article>
   );
 }
 
-/** A grid for them. Each of its items needs the class `ticket-slot`. */
-export const cardGrid = "event-grid grid gap-5 sm:grid-cols-2 lg:grid-cols-3";
+/** Share cover, store, title, summary, price and stub rows. */
+export const cardGrid = "grid gap-5 sm:grid-cols-2 lg:grid-cols-3";

@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
+import { buttonStyles } from "@/components/button";
 import { Blocks } from "@/components/skeleton";
 import { StaffListBoundary } from "@/components/staff-list-boundary";
+import { panelStyles } from "@/components/styles";
 
 import { listEventsForStaff, listStaffEventRows } from "@/data/events";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -49,7 +52,7 @@ async function Events({ params, searchParams }: Props) {
         </h1>
         <div className="flex flex-wrap gap-2">
           <Link
-            className="btn"
+            className={buttonStyles()}
             href={
               calendar
                 ? `/s/${slug}/admin/events`
@@ -60,7 +63,7 @@ async function Events({ params, searchParams }: Props) {
           </Link>
           <Link
             href={`/s/${slug}/admin/events/new`}
-            className="btn btn-primary"
+            className={buttonStyles({ variant: "primary" })}
           >
             New event
           </Link>
@@ -100,7 +103,7 @@ async function Events({ params, searchParams }: Props) {
           current={current}
         />
       ) : view.page === 1 && !rows.length && !view.q && !view.filter ? (
-        <p className="panel mt-6 p-6 text-soft">
+        <p className={twMerge(panelStyles, "mt-6 p-6 text-soft")}>
           Your first event starts as a draft, so nobody sees it until you
           publish.
         </p>

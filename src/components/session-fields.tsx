@@ -16,6 +16,8 @@ import {
 } from "@ui-sdk/react/segmented-control";
 import { TimeInput } from "@ui-sdk/react/time-input";
 import { use, useState } from "react";
+import { twMerge } from "tailwind-merge";
+import { fieldStyles } from "@/components/styles";
 import { formatDate, formatTime, locale } from "@/lib/format";
 import { fromLocalInput } from "@/lib/time";
 import { CalendarMonth } from "./calendar-month";
@@ -93,7 +95,7 @@ export function SessionFields({
             >
               <DatePickerInput
                 placeholder="dd/mm/yyyy"
-                className="field h-auto"
+                className={twMerge(fieldStyles, "h-auto")}
               />
               <DatePickerTrigger />
               <DatePickerContent className="w-76">
@@ -108,7 +110,7 @@ export function SessionFields({
               onValueChange={setTime}
               locale={locale}
               required={!optional || date !== null}
-              className="field h-auto"
+              className={twMerge(fieldStyles, "h-auto")}
             />
           </Field>
         </div>
@@ -140,7 +142,9 @@ export function SessionFields({
               locale={locale}
               required
             >
-              <NumberInputControl className="field h-auto w-24 text-start" />
+              <NumberInputControl
+                className={twMerge(fieldStyles, "h-auto w-24 text-start")}
+              />
             </NumberInput>
             <SegmentedControl
               aria-label="Usual durations"

@@ -1,4 +1,6 @@
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
+import { skeletonStyles } from "@/components/styles";
 import type { PublicEvent } from "@/data/events";
 import type { PublicStore } from "@/data/stores";
 import { dateParts, formatTime } from "@/lib/format";
@@ -26,8 +28,8 @@ export function NextSession(props: Props) {
 function Fallback() {
   return (
     <div aria-hidden className="grid gap-2">
-      <div className="skeleton h-9 w-20" />
-      <div className="skeleton h-4 w-24" />
+      <div className={twMerge(skeletonStyles, "h-9 w-20")} />
+      <div className={twMerge(skeletonStyles, "h-4 w-24")} />
     </div>
   );
 }

@@ -1,8 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
+import { buttonStyles } from "@/components/button";
 import { NavLink } from "@/components/nav-link";
 import { SiteHeader } from "@/components/site-header";
+import { skeletonStyles } from "@/components/styles";
 import { SupportChat } from "@/components/support-chat";
 import { getStoreBySlug } from "@/data/stores";
 import { getStoreContext } from "@/lib/session";
@@ -15,7 +18,9 @@ export default function ShopLayout({ children, params }: Props) {
       <SiteHeader>
         <div className="border-t border-line">
           <div className="mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-8 px-4 sm:px-6">
-            <Suspense fallback={<div className="skeleton h-6 w-40" />}>
+            <Suspense
+              fallback={<div className={twMerge(skeletonStyles, "h-6 w-40")} />}
+            >
               <StoreBar params={params} />
             </Suspense>
           </div>
@@ -69,7 +74,7 @@ async function BackOfficeLink({ slug }: { slug: string }) {
   const { membership } = await getStoreContext(slug);
   if (!membership || membership.role === "customer") return null;
   return (
-    <Link href={`/s/${slug}/admin`} className="btn btn-small">
+    <Link href={`/s/${slug}/admin`} className={buttonStyles({ small: true })}>
       Back office
     </Link>
   );

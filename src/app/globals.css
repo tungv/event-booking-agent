@@ -1,5 +1,6 @@
 @import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
+@import "@tungv/ui-sdk-grid-list/styles.css";
 @import "@ui-sdk/core/web.css" layer(components);
 
 @theme {
@@ -363,4 +364,38 @@ body {
 
 .chat-action {
   @apply inline-flex items-center gap-2 rounded-xl border-0 bg-transparent px-3 py-2 text-sm font-medium text-soft shadow-none transition-colors hover:bg-paper hover:text-ink disabled:opacity-50;
+}
+
+/* Keep the current page readable while the server prepares its replacement. */
+.staff-rows[aria-busy="true"],
+.booking-queues:has(.queue-count[aria-busy="true"]) + div .staff-rows {
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 2px;
+    background: var(--color-curtain);
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    &::before {
+      animation: staff-progress 1.2s ease-in-out 120ms infinite both;
+    }
+    & > [role="row"] {
+      opacity: 0.75;
+      transition: opacity 150ms 120ms;
+    }
+  }
+}
+
+@keyframes staff-progress {
+  from {
+    transform: translateX(-70%) scaleX(0.35);
+  }
+  50% {
+    transform: translateX(0) scaleX(0.6);
+  }
+  to {
+    transform: translateX(70%) scaleX(0.35);
+  }
 }

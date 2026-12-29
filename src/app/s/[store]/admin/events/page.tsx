@@ -1,32 +1,46 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { Blocks } from "@/components/skeleton";
-import { EventBadge } from "@/components/status";
-import { listEventsForStaff } from "@/data/events";
+import { StaffListBoundary } from "@/components/staff-list-boundary";
+
+import { listEventsForStaff, listStaffEventRows } from "@/data/events";
 import { formatDate, formatMoney } from "@/lib/format";
 import { requireStaff } from "@/lib/session";
 
+import { staffListView } from "@/lib/staff-list";
 import { today, toLocalInput } from "@/lib/time";
+import { EventGrid } from "./event-grid";
 import { SessionCalendar } from "./session-calendar";
 
 type Props = PageProps<"/s/[store]/admin/events">;
 
 export default function EventsAdminPage({ params, searchParams }: Props) {
   return (
-    <Suspense fallback={<Blocks count={4} height="h-20" />}>
-      <Events params={params} searchParams={searchParams} />
-    </Suspense>
+    <StaffListBoundary name="events">
+      <Suspense fallback={<Blocks count={4} height="h-20" />}>
+        <Events params={params} searchParams={searchParams} />
+      </Suspense>
+    </StaffListBoundary>
   );
 }
 
 async function Events({ params, searchParams }: Props) {
   const { store: slug } = await params;
   const { store, tenant } = await requireStaff(slug);
-  const events = await listEventsForStaff(tenant);
-  const { month } = await searchParams;
+  const query = await searchParams;
+  const { month } = query;
   const current = today(store.timezone);
   const calendar =
     typeof month === "string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month);
+  const view = staffListView(
+    query,
+    ["created", "title", "booked", "status"],
+    ["published", "draft", "cancelled"],
+    "status",
+    "descending",
+  );
+  const events = calendar ? await listEventsForStaff(tenant) : null;
+  const rows = calendar ? [] : await listStaffEventRows(tenant, view);
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -52,7 +66,7 @@ async function Events({ params, searchParams }: Props) {
           </Link>
         </div>
       </div>
-      {calendar ? (
+      {calendar && events ? (
         <SessionCalendar
           entries={events
             .flatMap(({ id, title, status, sessions }) =>
@@ -85,52 +99,26 @@ async function Events({ params, searchParams }: Props) {
           month={month}
           current={current}
         />
-      ) : events.length === 0 ? (
+      ) : view.page === 1 && !rows.length && !view.q && !view.filter ? (
         <p className="panel mt-6 p-6 text-soft">
           Your first event starts as a draft, so nobody sees it until you
           publish.
         </p>
       ) : (
-        <ul className="panel mt-6 divide-y divide-line">
-          {events.map((event) => {
-            const scheduled = event.sessions.filter(
-              (session) => session.status === "scheduled",
-            );
-            const taken = scheduled.reduce((sum, s) => sum + s.seatsTaken, 0);
-            const capacity = scheduled.reduce((sum, s) => sum + s.capacity, 0);
-            return (
-              <li
-                key={event.id}
-                className="relative flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-4 hover:bg-paper"
-              >
-                <div className="min-w-0 flex-1 basis-64">
-                  <h2 className="font-semibold">
-                    <Link
-                      href={`/s/${slug}/admin/events/${event.id}`}
-                      className="after:absolute after:inset-0"
-                    >
-                      {event.title}
-                    </Link>
-                  </h2>
-                  <p className="text-sm text-soft">
-                    {event.shopifyVariantId
-                      ? "Sold in Shopify"
-                      : formatMoney(event.priceMinor, store.currency)}
-                    {event.hosts.length > 0 &&
-                      ` · with ${event.hosts.map((h) => h.host.name).join(", ")}`}
-                    {` · created ${formatDate(event.createdAt, store.timezone)}`}
-                  </p>
-                </div>
-                <p className="text-sm tabular-nums">
-                  {scheduled.length === 0
-                    ? "No sessions"
-                    : `${taken} of ${capacity} seats booked`}
-                </p>
-                <EventBadge status={event.status} />
-              </li>
-            );
-          })}
-        </ul>
+        <EventGrid
+          count={rows[0]?.matchCount ?? 0}
+          slug={slug}
+          view={view}
+          events={rows.map(
+            ({ priceMinor, shopifyVariantId, createdAt, ...row }) => ({
+              ...row,
+              price: shopifyVariantId
+                ? "Sold in Shopify"
+                : formatMoney(priceMinor, store.currency),
+              created: formatDate(createdAt, store.timezone),
+            }),
+          )}
+        />
       )}
     </>
   );

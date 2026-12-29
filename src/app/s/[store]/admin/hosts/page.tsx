@@ -1,3 +1,17 @@
+import {
+  GridListAction,
+  GridListCell,
+  GridListRow,
+  GridListRowHeader,
+} from "@tungv/ui-sdk-grid-list";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from "@ui-sdk/react/dialog";
 import { Suspense } from "react";
 import { AdminTabs } from "@/components/admin-tabs";
 import { ConfirmForm } from "@/components/confirm-form";
@@ -8,8 +22,11 @@ import {
   TextField,
 } from "@/components/form";
 import { Blocks } from "@/components/skeleton";
+import { StaffGrid } from "@/components/staff-grid";
+import { StaffListBoundary } from "@/components/staff-list-boundary";
 import { listHosts } from "@/data/hosts";
 import { requireStaff } from "@/lib/session";
+import { staffListView } from "@/lib/staff-list";
 import {
   createHostAction,
   deleteHostAction,
@@ -18,7 +35,7 @@ import {
 
 type Props = PageProps<"/s/[store]/admin/hosts">;
 
-export default function HostsPage({ params }: Props) {
+export default function HostsPage(props: Props) {
   return (
     <>
       <h1 className="font-display text-3xl font-bold tracking-tight">Hosts</h1>
@@ -26,9 +43,11 @@ export default function HostsPage({ params }: Props) {
         The people who run your events. Assign them on each event’s page.
       </p>
       <div className="mt-6">
-        <Suspense fallback={<Blocks count={3} height="h-16" />}>
-          <Hosts params={params} />
-        </Suspense>
+        <StaffListBoundary name="hosts">
+          <Suspense fallback={<Blocks count={3} height="h-16" />}>
+            <Hosts {...props} />
+          </Suspense>
+        </StaffListBoundary>
       </div>
     </>
   );
@@ -67,66 +86,101 @@ function HostFields({
   );
 }
 
-async function Hosts({ params }: Pick<Props, "params">) {
+async function Hosts({ params, searchParams }: Props) {
   const { store: slug } = await params;
   const { tenant } = await requireStaff(slug);
-  const hosts = await listHosts(tenant);
+  const view = staffListView(
+    await searchParams,
+    ["name", "title", "events"],
+    ["assigned", "unassigned"],
+    "assignment",
+  );
+  const hosts = await listHosts(tenant, view);
   return (
     <AdminTabs
       label="Hosts"
       panels={{
         Hosts: (
-          <ul className="grid content-start gap-3">
-            {hosts.length === 0 && (
-              <li className="panel p-6 text-soft">
-                Nobody yet. Add your first host.
-              </li>
-            )}
+          <StaffGrid
+            view={view}
+            count={hosts[0]?.matchCount ?? 0}
+            noun="host"
+            placeholder="Search names or titles"
+            filterKey="assignment"
+            filters={{
+              "": "All hosts",
+              assigned: "Assigned",
+              unassigned: "Unassigned",
+            }}
+            columns={{ name: "Host", title: "Title", events: "Events" }}
+            layout="grid-cols-[minmax(0,1fr)_minmax(4rem,1fr)_auto]"
+            empty="Nobody yet. Add your first host."
+          >
             {hosts.map((host) => (
-              <li key={host.id} className="panel">
-                <details>
-                  <summary className="flex flex-wrap items-baseline gap-x-3 px-5 py-4">
-                    <span className="font-medium">{host.name}</span>
-                    <span className="mr-auto text-sm text-soft">
-                      {host.title}
-                    </span>
-                    <span className="text-sm text-soft">
-                      {host.events} {host.events === 1 ? "event" : "events"}
-                    </span>
-                  </summary>
-                  <div className="grid gap-4 border-t border-line p-5">
-                    <ActionForm
-                      action={updateHostAction.bind(null, slug, host.id)}
-                      className="grid gap-4"
+              <GridListRow
+                key={host.id}
+                value={host.id}
+                className="scroll-my-16 gap-y-2 px-4 py-4 wrap-anywhere"
+              >
+                <GridListRowHeader className="font-medium">
+                  <Dialog>
+                    <GridListAction
+                      render={<DialogTrigger />}
+                      className="text-left text-curtain underline underline-offset-4 after:absolute after:inset-0"
                     >
-                      <HostFields host={host} />
-                      <SubmitButton
-                        className="btn btn-small justify-self-start"
-                        pending="Saving…"
-                      >
-                        Save host
-                      </SubmitButton>
-                    </ActionForm>
-                    <div>
-                      <ConfirmForm
-                        small
-                        action={deleteHostAction.bind(null, slug, host.id)}
-                        trigger="Remove host"
-                        title={`Remove ${host.name}?`}
-                        description={
-                          host.events > 0
-                            ? `They’ll be taken off ${host.events} ${host.events === 1 ? "event" : "events"}.`
-                            : "They aren’t assigned to any event."
-                        }
-                        confirm="Remove"
-                        dismiss="Keep"
-                      />
-                    </div>
-                  </div>
-                </details>
-              </li>
+                      {host.name}
+                    </GridListAction>
+                    <DialogBackdrop />
+                    <DialogContent className="max-h-[90dvh] w-[min(34rem,94vw)] overflow-y-auto p-5">
+                      <div className="flex items-center justify-between gap-2">
+                        <DialogTitle className="text-lg font-semibold">
+                          Edit {host.name}
+                        </DialogTitle>
+                        <DialogClose className="btn btn-small">
+                          Close
+                        </DialogClose>
+                      </div>
+                      <div className="grid gap-4 border-t border-line p-5">
+                        <ActionForm
+                          action={updateHostAction.bind(null, slug, host.id)}
+                          className="grid gap-4"
+                        >
+                          <HostFields host={host} />
+                          <SubmitButton
+                            className="btn btn-small justify-self-start"
+                            pending="Saving…"
+                          >
+                            Save host
+                          </SubmitButton>
+                        </ActionForm>
+                        <div>
+                          <ConfirmForm
+                            small
+                            action={deleteHostAction.bind(null, slug, host.id)}
+                            trigger="Remove host"
+                            title={`Remove ${host.name}?`}
+                            description={
+                              host.events > 0
+                                ? `They’ll be taken off ${host.events} ${host.events === 1 ? "event" : "events"}.`
+                                : "They aren’t assigned to any event."
+                            }
+                            confirm="Remove"
+                            dismiss="Keep"
+                          />
+                        </div>
+                      </div>
+                    </DialogContent>
+                  </Dialog>
+                </GridListRowHeader>
+                <GridListCell className="text-sm text-soft">
+                  {host.title || "—"}
+                </GridListCell>
+                <GridListCell className="text-sm tabular-nums">
+                  {host.events}
+                </GridListCell>
+              </GridListRow>
             ))}
-          </ul>
+          </StaffGrid>
         ),
         "Add a host": (
           <ActionForm

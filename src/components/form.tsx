@@ -1,4 +1,5 @@
 "use client";
+import { GridListAction } from "@tungv/ui-sdk-grid-list";
 
 import { toast } from "@ui-sdk/react/toast";
 import {
@@ -176,15 +177,20 @@ export function SelectField({
 }
 
 export function CheckField({
+  grid = false,
   children,
   ...props
-}: { name: string; children: ReactNode } & Pick<
+}: { grid?: boolean; name: string; children: ReactNode } & Pick<
   ComponentProps<"input">,
   "defaultChecked"
 >) {
+  const id = useId();
+  const checkbox = (
+    <input id={id} type="checkbox" className="accent-curtain" {...props} />
+  );
   return (
-    <label className="flex items-center gap-2 text-sm">
-      <input type="checkbox" className="accent-curtain" {...props} />
+    <label htmlFor={id} className="flex items-center gap-2 text-sm">
+      {grid ? <GridListAction render={checkbox} /> : checkbox}
       <span>{children}</span>
     </label>
   );
@@ -204,12 +210,14 @@ export function FieldNote({ name }: { name: string }) {
 
 /** With `name` and `value`, tells the action which button was pressed. */
 export function SubmitButton({
+  grid = false,
   children,
   pending: pendingLabel = "Working…",
   className = "btn btn-primary",
   name,
   value,
 }: {
+  grid?: boolean;
   children: ReactNode;
   pending?: string;
   className?: string;
@@ -218,7 +226,7 @@ export function SubmitButton({
 }) {
   const { pending, data } = useFormStatus();
   const mine = pending && (!name || data?.get(name) === value);
-  return (
+  const button = (
     <button
       type="submit"
       className={className}
@@ -229,4 +237,5 @@ export function SubmitButton({
       {mine ? pendingLabel : children}
     </button>
   );
+  return grid ? <GridListAction render={button} /> : button;
 }

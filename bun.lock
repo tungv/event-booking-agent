@@ -8,6 +8,8 @@
         "@ai-sdk/react": "^4.0.214",
         "@base-ui/react": "^1.10.0",
         "@clerk/nextjs": "^7.15.3",
+        "@hugeicons/core-free-icons": "^4.5.2",
+        "@hugeicons/react": "^1.1.11",
         "@modelcontextprotocol/server": "^2.6.0",
         "@tungv/react-reducer-context": "^0.1.0",
         "@tungv/ui-sdk-grid-list": "^0.1.0",
@@ -248,6 +250,10 @@
     "@fontsource-variable/bricolage-grotesque": ["@fontsource-variable/bricolage-grotesque@5.3.2", "", {}, "sha512-Q4zdPkiFwxUc4xSvYU5fUrmBErcyiB/Il1ovE91Esz5GG/IzVHRK5GJsYmc/TINqlWnoM8UVqJkpjP7x2awYIQ=="],
 
     "@fontsource-variable/geist": ["@fontsource-variable/geist@5.3.1", "", {}, "sha512-s87HOQJ5W0CjbcUleorSPFCZHs/P8i/a3Pl/OWU6U0LAKJAY01HuwVe2JRshu0agZCQnuf8SYDZDp0RuBWN38w=="],
+
+    "@hugeicons/core-free-icons": ["@hugeicons/core-free-icons@4.5.2", "", {}, "sha512-0c7HkO43UsyVca3NNXELOdH0NA0RMe8Wflvp/RZYImwXOHbtk3+CQK0jkOAsjnicxI91fzaYDf1I7CxJxrKfLg=="],
+
+    "@hugeicons/react": ["@hugeicons/react@1.1.11", "", { "peerDependencies": { "react": ">=16.0.0" } }, "sha512-Y5Ric97LUUqLG90nGruzqRtmZqid1V2QvvCaTZ7bHRs8ahmHLBCVBPc01mhwNaGSiyuAwv33DMd9kkuKmHut3Q=="],
 
     "@img/colour": ["@img/colour@1.1.0", "", {}, "sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ=="],
 

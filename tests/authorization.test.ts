@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq, inArray, sql } from "drizzle-orm";
 import { Client } from "pg";
 import { joinStore, listAccounts, setAccountRole } from "@/data/accounts";
+import { listBookingActivity } from "@/data/booking-activity";
 import {
   cancelBooking,
   cancelBookingsFrom,
@@ -55,6 +56,7 @@ import {
   agentMessages,
   agentRuns,
   agentSteps,
+  bookingActivity,
   bookings,
   eventSeries,
   eventSessions,
@@ -788,6 +790,98 @@ test("every table has row-level security", async () => {
        and not relrowsecurity`,
   );
   expect(rows).toEqual([]);
+});
+
+test("booking history follows committed changes, is staff-only and cannot be rewritten", async () => {
+  const guest = await a.customer("activity");
+  const { first, second } = await a.newEvent("activity", 10);
+  const { id } = await createBooking(guest, guest.accountId, {
+    sessionId: first.sessionId,
+    seats: 1,
+    note: "private text",
+  });
+  const read = () => listBookingActivity(a.staff, [id]);
+  const move = { sessionId: second.sessionId, seats: 2 };
+  await changeBooking({ ...guest, rehearse: true }, id, move);
+  expect(await read()).toHaveLength(1);
+  await changeBooking({ ...guest, bookingSource: "mcp" }, id, move);
+  await updateSession(a.staff, second.sessionId, {
+    startsAt: inHours(50),
+    endsAt: inHours(52),
+    capacity: 10,
+  });
+  await resolveBooking(a.staff, id, "accept", "");
+  await resolveBooking(a.staff, id, "mark-paid", "");
+  await cancelBooking(guest, id, {
+    reason: "changed plans",
+    requestRefund: true,
+  });
+  await resolveBooking(a.staff, id, "refund", "");
+  const history = await read();
+  expect(history).toMatchObject([
+    { source: "staff", changes: { payment: "refunded" } },
+    {
+      source: "customer",
+      changes: { status: "cancelled", payment: "refund_requested" },
+    },
+    { source: "staff", changes: { payment: "paid" } },
+    { source: "staff", changes: { status: "confirmed" } },
+    {
+      source: "staff",
+      changes: {
+        previousStart: expect.any(String),
+        start: expect.any(String),
+        previousEnd: expect.any(String),
+        end: expect.any(String),
+      },
+    },
+    {
+      source: "mcp",
+      changes: {
+        previousSeats: 1,
+        seats: 2,
+        previousStart: expect.any(String),
+        start: expect.any(String),
+      },
+    },
+    {
+      source: "customer",
+      name: "activity",
+      changes: { created: true, seats: 1 },
+    },
+  ]);
+  expect(JSON.stringify(history)).not.toContain("private text");
+  expect(JSON.stringify(history)).not.toContain("changed plans");
+  for (const tenant of [guest, a.as(null), b.staff]) {
+    expect(
+      await withTenant(tenant, (tx) =>
+        tx
+          .select()
+          .from(bookingActivity)
+          .where(eq(bookingActivity.bookingId, id)),
+      ),
+    ).toEqual([]);
+  }
+  const target = eq(bookingActivity.bookingId, id);
+  await expect(
+    withTenant(a.staff, (tx) =>
+      tx.insert(bookingActivity).values({
+        bookingId: id,
+        storeId: a.storeId,
+        source: "staff",
+        changes: { created: true },
+      }),
+    ),
+  ).rejects.toThrow();
+  await expect(
+    withTenant(a.staff, (tx) =>
+      tx.update(bookingActivity).set({ source: "customer" }).where(target),
+    ),
+  ).rejects.toThrow();
+  await expect(
+    withTenant(a.staff, (tx) => tx.delete(bookingActivity).where(target)),
+  ).rejects.toThrow();
+  expect(await read()).toEqual(history);
 });
 
 describe("what customers can't do", () => {

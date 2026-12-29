@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { twMerge } from "tailwind-merge";
 import { AgentLink } from "@/components/agent-link";
+import { BookingReference } from "@/components/booking-reference";
 import { Blocks } from "@/components/skeleton";
 import { BookingBadges } from "@/components/status";
 import { linkStyles, panelStyles } from "@/components/styles";
@@ -78,7 +79,7 @@ async function Bookings({ params }: Pick<Props, "params">) {
               </p>
               <p className="mt-1 text-sm text-soft">
                 {seats(booking.seats)} · {cost(booking, store)}
-                <span className="font-mono">{booking.reference}</span>
+                <BookingReference reference={booking.reference} />
               </p>
               {payment && payment.status === "open" && (
                 <p className="mt-1 text-sm font-medium">

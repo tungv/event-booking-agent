@@ -4,6 +4,8 @@ import type { ModelMessage } from "ai";
 import { billed } from "@/agent/cost";
 import { createSupportAgent } from "@/agent/support-agent";
 import { startTrace } from "@/agent/trace";
+import { listBookingActivity } from "@/data/booking-activity";
+import { getMyBooking } from "@/data/bookings";
 import { getConversation, listConversations } from "@/data/traces";
 import { withPayments } from "@/db/client";
 import { payments, shopifyConnections } from "@/db/schema";
@@ -293,6 +295,33 @@ describe("an event that's sold in Shopify", () => {
     });
     shop.fail("getVariant");
     expect(await prices()).toMatchObject({ coffee: "Price shown at checkout" });
+  });
+
+  test("a confirmed assistant booking and Shopify settlement have separate sources", async () => {
+    const { world, book, look, shop } = await open();
+    const pending = await book(2, 1);
+    expect(await world.bookings()).toEqual([]);
+    const { bookings = [] } = await pending.confirm();
+    const { reference } = bookings[0];
+    const made = await getMyBooking(world.customer.tenant, { reference });
+    if (!made) throw new Error("Missing booking");
+    const history = () => listBookingActivity(world.staff.tenant, [made.id]);
+    await look();
+    expect(await history()).toMatchObject([
+      { source: "support", changes: { created: true, seats: 2 } },
+    ]);
+    const draft = drafts(shop).find(({ lines }) =>
+      lines.some((line) => line.bookingReference === reference),
+    );
+    shop.pay(draft?.draftOrderId ?? "");
+    await withPayments(world.store.id, (tx) =>
+      tx.update(payments).set({ checkedAt: new Date(Date.now() - 60000) }),
+    );
+    await look();
+    expect(await history()).toMatchObject([
+      { source: "shopify", changes: { payment: "paid" } },
+      { source: "support", changes: { created: true } },
+    ]);
   });
 
   test("has a card without a total, and then a link to pay", async () => {

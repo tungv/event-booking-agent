@@ -1,12 +1,8 @@
-import {
-  GridListCell,
-  GridListRow,
-  GridListRowHeader,
-} from "@tungv/ui-sdk-grid-list";
+import { GridListCell } from "@tungv/ui-sdk-grid-list";
 import Link from "next/link";
 import { Suspense } from "react";
+import { BookingActionsMenu } from "@/components/booking-actions-menu";
 import { buttonStyles } from "@/components/button";
-import { ConfirmForm } from "@/components/confirm-form";
 import {
   ActionForm,
   CheckField,
@@ -17,6 +13,10 @@ import { Blocks } from "@/components/skeleton";
 import { QueueCount, StaffGrid } from "@/components/staff-grid";
 import { StaffListBoundary } from "@/components/staff-list-boundary";
 import { BookingBadges } from "@/components/status";
+import {
+  type BookingActivity,
+  listBookingActivity,
+} from "@/data/booking-activity";
 import {
   type Booking,
   countBookings,
@@ -29,11 +29,13 @@ import {
 } from "@/data/bookings-shared";
 import { listExpiredPayments } from "@/data/payments";
 import type { PublicStore } from "@/data/stores";
-import { formatMoney, formatSession, seats } from "@/lib/format";
+import { formatDate, formatMoney, formatSession, seats } from "@/lib/format";
 import { requireStaff } from "@/lib/session";
 import { staffListView } from "@/lib/staff-list";
 import { bookingView } from "@/lib/validation";
 import { resolveBookingAction } from "../actions";
+import { BookingCard } from "./booking-card";
+import { BookingTimeline } from "./booking-timeline";
 
 type Props = PageProps<"/s/[store]/admin/bookings">;
 
@@ -83,10 +85,17 @@ async function BookingQueue({ params, searchParams }: Props) {
     listBookingsForStaff(tenant, view, list),
     countBookings(tenant),
   ]);
-  const expired = await listExpiredPayments(
-    tenant,
-    bookings.flatMap(({ paymentId }) => paymentId ?? []),
-  );
+  const [expired, activity] = await Promise.all([
+    listExpiredPayments(
+      tenant,
+      bookings.flatMap(({ paymentId }) => paymentId ?? []),
+    ),
+    listBookingActivity(
+      tenant,
+      bookings.map(({ id }) => id),
+    ),
+  ]);
+  const byBooking = Map.groupBy(activity, (entry) => entry.bookingId);
   return (
     <>
       <nav aria-label="Filter" data-queues="" className="flex flex-wrap gap-2">
@@ -113,27 +122,27 @@ async function BookingQueue({ params, searchParams }: Props) {
           queue={view}
           noun="booking"
           placeholder="Search customers, events or references"
-          columns={{ customer: "Customer", event: "Event", session: "Session" }}
-          layout="grid-cols-[minmax(0,1fr)_auto_auto] @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]"
-          created
+          layout="grid-cols-1"
+          extraSorts={{
+            created: "Created",
+            session: "Session",
+            customer: "Customer",
+            event: "Event",
+          }}
           empty={empty[view]}
         >
           {bookings.map((booking) => (
-            <GridListRow
+            <BookingRow
               key={booking.id}
-              value={booking.id}
-              className="scroll-my-16 items-start gap-y-2 px-4 py-4 wrap-anywhere"
-            >
-              <BookingRow
-                booking={booking}
-                store={store}
-                expired={
-                  booking.paymentStatus === "unpaid" &&
-                  expired.has(booking.paymentId ?? "")
-                }
-                later={booking.later}
-              />
-            </GridListRow>
+              activity={byBooking.get(booking.id) ?? []}
+              booking={booking}
+              store={store}
+              expired={
+                booking.paymentStatus === "unpaid" &&
+                expired.has(booking.paymentId ?? "")
+              }
+              later={booking.later}
+            />
           ))}
         </StaffGrid>
       </div>
@@ -142,11 +151,13 @@ async function BookingQueue({ params, searchParams }: Props) {
 }
 
 function BookingRow({
+  activity,
   booking,
   store,
   later,
   expired,
 }: {
+  activity: BookingActivity[];
   booking: Booking;
   store: PublicStore;
   /** Its time to pay in Shopify ran out. */
@@ -169,130 +180,186 @@ function BookingRow({
         Same for the later dates they booked with it
       </CheckField>
     );
+  const primary = pending
+    ? { intent: "accept", label: "Accept" }
+    : canApprove
+      ? { intent: "mark-paid", label: "Approve payment" }
+      : refund
+        ? { intent: "refund", label: "Approve refund" }
+        : null;
+  const showPayment = pending && canApprove;
+  const cancelAction = (
+    <BookingActionsMenu
+      approvePayment={showPayment}
+      hasPrimary={!!primary}
+      grid
+      small
+      action={action}
+      hidden={{ intent: pending ? "decline" : "cancel" }}
+      trigger={pending ? "Decline" : "Cancel booking"}
+      title={`${pending ? "Decline" : "Cancel"} ${customer}’s booking?`}
+      description={
+        booking.paymentStatus === "paid"
+          ? "It’s paid, so it will move to your refund queue."
+          : "Their seats go back on sale."
+      }
+      confirm={pending ? "Decline booking" : "Yes, cancel it"}
+    >
+      {andLater()}
+      <TextArea
+        name="reason"
+        label="Reason"
+        hint="The customer sees this."
+        maxLength={300}
+        rows={2}
+      />
+    </BookingActionsMenu>
+  );
+  const total =
+    inShopify && unpaid
+      ? undefined
+      : formatMoney(booking.totalMinor, store.currency);
+  const sharedReason = booking.cancelReason === booking.refundReason;
+  const badges = (
+    <BookingBadges {...booking} inShopify={inShopify} expired={expired} staff />
+  );
   return (
-    <>
-      <GridListRowHeader className="col-span-full @2xl:col-span-1">
-        <h2 className="font-semibold">
-          {customer}
-          {booking.customerName && (
-            <span className="font-normal text-soft">
-              {" "}
-              {booking.customerEmail}
-            </span>
+    <BookingCard
+      id={booking.id}
+      customer={customer}
+      email={booking.customerName ? booking.customerEmail : undefined}
+      reference={booking.reference}
+      event={booking.eventTitle}
+      session={formatSession(booking, store.timezone)}
+      date={formatDate(booking.startsAt, store.timezone)}
+      seats={seats(booking.seats)}
+      total={total}
+      details={
+        <>
+          {booking.eventLocation && (
+            <p className="-mt-4 mb-5 text-soft">{booking.eventLocation}</p>
           )}
-        </h2>
-      </GridListRowHeader>
-      <GridListCell className="col-span-full @2xl:col-span-1">
-        <p>
-          {booking.eventTitle}, {seats(booking.seats)}
-          {!(inShopify && booking.paymentStatus === "unpaid") &&
-            `, ${formatMoney(booking.totalMinor, store.currency)}`}
-          {booking.refundedMinor > 0 &&
-            `, ${formatMoney(booking.refundedMinor, store.currency)} refunded`}
-        </p>
-      </GridListCell>
-      <GridListCell className="col-span-full @2xl:col-span-1">
-        <p className="text-sm text-soft">
-          {formatSession(booking, store.timezone)} ·{" "}
-          <span className="font-mono">{booking.reference}</span>
-        </p>
-      </GridListCell>
-      <GridListCell className="col-span-full">
-        <BookingBadges {...booking} inShopify={inShopify} expired={expired} />
-        {booking.note && <p className="mt-3 text-sm">Note: {booking.note}</p>}
-        {booking.cancelReason && (
-          <p className="mt-3 text-sm">
-            Cancelled because: {booking.cancelReason}
-          </p>
-        )}
-        {booking.refundReason && (
-          <p className="mt-1 text-sm">Refund reason: {booking.refundReason}</p>
-        )}
-        {keptMoney(booking) && (
-          <p className="mt-3 text-sm">
-            The order was cancelled in Shopify without refunding all of it. If
-            the rest should go back, refund it there.
-          </p>
-        )}
-        {(open || refund) && (
-          <div className="mt-4 flex flex-wrap items-start gap-2">
-            {(pending || canApprove || refund) && (
-              <ActionForm
-                action={action}
-                className="flex flex-wrap items-center gap-2"
-              >
-                {pending && (
-                  <SubmitButton grid name="intent" value="accept" small>
-                    Accept
-                  </SubmitButton>
-                )}
-                {canApprove && (
+          {badges}
+          <dl className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 border-y border-line py-5 [&>dt]:text-soft [&>dd]:text-right">
+            <dt>Customer</dt>
+            <dd>
+              {customer}
+              {booking.customerName && (
+                <div className="text-soft">{booking.customerEmail}</div>
+              )}
+            </dd>
+            <dt>Seats</dt>
+            <dd>{booking.seats}</dd>
+            {total && (
+              <>
+                <dt>Total</dt>
+                <dd>{total}</dd>
+              </>
+            )}
+            {booking.refundedMinor > 0 && (
+              <>
+                <dt>Refunded</dt>
+                <dd>{formatMoney(booking.refundedMinor, store.currency)}</dd>
+              </>
+            )}
+            {booking.note && (
+              <>
+                <dt>Note</dt>
+                <dd>{booking.note}</dd>
+              </>
+            )}
+            {booking.cancelReason && (
+              <>
+                <dt>{sharedReason ? "Reason" : "Cancellation"}</dt>
+                <dd>{booking.cancelReason}</dd>
+              </>
+            )}
+            {!sharedReason && booking.refundReason && (
+              <>
+                <dt>Refund reason</dt>
+                <dd>{booking.refundReason}</dd>
+              </>
+            )}
+          </dl>
+          <BookingTimeline
+            activity={activity}
+            booking={booking}
+            store={store}
+          />
+        </>
+      }
+    >
+      {(booking.note ||
+        booking.cancelReason ||
+        booking.refundReason ||
+        keptMoney(booking)) && (
+        <GridListCell className="col-span-full space-y-1 text-sm">
+          {booking.note && <p>Note: {booking.note}</p>}
+          {booking.cancelReason && (
+            <p>Cancelled because: {booking.cancelReason}</p>
+          )}
+          {!sharedReason && booking.refundReason && (
+            <p>Refund reason: {booking.refundReason}</p>
+          )}
+          {keptMoney(booking) && (
+            <p>
+              The order was cancelled in Shopify without refunding all of it. If
+              the rest should go back, refund it there.
+            </p>
+          )}
+        </GridListCell>
+      )}
+      <GridListCell className="@container/footer col-span-full -mx-4 mt-1 border-t border-line px-4 py-2">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-y-2 [&_form>[role=alert]]:col-span-full">
+          {badges}
+          {(open || refund) && (
+            <>
+              {open && !showPayment && cancelAction}
+              {refund && (
+                <BookingActionsMenu
+                  hasPrimary
+                  grid
+                  small
+                  action={action}
+                  hidden={{ intent: "decline-refund" }}
+                  trigger="Decline refund"
+                  title="Decline this refund?"
+                  description={`${customer} keeps the booking’s cancellation, but not the ${formatMoney(booking.totalMinor - booking.refundedMinor, store.currency)}.`}
+                  confirm="Decline refund"
+                  dismiss="Go back"
+                >
+                  {andLater()}
+                </BookingActionsMenu>
+              )}
+              {primary && (
+                <ActionForm action={action} className="contents">
+                  {later && (
+                    <div className="order-last col-span-full">
+                      {andLater(true)}
+                    </div>
+                  )}
+                  {showPayment && cancelAction}
                   <SubmitButton
                     grid
                     name="intent"
-                    value="mark-paid"
-                    variant="default"
+                    value={primary.intent}
                     small
+                    variant="default"
+                    className="border-ink col-start-3 row-start-1 ml-1 bg-ink text-white hover:bg-soft"
                   >
-                    Approve payment
+                    {primary.label}
                   </SubmitButton>
-                )}
-                {refund && (
-                  <SubmitButton grid name="intent" value="refund" small>
-                    Approve refund
-                  </SubmitButton>
-                )}
-                {andLater(true)}
-              </ActionForm>
-            )}
-            {open && (
-              <ConfirmForm
-                grid
-                small
-                action={action}
-                hidden={{ intent: pending ? "decline" : "cancel" }}
-                trigger={pending ? "Decline" : "Cancel booking"}
-                title={`${pending ? "Decline" : "Cancel"} ${customer}’s booking?`}
-                description={
-                  booking.paymentStatus === "paid"
-                    ? "It’s paid, so it will move to your refund queue."
-                    : "Their seats go back on sale."
-                }
-                confirm={pending ? "Decline booking" : "Yes, cancel it"}
-              >
-                {andLater()}
-                <TextArea
-                  name="reason"
-                  label="Reason"
-                  hint="The customer sees this."
-                  maxLength={300}
-                  rows={2}
-                />
-              </ConfirmForm>
-            )}
-            {refund && (
-              <ConfirmForm
-                grid
-                small
-                action={action}
-                hidden={{ intent: "decline-refund" }}
-                trigger="Decline refund"
-                title="Decline this refund?"
-                description={`${customer} keeps the booking’s cancellation, but not the ${formatMoney(booking.totalMinor - booking.refundedMinor, store.currency)}.`}
-                confirm="Decline refund"
-                dismiss="Go back"
-              >
-                {andLater()}
-              </ConfirmForm>
-            )}
-            {refund && inShopify && (
-              <p className="w-full text-[0.8125rem] text-soft">
-                Approving refunds it through Shopify.
-              </p>
-            )}
-          </div>
-        )}
-      </GridListCell>{" "}
-    </>
+                </ActionForm>
+              )}
+              {refund && inShopify && (
+                <p className="col-span-full text-right text-[0.8125rem] text-soft">
+                  Approving refunds it through Shopify.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </GridListCell>
+    </BookingCard>
   );
 }

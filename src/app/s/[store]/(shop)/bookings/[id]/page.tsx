@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { twMerge } from "tailwind-merge";
 import { AddToCalendar } from "@/components/add-to-calendar";
+import { BookingReference } from "@/components/booking-reference";
 import { ConfirmForm } from "@/components/confirm-form";
 import {
   ActionForm,
@@ -151,7 +152,9 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
         >
           <div>
             <dt className="text-soft">Booking</dt>
-            <dd className="font-mono font-medium">{booking.reference}</dd>
+            <dd className="font-medium">
+              <BookingReference reference={booking.reference} />
+            </dd>
           </div>
           <div>
             <dt className="text-soft">Seats</dt>

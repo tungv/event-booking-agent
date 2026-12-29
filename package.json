@@ -29,6 +29,8 @@
     "@ai-sdk/react": "^4.0.214",
     "@base-ui/react": "^1.10.0",
     "@clerk/nextjs": "^7.15.3",
+    "@hugeicons/core-free-icons": "^4.5.2",
+    "@hugeicons/react": "^1.1.11",
     "@modelcontextprotocol/server": "^2.6.0",
     "@tungv/react-reducer-context": "^0.1.0",
     "@tungv/ui-sdk-grid-list": "^0.1.0",

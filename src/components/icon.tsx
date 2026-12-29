@@ -17,6 +17,9 @@ const paths = {
   sidebar:
     "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9.5 4v16",
   menu: "M4 7h16M4 12h16M4 17h16",
+  history: "M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2",
+  plus: "M5 12h14M12 5v14",
+  arrow: "M12 20V4m-7 7 7-7 7 7",
   close: "M6 6l12 12M18 6L6 18",
   choose: "M8 9.5l4-4 4 4M8 14.5l4 4 4-4",
   check: "M5 12.5l4.5 4.5L19 7.5",

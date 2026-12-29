@@ -7,7 +7,7 @@ import type { SupportMessage } from "@/agent/support-agent";
 import {
   type Answer,
   ApprovalCard,
-  ChatSheet,
+  ChatPanel,
   ChatTrigger,
   Conversation,
   Progress,
@@ -28,10 +28,10 @@ export function SupportChat({
   storeName: string;
 }) {
   return (
-    <ChatSheet
+    <ChatPanel
       trigger={<ChatTrigger>Ask for help</ChatTrigger>}
       title={`${storeName} assistant`}
-      description="Finds events and manages your bookings. It asks before it changes anything. Platform operators can review a masked copy of this chat."
+      description="Finds events and manages your bookings. It asks before it changes anything."
     >
       {(close) => (
         <>
@@ -52,7 +52,7 @@ export function SupportChat({
           </Show>
         </>
       )}
-    </ChatSheet>
+    </ChatPanel>
   );
 }
 

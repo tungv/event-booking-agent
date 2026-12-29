@@ -2,9 +2,12 @@ import type { Metadata } from "next";
 import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
+import { buttonStyles } from "@/components/button";
 import { cardGrid, EventCard } from "@/components/event-card";
 import { EventSearch } from "@/components/event-search";
 import { SiteHeader } from "@/components/site-header";
+import { linkStyles, panelStyles, skeletonStyles } from "@/components/styles";
 import { listEventsOfAllStores } from "@/data/explore";
 import { listStoresOf } from "@/data/stores";
 import { findEvents, untilOf } from "@/lib/explore";
@@ -16,7 +19,7 @@ import {
 } from "@/lib/validation";
 
 import { Hero } from "../hero";
-import "../home.css";
+import { Landing } from "../landing";
 
 type Props = PageProps<"/explore">;
 
@@ -27,26 +30,32 @@ export const metadata: Metadata = {
 
 export default function ExplorePage({ searchParams }: Props) {
   return (
-    <div className="home" id="top">
+    <Landing>
       <Hero explore>
-        <SiteHeader />
+        <SiteHeader landing />
       </Hero>
-      <main id="events" className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
+      <main
+        id="events"
+        className="mx-auto mt-8 min-h-[calc(100dvh-var(--bar))] max-w-5xl px-4 py-10 sm:px-6"
+      >
         <Suspense fallback={<Loading />}>
           <Explore searchParams={searchParams} />
         </Suspense>
       </main>
-    </div>
+    </Landing>
   );
 }
 
 function Loading() {
   return (
     <div aria-hidden>
-      <div className="skeleton mt-6 h-10 max-w-xl" />
+      <div className={twMerge(skeletonStyles, "mt-6 h-10 max-w-xl")} />
       <div className={`mt-20 ${cardGrid}`}>
         {["a", "b", "c"].map((key) => (
-          <div key={key} className="skeleton h-96 rounded-xl" />
+          <div
+            key={key}
+            className={twMerge(skeletonStyles, "h-96 rounded-xl")}
+          />
         ))}
       </div>
     </div>
@@ -123,16 +132,19 @@ async function Explore({ searchParams }: Pick<Props, "searchParams">) {
         {filter.q && ` for “${filter.q}”`}
       </output>
       {found.length === 0 ? (
-        <p className="panel mt-3 p-6 text-soft">
+        <p className={twMerge(panelStyles, "mt-3 p-6 text-soft")}>
           Nothing matches that at the moment.{" "}
-          <Link href="/explore" className="link">
+          <Link href="/explore" className={linkStyles}>
             See everything that’s on
           </Link>
         </p>
       ) : (
         <ul className={`mt-3 ${cardGrid}`}>
           {found.map(({ event, store }, index) => (
-            <li key={event.id} className="ticket-slot">
+            <li
+              key={event.id}
+              className="row-span-6 grid grid-rows-subgrid gap-y-0"
+            >
               <EventCard
                 event={event}
                 store={store}
@@ -171,7 +183,11 @@ function FilterLink({
       href={addressOf(filter)}
       aria-current={on ? "true" : undefined}
       scroll={false}
-      className="btn btn-small aria-[current=true]:border-ink aria-[current=true]:bg-ink aria-[current=true]:text-white"
+      className={buttonStyles({
+        small: true,
+        className:
+          "aria-[current=true]:border-ink aria-[current=true]:bg-ink aria-[current=true]:text-white",
+      })}
     >
       {children}
     </Link>

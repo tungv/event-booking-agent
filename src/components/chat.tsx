@@ -36,9 +36,12 @@ import {
   useRef,
   useState,
 } from "react";
+import { twMerge } from "tailwind-merge";
 import { tooBusy } from "@/agent/busy";
 import { asChange } from "@/agent/change";
 import type { RestoredChat } from "@/agent/chat";
+import { Button, buttonStyles, PrimaryButton } from "@/components/button";
+import { skeletonStyles } from "@/components/styles";
 import {
   isCutOff,
   longestMessage,
@@ -46,14 +49,20 @@ import {
   type Problem,
   toRequest,
 } from "@/lib/chat";
-import { History } from "./chat-history";
+import { chatActionStyles, History } from "./chat-history";
 import { ChatNavigation, useNavigate, useNavigation } from "./chat-navigation";
 import { Icon } from "./icon";
 
 /** The button in the corner of the page that opens a chat. */
 export function ChatTrigger({ children }: { children: ReactNode }) {
   return (
-    <DialogTrigger className="btn btn-primary data-open:invisible fixed right-4 bottom-4 z-10 shadow-lg sm:right-6 sm:bottom-6">
+    <DialogTrigger
+      className={buttonStyles({
+        variant: "primary",
+        className:
+          "data-open:invisible fixed right-4 bottom-4 z-10 shadow-lg sm:right-6 sm:bottom-6",
+      })}
+    >
       <Icon name="agent" />
       {children}
     </DialogTrigger>
@@ -105,7 +114,11 @@ export function ChatPanel({
       {trigger}
 
       {/* Stays mounted, so closing the panel doesn't interrupt an answer. */}
-      <DialogContent keepMounted className="chat-panel">
+      <DialogContent
+        keepMounted
+        data-assistant=""
+        className="fixed inset-y-0 right-0 left-auto m-0 flex h-dvh max-h-none w-screen max-w-none translate-none transform-none flex-col gap-0 overflow-hidden rounded-none border-0 border-l border-line bg-card p-0 shadow-none lg:w-(--assistant-width)"
+      >
         <div className="flex items-start gap-3 px-5 pt-5 pb-2">
           <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-curtain text-white">
             <Icon name="agent" />
@@ -120,7 +133,10 @@ export function ChatPanel({
           </div>
           <DialogClose
             aria-label="Close"
-            className="chat-action size-9 shrink-0 justify-center"
+            className={twMerge(
+              chatActionStyles,
+              "size-9 shrink-0 justify-center",
+            )}
           >
             <Icon name="close" />
           </DialogClose>
@@ -156,13 +172,13 @@ class ChatBoundary extends Component<{ children: ReactNode }> {
     return (
       <div role="alert" className="grid justify-items-start gap-3 p-5">
         <p>The assistant couldn’t display this chat.</p>
-        <button
+        <Button
           type="button"
-          className="btn btn-small"
+          small
           onClick={() => this.setState({ failed: false })}
         >
           Open latest chat
-        </button>
+        </Button>
       </div>
     );
   }
@@ -172,9 +188,14 @@ function ChatLoading() {
   return (
     <div className="grid gap-3 p-5">
       <output className="text-sm text-soft">Opening your chat…</output>
-      <div className="skeleton h-10 w-2/3 justify-self-end rounded-2xl" />
-      <div className="skeleton h-4 w-5/6" />
-      <div className="skeleton h-4 w-1/2" />
+      <div
+        className={twMerge(
+          skeletonStyles,
+          "h-10 w-2/3 justify-self-end rounded-2xl",
+        )}
+      />
+      <div className={twMerge(skeletonStyles, "h-4 w-5/6")} />
+      <div className={twMerge(skeletonStyles, "h-4 w-1/2")} />
     </div>
   );
 }
@@ -240,21 +261,21 @@ function Restore({ api, children }: { api: string; children: ReactNode }) {
     return (
       <div role="alert" className="grid justify-items-start gap-2 p-5">
         <p>Your chat couldn’t be opened.</p>
-        <button
+        <Button
           type="button"
-          className="btn btn-small"
+          small
           onClick={() => dispatch({ type: "open", id: selected })}
         >
           Try again
-        </button>
+        </Button>
         {selected && (
-          <button
+          <Button
             type="button"
-            className="btn btn-small"
+            small
             onClick={() => dispatch({ type: "open" })}
           >
             Open latest chat
-          </button>
+          </Button>
         )}
       </div>
     );
@@ -429,13 +450,9 @@ function OpenConversation<Message extends UIMessage>({
                 {status === "ready" && isCutOff(messages) && (
                   <div className="grid justify-items-start gap-2">
                     <p className="text-soft">The answer to this was cut off.</p>
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      onClick={() => regenerate()}
-                    >
+                    <Button type="button" small onClick={() => regenerate()}>
                       Ask again
-                    </button>
+                    </Button>
                   </div>
                 )}
               </ScrollAreaContent>
@@ -534,9 +551,9 @@ function Trouble({
   return (
     <>
       <p>{text}</p>
-      <button type="button" className="btn btn-small" onClick={act}>
+      <Button type="button" small onClick={act}>
         {label}
-      </button>
+      </Button>
     </>
   );
 }
@@ -580,20 +597,16 @@ export function ApprovalCard({
     <div className="rounded-2xl border border-curtain/30 bg-curtain-wash/50 p-4">
       {children}
       <div className="mt-3 flex flex-wrap gap-2">
-        <button
+        <PrimaryButton
           type="button"
-          className="btn btn-primary btn-small"
+          small
           onClick={() => onAnswer(approvalId, true)}
         >
           {confirm}
-        </button>
-        <button
-          type="button"
-          className="btn btn-small"
-          onClick={() => onAnswer(approvalId, false)}
-        >
+        </PrimaryButton>
+        <Button type="button" small onClick={() => onAnswer(approvalId, false)}>
           {dismiss}
-        </button>
+        </Button>
       </div>
     </div>
   );

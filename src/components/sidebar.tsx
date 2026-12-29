@@ -10,6 +10,9 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { twMerge } from "tailwind-merge";
+import { buttonStyles } from "@/components/button";
+import { stageStyles } from "@/components/styles";
 import { Icon, type IconName } from "./icon";
 import { InlineScript } from "./inline-script";
 import { NavLink } from "./nav-link";
@@ -52,12 +55,20 @@ export function SidebarLayout({
       <InlineScript code={foldEarly} />
       <a
         href="#content"
-        className="btn sr-only top-3 left-3 z-20 focus:not-sr-only focus:fixed focus:h-10 focus:px-4"
+        className={buttonStyles({
+          className:
+            "sr-only top-3 left-3 z-20 focus:not-sr-only focus:fixed focus:h-10 focus:px-4",
+        })}
       >
         Skip to content
       </a>
 
-      <aside className="stage sticky top-0 hidden h-dvh w-64 shrink-0 flex-col transition-[width] duration-200 group-data-folded/layout:w-17 motion-reduce:transition-none lg:flex">
+      <aside
+        className={twMerge(
+          stageStyles,
+          "sticky top-0 hidden h-dvh w-64 shrink-0 flex-col transition-[width] duration-200 group-data-folded/layout:w-17 motion-reduce:transition-none lg:flex",
+        )}
+      >
         <SidebarContext value={{ folded, close: () => {} }}>
           {sidebar}
           <div className="flex items-center justify-between gap-2 border-t border-stage-line px-5 py-3 group-data-folded/layout:flex-col group-data-folded/layout:px-3">
@@ -77,7 +88,12 @@ export function SidebarLayout({
       </aside>
 
       <Drawer.Root open={open} onOpenChange={setOpen} swipeDirection="left">
-        <header className="stage sticky top-0 z-10 flex h-14 items-center gap-2 pr-4 pl-2 lg:hidden">
+        <header
+          className={twMerge(
+            stageStyles,
+            "sticky top-0 z-10 flex h-14 items-center gap-2 pr-4 pl-2 lg:hidden",
+          )}
+        >
           <Drawer.Trigger
             aria-label="Menu"
             className="grid size-10 place-items-center rounded-lg hover:bg-stage-raised"
@@ -93,7 +109,12 @@ export function SidebarLayout({
           <Drawer.Backdrop className="fixed inset-0 bg-ink opacity-[calc(0.45*(1-var(--drawer-swipe-progress)))] transition-opacity duration-300 data-ending-style:opacity-0 data-starting-style:opacity-0 data-swiping:duration-0 motion-reduce:transition-none supports-[-webkit-touch-callout:none]:absolute supports-[-webkit-touch-callout:none]:min-h-dvh" />
           <Drawer.Viewport className="fixed inset-0 flex">
             {/* The shadow is for swiping it further than it can go. */}
-            <Drawer.Popup className="stage flex h-full w-72 max-w-[85vw] transform-[translateX(var(--drawer-swipe-movement-x))] flex-col shadow-[-3rem_0_var(--color-stage)] outline-none transition-transform duration-300 ease-out data-ending-style:transform-[translateX(-100%)] data-starting-style:transform-[translateX(-100%)] data-swiping:duration-0 data-swiping:select-none motion-reduce:transition-none">
+            <Drawer.Popup
+              className={twMerge(
+                stageStyles,
+                "flex h-full w-72 max-w-[85vw] transform-[translateX(var(--drawer-swipe-movement-x))] flex-col shadow-[-3rem_0_var(--color-stage)] outline-none transition-transform duration-300 ease-out data-ending-style:transform-[translateX(-100%)] data-starting-style:transform-[translateX(-100%)] data-swiping:duration-0 data-swiping:select-none motion-reduce:transition-none",
+              )}
+            >
               <Drawer.Content className="flex min-h-0 flex-1 flex-col">
                 <Drawer.Title className="sr-only">Menu</Drawer.Title>
                 <SidebarContext

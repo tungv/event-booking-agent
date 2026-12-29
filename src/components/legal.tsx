@@ -1,13 +1,14 @@
 import Link from "next/link";
+import { linkStyles } from "@/components/styles";
 import { SiteHeader } from "./site-header";
 
 export function LegalLinks() {
   return (
     <footer className="mx-auto flex max-w-5xl justify-center gap-6 border-t border-line px-4 py-6 text-sm">
-      <Link className="link" href="/privacy">
+      <Link className={linkStyles} href="/privacy">
         Privacy policy
       </Link>
-      <Link className="link" href="/terms">
+      <Link className={linkStyles} href="/terms">
         Terms of service
       </Link>
     </footer>
@@ -40,7 +41,7 @@ export function LegalPage({
         ))}
         <p className="mt-10 border-t border-line pt-6">
           Contact Doorlist at{" "}
-          <a className="link" href="mailto:me@tungv.com">
+          <a className={linkStyles} href="mailto:me@tungv.com">
             me@tungv.com
           </a>
           .

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import { AddToCalendar } from "@/components/add-to-calendar";
 import { ConfirmForm } from "@/components/confirm-form";
 import {
@@ -14,6 +15,8 @@ import { SeatsInput } from "@/components/seats-input";
 import { SessionPicker } from "@/components/session-picker";
 import { Blocks } from "@/components/skeleton";
 import { BookingBadges } from "@/components/status";
+import { linkStyles, panelStyles } from "@/components/styles";
+import { ticketBody, ticketStub, ticketStyles } from "@/components/ticket";
 import { type Booking, getMyBooking, listGroup } from "@/data/bookings";
 import { keptMoney } from "@/data/bookings-shared";
 import type { Availability } from "@/data/events";
@@ -90,7 +93,7 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
   const expired = isExpired(booking, payment);
 
   return (
-    <div className="grid gap-8">
+    <div className="@container grid gap-8">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <h1 className="mr-auto font-display text-4xl font-bold tracking-tight">
           {expired ? "The time to pay is over" : headline[booking.status]}
@@ -113,8 +116,8 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
         />
       )}
 
-      <div className="ticket">
-        <div className="ticket-body p-6">
+      <div className={ticketStyles}>
+        <div className={`${ticketBody} p-6`}>
           <h2 className="font-display text-2xl font-semibold">
             {listed ? (
               <Link
@@ -143,7 +146,9 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
             </p>
           )}
         </div>
-        <dl className="ticket-stub grid grid-cols-2 content-center gap-3 p-5 text-sm sm:grid-cols-1">
+        <dl
+          className={`${ticketStub} grid grid-cols-2 content-center gap-3 p-5 text-sm sm:grid-cols-1`}
+        >
           <div>
             <dt className="text-soft">Booking</dt>
             <dd className="font-mono font-medium">{booking.reference}</dd>
@@ -178,7 +183,7 @@ async function BookingDetails({ params }: Pick<Props, "params">) {
         <RefundOffer store={store} booking={booking} />
       )}
       {keptMoney(booking) && (
-        <p className="panel p-6">
+        <p className={twMerge(panelStyles, "p-6")}>
           The order for this booking was cancelled, but{" "}
           {formatMoney(
             booking.totalMinor - booking.refundedMinor,
@@ -206,14 +211,14 @@ function Checkout({
   if (booking.paymentStatus !== "unpaid") return null;
   if (payment.status === "expired") {
     return (
-      <section className="panel p-6">
+      <section className={twMerge(panelStyles, "p-6")}>
         <p>
           {isOpen(booking)
             ? "Your seats were released, because they weren’t paid for in time. "
             : "Nothing was paid for this booking. "}
           <Link
             href={`/s/${store.slug}/events/${booking.eventSlug}`}
-            className="link"
+            className={linkStyles}
           >
             Book again
           </Link>
@@ -231,7 +236,10 @@ function Checkout({
   return (
     <section
       aria-labelledby="pay"
-      className="panel flex flex-wrap items-center justify-between gap-4 border-curtain p-6"
+      className={twMerge(
+        panelStyles,
+        "flex flex-wrap items-center justify-between gap-4 border-curtain p-6",
+      )}
     >
       <div className="max-w-prose">
         <h2 id="pay" className="font-display text-xl font-semibold">
@@ -300,7 +308,7 @@ function BookedTogether({
       <h2 id="together" className="font-display text-xl font-semibold">
         You booked {group.length} dates together
       </h2>
-      <ul className="panel mt-4 divide-y divide-line">
+      <ul className={twMerge(panelStyles, "mt-4 divide-y divide-line")}>
         {group.map((other) => (
           <li
             key={other.id}
@@ -345,7 +353,10 @@ function ChangeBooking({
   return (
     <section
       aria-labelledby="change"
-      className="panel grid gap-6 p-6 lg:grid-cols-[minmax(0,1fr)_18rem]"
+      className={twMerge(
+        panelStyles,
+        "grid gap-6 p-6 lg:grid-cols-[minmax(0,1fr)_18rem]",
+      )}
     >
       <div>
         <h2 id="change" className="font-display text-xl font-semibold">
@@ -391,7 +402,8 @@ function ChangeBooking({
               )}
               <SubmitButton
                 pending="Saving…"
-                className="btn justify-self-start"
+                variant="default"
+                className="justify-self-start"
               >
                 Save changes
               </SubmitButton>
@@ -449,7 +461,12 @@ function RefundOffer({
     store.currency,
   );
   return (
-    <section className="panel flex flex-wrap items-center justify-between gap-4 p-6">
+    <section
+      className={twMerge(
+        panelStyles,
+        "flex flex-wrap items-center justify-between gap-4 p-6",
+      )}
+    >
       <p>
         You paid {amount} for this booking and haven’t asked for it back yet.
       </p>

@@ -1,6 +1,7 @@
 "use client";
 
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
+import { buttonStyles } from "@/components/button";
 
 export function AddToCalendar({
   google,
@@ -13,7 +14,7 @@ export function AddToCalendar({
 }) {
   return (
     <Menu>
-      <MenuTrigger className="btn">Add to calendar</MenuTrigger>
+      <MenuTrigger className={buttonStyles()}>Add to calendar</MenuTrigger>
       <MenuContent align="start" sideOffset={6}>
         <MenuItem
           render={

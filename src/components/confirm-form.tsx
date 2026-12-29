@@ -1,6 +1,5 @@
 "use client";
 import { GridListAction } from "@tungv/ui-sdk-grid-list";
-
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -12,6 +11,7 @@ import {
 } from "@ui-sdk/react/alert-dialog";
 import { toast } from "@ui-sdk/react/toast";
 import { type ReactNode, useActionState, useState } from "react";
+import { buttonStyles } from "@/components/button";
 import { idle } from "@/lib/form-state";
 import { type FormAction, FormContext, FormError, SubmitButton } from "./form";
 
@@ -53,9 +53,7 @@ export function ConfirmForm({
   );
 
   const triggerButton = (
-    <AlertDialogTrigger
-      className={`btn btn-danger ${small ? "btn-small" : ""}`}
-    >
+    <AlertDialogTrigger className={buttonStyles({ variant: "danger", small })}>
       {trigger}
     </AlertDialogTrigger>
   );
@@ -78,7 +76,9 @@ export function ConfirmForm({
             {children}
             <FormError />
             <div className="flex flex-wrap justify-end gap-2">
-              <AlertDialogClose className="btn">{dismiss}</AlertDialogClose>
+              <AlertDialogClose className={buttonStyles()}>
+                {dismiss}
+              </AlertDialogClose>
               <SubmitButton>{confirm}</SubmitButton>
             </div>
           </form>

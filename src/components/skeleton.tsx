@@ -1,3 +1,5 @@
+import { twMerge } from "tailwind-merge";
+import { skeletonStyles } from "@/components/styles";
 export function Lines({
   count = 3,
   className = "",
@@ -10,7 +12,7 @@ export function Lines({
       {Array.from({ length: count }, (_, i) => i).map((i) => (
         <div
           key={i}
-          className="skeleton h-4"
+          className={twMerge(skeletonStyles, "h-4")}
           style={{ width: `${[92, 78, 85, 64][i % 4]}%` }}
         />
       ))}
@@ -28,7 +30,10 @@ export function Blocks({
   return (
     <div aria-hidden className="grid gap-4">
       {Array.from({ length: count }, (_, i) => i).map((i) => (
-        <div key={i} className={`skeleton rounded-xl ${height}`} />
+        <div
+          key={i}
+          className={twMerge(skeletonStyles, "rounded-xl", height)}
+        />
       ))}
     </div>
   );

@@ -1,11 +1,11 @@
 import {
-  GridListAction,
   GridListCell,
   GridListRow,
   GridListRowHeader,
 } from "@tungv/ui-sdk-grid-list";
 import { Suspense } from "react";
 import { ActionForm, SubmitButton } from "@/components/form";
+import { Select } from "@/components/select";
 import { Blocks } from "@/components/skeleton";
 import { StaffGrid } from "@/components/staff-grid";
 import { StaffListBoundary } from "@/components/staff-list-boundary";
@@ -94,24 +94,21 @@ async function Accounts({ params, searchParams }: Props) {
                 action={setRoleAction.bind(null, slug, account.id)}
                 className="flex flex-wrap items-center gap-2"
               >
-                <GridListAction
-                  render={
-                    <select
-                      key={account.role}
-                      name="role"
-                      defaultValue={account.role}
-                      aria-label={`Role of ${account.name || account.email || "this account"}`}
-                      className="field w-auto py-1 text-sm"
-                    >
-                      {accountRole.enumValues.map((role) => (
-                        <option key={role} value={role}>
-                          {names[role]}
-                        </option>
-                      ))}
-                    </select>
-                  }
-                />
-                <SubmitButton grid className="btn btn-small" pending="Saving…">
+                <Select
+                  grid
+                  key={account.role}
+                  name="role"
+                  defaultValue={account.role}
+                  aria-label={`Role of ${account.name || account.email || "this account"}`}
+                  className="w-auto py-1 text-sm"
+                >
+                  {accountRole.enumValues.map((role) => (
+                    <option key={role} value={role}>
+                      {names[role]}
+                    </option>
+                  ))}
+                </Select>
+                <SubmitButton grid variant="default" small pending="Saving…">
                   Save role
                 </SubmitButton>
               </ActionForm>

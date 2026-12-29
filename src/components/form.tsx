@@ -1,6 +1,5 @@
 "use client";
 import { GridListAction } from "@tungv/ui-sdk-grid-list";
-
 import { toast } from "@ui-sdk/react/toast";
 import {
   type ComponentProps,
@@ -12,6 +11,9 @@ import {
   useId,
 } from "react";
 import { useFormStatus } from "react-dom";
+import { buttonStyles } from "@/components/button";
+import { Select } from "@/components/select";
+import { fieldStyles } from "@/components/styles";
 import { type ActionState, idle } from "@/lib/form-state";
 
 export type FormAction = (
@@ -130,7 +132,7 @@ export function TextField({
   const { control, ...field } = useField(name, defaultValue as string);
   return (
     <Labelled {...{ label, hint, className, ...field }} id={control.id}>
-      <input className="field" {...props} {...control} />
+      <input className={fieldStyles} {...props} {...control} />
     </Labelled>
   );
 }
@@ -146,7 +148,7 @@ export function TextArea({
   const { control, ...field } = useField(name, defaultValue as string);
   return (
     <Labelled {...{ label, hint, className, ...field }} id={control.id}>
-      <textarea className="field" rows={3} {...props} {...control} />
+      <textarea className={fieldStyles} rows={3} {...props} {...control} />
     </Labelled>
   );
 }
@@ -164,14 +166,9 @@ export function SelectField({
   return (
     <Labelled {...{ label, hint, className, ...field }} id={control.id}>
       {/* A select only reads its default once, so remount it when that changes. */}
-      <select
-        key={control.defaultValue}
-        className="field"
-        {...props}
-        {...control}
-      >
+      <Select key={control.defaultValue} {...props} {...control}>
         {children}
-      </select>
+      </Select>
     </Labelled>
   );
 }
@@ -213,13 +210,17 @@ export function SubmitButton({
   grid = false,
   children,
   pending: pendingLabel = "Working…",
-  className = "btn btn-primary",
+  className,
+  variant = "primary",
+  small,
   name,
   value,
 }: {
   grid?: boolean;
   children: ReactNode;
   pending?: string;
+  variant?: "primary" | "default";
+  small?: boolean;
   className?: string;
   name?: string;
   value?: string;
@@ -229,7 +230,7 @@ export function SubmitButton({
   const button = (
     <button
       type="submit"
-      className={className}
+      className={buttonStyles({ variant, small, className })}
       disabled={pending}
       name={name}
       value={value}

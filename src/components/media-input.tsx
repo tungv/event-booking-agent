@@ -10,6 +10,7 @@ import {
   formatFileSize,
 } from "@ui-sdk/react/file-input";
 import { useState } from "react";
+import { buttonStyles } from "@/components/button";
 import { maxUploadBytes, mediaTypes } from "@/lib/media";
 import { FieldNote } from "./form";
 
@@ -42,7 +43,7 @@ export function MediaInput() {
           <p className="text-soft">
             Drop images here, up to 4 MB in total. The first one is the cover.
           </p>
-          <FileInputTrigger className="btn btn-small">
+          <FileInputTrigger className={buttonStyles({ small: true })}>
             Choose images
           </FileInputTrigger>
         </FileInputDropzone>

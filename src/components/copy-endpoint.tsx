@@ -1,5 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
+import { PrimaryButton } from "@/components/button";
 
 export function CopyEndpoint({
   url,
@@ -48,14 +49,13 @@ export function CopyEndpoint({
             className="min-w-0 flex-1 basis-60 rounded-lg border border-line bg-paper px-3 py-2 font-mono text-sm"
           />
         )}
-        <button
+        <PrimaryButton
           type="button"
-          className="btn btn-primary"
           onClick={copy}
           aria-label={`Copy ${label}`}
         >
           {command ? "Copy command" : "Copy URL"}
-        </button>
+        </PrimaryButton>
       </div>
       <output className="block text-sm text-open empty:hidden mt-2">
         {message}

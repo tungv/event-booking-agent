@@ -1,8 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { twMerge } from "tailwind-merge";
 import { changeIn } from "@/agent/change";
 import type { EventMessage } from "@/agent/event-agent";
+import { buttonStyles } from "@/components/button";
+import { panelStyles } from "@/components/styles";
 import {
   ApprovalCard,
   ChatPanel,
@@ -109,7 +112,10 @@ function Part({
         <Link
           href={`/s/${slug}/admin/events/${event.id}`}
           onClick={onNavigate}
-          className="panel block px-3.5 py-2.5 hover:border-curtain"
+          className={twMerge(
+            panelStyles,
+            "block px-3.5 py-2.5 hover:border-curtain",
+          )}
         >
           <span className="font-medium">{event.title}</span>
           <span className="block text-sm text-soft">
@@ -154,7 +160,7 @@ function ReportPanel({
     { view: "unpaid", label: "Unpaid", count: waitingNow.unpaidBookings },
   ].filter(({ count }) => count > 0);
   return (
-    <div className="panel grid gap-3 px-3.5 py-3 text-sm">
+    <div className={twMerge(panelStyles, "grid gap-3 px-3.5 py-3 text-sm")}>
       <p className="font-medium">{period}</p>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 tabular-nums [&_dt]:text-soft">
         <div>
@@ -184,7 +190,7 @@ function ReportPanel({
               key={view}
               href={`${bookings}?view=${view}`}
               onClick={onNavigate}
-              className="btn btn-small"
+              className={buttonStyles({ small: true })}
             >
               {label}
               <span className="tabular-nums opacity-75">{count}</span>

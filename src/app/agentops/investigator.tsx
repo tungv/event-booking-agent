@@ -2,11 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { twMerge } from "tailwind-merge";
 import type {
   Investigation,
   InvestigationEvent,
   Progress,
 } from "@/agent/investigator";
+import { Button, PrimaryButton } from "@/components/button";
+import { fieldStyles, linkStyles, panelStyles } from "@/components/styles";
 import type { AgentName } from "@/db/schema";
 import { formatCount } from "@/lib/format";
 import { agentLabel, formatQuantities } from "@/lib/trace-text";
@@ -100,7 +103,7 @@ export function Investigator({
   return (
     <section
       aria-labelledby="investigator"
-      className="panel grid gap-4 p-5 sm:p-6"
+      className={twMerge(panelStyles, "grid gap-4 p-5 sm:p-6")}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="investigator" className="font-display text-xl font-semibold">
@@ -127,11 +130,11 @@ export function Investigator({
       >
         <div className="flex flex-wrap gap-2">
           {examples.map(([title, text]) => (
-            <button
+            <Button
               key={title}
               type="button"
               disabled={pending}
-              className="btn btn-small"
+              small
               onClick={() => {
                 setQuestion(text);
                 setReport(undefined);
@@ -139,12 +142,12 @@ export function Investigator({
               }}
             >
               {title}
-            </button>
+            </Button>
           ))}
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <textarea
-            className="field min-w-0 flex-1 basis-72"
+            className={twMerge(fieldStyles, "min-w-0 flex-1 basis-72")}
             aria-label="Investigation question"
             required
             maxLength={500}
@@ -158,13 +161,9 @@ export function Investigator({
               setSteps([]);
             }}
           />
-          <button
-            className="btn btn-primary"
-            disabled={pending || !question.trim()}
-            type="submit"
-          >
+          <PrimaryButton disabled={pending || !question.trim()} type="submit">
             {pending ? "Investigating…" : "Investigate"}
-          </button>
+          </PrimaryButton>
         </div>
         <p className="text-sm text-soft">
           Uses trace metadata from the last 7 or 30 days. Keep personal details
@@ -271,7 +270,7 @@ export function Investigator({
             {report.evidence.map((e) => (
               <div key={e.id} className="text-sm">
                 <Link
-                  className="link"
+                  className={linkStyles}
                   prefetch={false}
                   href={`/agentops/${e.id}`}
                 >

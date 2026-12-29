@@ -1,7 +1,9 @@
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import { ConfirmForm } from "@/components/confirm-form";
 import { ActionForm, SubmitButton, TextField } from "@/components/form";
 import { Blocks } from "@/components/skeleton";
+import { panelStyles } from "@/components/styles";
 import { getSetup } from "@/data/shopify";
 import { requestOrigin } from "@/lib/origin";
 import { requireOwner } from "@/lib/session";
@@ -75,12 +77,12 @@ async function Shopify({ params, searchParams }: Props) {
   return (
     <>
       {problem && (
-        <p role="alert" className="panel p-5 font-medium">
+        <p role="alert" className={twMerge(panelStyles, "p-5 font-medium")}>
           {problem}
         </p>
       )}
       {connection ? (
-        <section className="panel grid gap-4 p-5">
+        <section className={twMerge(panelStyles, "grid gap-4 p-5")}>
           <h2 className="font-display text-lg font-semibold">
             {active ? "Connected" : "Connection lost"}
           </h2>
@@ -107,7 +109,7 @@ async function Shopify({ params, searchParams }: Props) {
         </section>
       ) : (
         app && (
-          <section className="panel grid gap-4 p-5">
+          <section className={twMerge(panelStyles, "grid gap-4 p-5")}>
             <h2 className="font-display text-lg font-semibold">
               Not connected yet
             </h2>
@@ -128,7 +130,7 @@ async function Shopify({ params, searchParams }: Props) {
         )
       )}
       {active ? (
-        <details className="panel" open={!!problem || changing}>
+        <details className={panelStyles} open={!!problem || changing}>
           <summary className="px-5 py-4 font-medium">
             Connect again, or use another shop or app
           </summary>
@@ -143,7 +145,7 @@ async function Shopify({ params, searchParams }: Props) {
           </div>
         </details>
       ) : (
-        <section className="panel grid gap-4 p-5">
+        <section className={twMerge(panelStyles, "grid gap-4 p-5")}>
           <h2 className="font-display text-lg font-semibold">Connect a shop</h2>
           {form}
         </section>
@@ -229,10 +231,7 @@ function ConnectForm({
           autoComplete="new-password"
           required={!clientId}
         />
-        <SubmitButton
-          className="btn btn-primary justify-self-start"
-          pending="Connecting…"
-        >
+        <SubmitButton className="justify-self-start" pending="Connecting…">
           Connect
         </SubmitButton>
       </ActionForm>

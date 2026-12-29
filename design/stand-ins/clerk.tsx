@@ -1,9 +1,5 @@
 "use client";
 
-/**
- * Replaces @clerk/nextjs. The sign-in page lists people to be, instead of
- * Clerk's form. That form is Clerk's own, so there's nothing in it to design.
- */
 import { useSearchParams } from "next/navigation";
 import {
   type ReactNode,
@@ -11,6 +7,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+/**
+ * Replaces @clerk/nextjs. The sign-in page lists people to be, instead of
+ * Clerk's form. That form is Clerk's own, so there's nothing in it to design.
+ */
+import { linkStyles, panelStyles } from "@/components/styles";
 import type { Person } from "../server";
 import { defaultViewer, nobody, viewerCookie } from "./viewer";
 
@@ -75,7 +76,7 @@ export function SignIn() {
     { id: nobody, name: "Nobody", stores: ["signed out"] },
   ];
   return (
-    <div className="panel w-full max-w-md p-6">
+    <div className={`${panelStyles} w-full max-w-md p-6`}>
       <h1 className="font-display text-xl font-semibold">Who are you?</h1>
       <p className="mt-1 text-sm text-soft">
         Design mode has no passwords. You can also add ?as=name to any address.
@@ -86,7 +87,7 @@ export function SignIn() {
             <a
               href={viewer ? as(id) : undefined}
               aria-current={id === viewer ? "true" : undefined}
-              className="link font-medium wrap-anywhere"
+              className={`${linkStyles} font-medium wrap-anywhere`}
             >
               {name}
             </a>{" "}

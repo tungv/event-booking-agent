@@ -2,9 +2,12 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import { SeatPrice } from "@/components/event-card";
 import { NextSession } from "@/components/next-session";
 import { Blocks } from "@/components/skeleton";
+import { panelStyles } from "@/components/styles";
+import { ticketBody, ticketStub, ticketStyles } from "@/components/ticket";
 import { listPublishedEvents, type PublicEvent } from "@/data/events";
 import { getStoreBySlug, type PublicStore } from "@/data/stores";
 
@@ -28,14 +31,14 @@ async function Events({ params }: Pick<PageProps<"/s/[store]">, "params">) {
       </h1>
       <p className="mt-2 max-w-prose text-lg text-soft">{store.tagline}</p>
       {events.length === 0 ? (
-        <p className="panel mt-8 p-6 text-soft">
+        <p className={twMerge(panelStyles, "mt-8 p-6 text-soft")}>
           Nothing is scheduled at the moment. New events show up here as soon as
           the store publishes them.
         </p>
       ) : (
         <ul className="mt-8 grid gap-5">
           {events.map((event, index) => (
-            <li key={event.id} className="ticket-slot">
+            <li key={event.id} className="@container">
               <EventTicket event={event} store={store} eager={index < 2} />
             </li>
           ))}
@@ -56,8 +59,8 @@ function EventTicket({
 }) {
   const [cover] = event.media;
   return (
-    <article className="ticket group relative">
-      <div className="ticket-body flex overflow-hidden">
+    <article className={`${ticketStyles} group relative`}>
+      <div className={`${ticketBody} flex overflow-hidden`}>
         {cover && (
           <div className="relative w-28 shrink-0 sm:w-48">
             <Image
@@ -91,7 +94,7 @@ function EventTicket({
           </p>
         </div>
       </div>
-      <div className="ticket-stub flex items-center p-4 sm:p-5">
+      <div className={`${ticketStub} flex items-center p-4 sm:p-5`}>
         <NextSession event={event} store={store} />
       </div>
     </article>

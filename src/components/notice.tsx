@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { buttonStyles } from "@/components/button";
 
 export function Notice({
   title,
@@ -14,7 +15,7 @@ export function Notice({
         {title}
       </h1>
       <p className="mt-3 text-soft">{children}</p>
-      <Link href="/" className="btn mt-6">
+      <Link href="/" className={buttonStyles({ className: "mt-6" })}>
         See all stores
       </Link>
     </div>

@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
+import { twMerge } from "tailwind-merge";
 import { Blocks } from "@/components/skeleton";
 import { RunBadge } from "@/components/status";
+import { linkStyles, panelStyles } from "@/components/styles";
 import {
   getConversation,
   operatorStores,
@@ -59,7 +61,10 @@ async function Trace({ params }: Pick<Props, "params">) {
   const { agent, createdAt, runs } = conversation;
   return (
     <>
-      <Link href={`/agentops?store=${store.slug}`} className="link text-sm">
+      <Link
+        href={`/agentops?store=${store.slug}`}
+        className={twMerge(linkStyles, "text-sm")}
+      >
         Conversations in {store.name}
       </Link>
       <h1 className="mt-3 font-display text-3xl font-bold tracking-tight">
@@ -72,7 +77,7 @@ async function Trace({ params }: Pick<Props, "params">) {
       </p>
       <ol className="mt-6 grid gap-5">
         {runs.map((run) => (
-          <li key={run.id} className="panel">
+          <li key={run.id} className={panelStyles}>
             <RunTrace run={run} agent={agent} timeZone={store.timezone} />
           </li>
         ))}

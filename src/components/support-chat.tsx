@@ -3,7 +3,10 @@
 import { Show } from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { twMerge } from "tailwind-merge";
 import type { SupportMessage } from "@/agent/support-agent";
+import { buttonStyles } from "@/components/button";
+import { panelStyles } from "@/components/styles";
 import {
   ApprovalCard,
   ChatPanel,
@@ -57,7 +60,7 @@ function SignInFirst() {
       <p>Sign in, so the assistant can find and manage your bookings.</p>
       <Link
         href={`/sign-in?redirect_url=${encodeURIComponent(pathname)}`}
-        className="btn btn-primary"
+        className={buttonStyles({ variant: "primary" })}
       >
         Sign in
       </Link>
@@ -84,7 +87,10 @@ function Part({
               <Link
                 href={`/s/${slug}/events/${event.slug}`}
                 onClick={onNavigate}
-                className="panel block px-3.5 py-2.5 hover:border-curtain"
+                className={twMerge(
+                  panelStyles,
+                  "block px-3.5 py-2.5 hover:border-curtain",
+                )}
               >
                 <span className="font-medium">{event.title}</span>
                 <span className="block text-sm text-soft">
@@ -201,7 +207,10 @@ function BookingCard({
       <Link
         href={`/s/${slug}/bookings/${booking.id}`}
         onClick={onNavigate}
-        className="panel block px-3.5 py-2.5 hover:border-curtain"
+        className={twMerge(
+          panelStyles,
+          "block px-3.5 py-2.5 hover:border-curtain",
+        )}
       >
         <span className="font-medium">{booking.event}</span>
         <span className="block text-sm text-soft">
@@ -220,7 +229,11 @@ function BookingCard({
           href={payLink}
           target="_blank"
           rel="noreferrer"
-          className="btn btn-primary btn-small mt-2"
+          className={buttonStyles({
+            variant: "primary",
+            small: true,
+            className: "mt-2",
+          })}
         >
           Pay by {payBy}
         </a>

@@ -5,6 +5,7 @@ import {
 } from "@tungv/ui-sdk-grid-list";
 import Link from "next/link";
 import { Suspense } from "react";
+import { buttonStyles } from "@/components/button";
 import { ConfirmForm } from "@/components/confirm-form";
 import {
   ActionForm,
@@ -88,13 +89,17 @@ async function BookingQueue({ params, searchParams }: Props) {
   );
   return (
     <>
-      <nav aria-label="Filter" className="booking-queues flex flex-wrap gap-2">
+      <nav aria-label="Filter" data-queues="" className="flex flex-wrap gap-2">
         {bookingViews.map((option) => (
           <Link
             key={option}
             href={`/s/${slug}/admin/bookings?${new URLSearchParams({ view: option, size: String(list.size), sort: list.column, direction: list.direction, ...(list.q ? { q: list.q } : {}) })}`}
             aria-current={option === view ? "page" : undefined}
-            className="btn btn-small aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-white"
+            className={buttonStyles({
+              small: true,
+              className:
+                "aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-white",
+            })}
           >
             {labels[option]}
             <QueueCount count={counts[option]} />
@@ -217,12 +222,7 @@ function BookingRow({
                 className="flex flex-wrap items-center gap-2"
               >
                 {pending && (
-                  <SubmitButton
-                    grid
-                    name="intent"
-                    value="accept"
-                    className="btn btn-primary btn-small"
-                  >
+                  <SubmitButton grid name="intent" value="accept" small>
                     Accept
                   </SubmitButton>
                 )}
@@ -231,18 +231,14 @@ function BookingRow({
                     grid
                     name="intent"
                     value="mark-paid"
-                    className="btn btn-small"
+                    variant="default"
+                    small
                   >
                     Approve payment
                   </SubmitButton>
                 )}
                 {refund && (
-                  <SubmitButton
-                    grid
-                    name="intent"
-                    value="refund"
-                    className="btn btn-primary btn-small"
-                  >
+                  <SubmitButton grid name="intent" value="refund" small>
                     Approve refund
                   </SubmitButton>
                 )}

@@ -1,10 +1,22 @@
+"use client";
+
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { startTransition, useOptimistic } from "react";
 import type { listEventsForStaff } from "@/data/events";
 import { formatTime, locale } from "@/lib/format";
-import { toLocalInput } from "@/lib/time";
+
+type StaffEvent = Awaited<ReturnType<typeof listEventsForStaff>>[number];
 
 type Props = {
-  events: Awaited<ReturnType<typeof listEventsForStaff>>;
+  entries: {
+    event: Pick<StaffEvent, "id" | "title" | "status">;
+    session: Pick<
+      StaffEvent["sessions"][number],
+      "id" | "startsAt" | "status" | "seatsTaken" | "capacity"
+    >;
+    key: string;
+  }[];
   slug: string;
   timezone: string;
   month: string;
@@ -12,12 +24,27 @@ type Props = {
 };
 
 export function SessionCalendar({
-  events,
+  entries,
   slug,
   timezone,
-  month,
+  month: confirmedMonth,
   current,
 }: Props) {
+  const router = useRouter();
+  const [month, setMonth] = useOptimistic(confirmedMonth);
+  function monthLink(target: string) {
+    const href = `?month=${target}`;
+    return {
+      href,
+      onNavigate(event: { preventDefault(): void }) {
+        event.preventDefault();
+        startTransition(() => {
+          setMonth(target);
+          router.push(href, { scroll: false });
+        });
+      },
+    };
+  }
   // Use UTC for date-only arithmetic after converting session times to store dates.
   const first = new Date(`${month}-01T00:00:00Z`);
   const date = (offset: number, day = 1) =>
@@ -26,18 +53,7 @@ export function SessionCalendar({
     );
   const leading = (first.getUTCDay() + 6) % 7;
   const days = date(1, 0).getUTCDate();
-  const sessions = events
-    .flatMap((event) =>
-      event.sessions.map((session) => ({
-        event,
-        session,
-        key: toLocalInput(session.startsAt, timezone).slice(0, 10),
-      })),
-    )
-    .filter((item) => item.key.startsWith(month))
-    .sort(
-      (a, b) => a.session.startsAt.getTime() - b.session.startsAt.getTime(),
-    );
+  const sessions = entries.filter((item) => item.key.startsWith(month));
   const grouped = Map.groupBy(sessions, (item) => item.key);
   return (
     <section
@@ -62,23 +78,17 @@ export function SessionCalendar({
           <Link
             className="btn"
             aria-label="Previous month"
-            href={`?month=${date(-1).toISOString().slice(0, 7)}`}
-            scroll={false}
+            {...monthLink(date(-1).toISOString().slice(0, 7))}
           >
             ←
           </Link>
-          <Link
-            className="btn"
-            href={`?month=${current.slice(0, 7)}`}
-            scroll={false}
-          >
+          <Link className="btn" {...monthLink(current.slice(0, 7))}>
             Today
           </Link>
           <Link
             className="btn"
             aria-label="Next month"
-            href={`?month=${date(1).toISOString().slice(0, 7)}`}
-            scroll={false}
+            {...monthLink(date(1).toISOString().slice(0, 7))}
           >
             →
           </Link>

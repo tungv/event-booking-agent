@@ -6,7 +6,7 @@ import { listEventsForStaff } from "@/data/events";
 import { formatDate, formatMoney } from "@/lib/format";
 import { requireStaff } from "@/lib/session";
 
-import { today } from "@/lib/time";
+import { today, toLocalInput } from "@/lib/time";
 import { SessionCalendar } from "./session-calendar";
 
 type Props = PageProps<"/s/[store]/admin/events">;
@@ -54,7 +54,32 @@ async function Events({ params, searchParams }: Props) {
       </div>
       {calendar ? (
         <SessionCalendar
-          events={events}
+          entries={events
+            .flatMap(({ id, title, status, sessions }) =>
+              sessions.map(
+                ({
+                  id: sessionId,
+                  startsAt,
+                  status: sessionStatus,
+                  seatsTaken,
+                  capacity,
+                }) => ({
+                  event: { id, title, status },
+                  session: {
+                    id: sessionId,
+                    startsAt,
+                    status: sessionStatus,
+                    seatsTaken,
+                    capacity,
+                  },
+                  key: toLocalInput(startsAt, store.timezone).slice(0, 10),
+                }),
+              ),
+            )
+            .sort(
+              (a, b) =>
+                a.session.startsAt.getTime() - b.session.startsAt.getTime(),
+            )}
           slug={slug}
           timezone={store.timezone}
           month={month}

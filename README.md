@@ -55,9 +55,21 @@ The payment tests record a sequence of states for each of three scenarios. [TLA-
 - Checkout covers one replacement and payment in either tab. Restoring the original draft simulates a late payment. Whether Shopify permits it remains open.
 - Recurrence calls the application helpers directly for four starting dates, five modes and six indices. A separate check crosses the year 9999 boundary.
 
-A green run means the bounded checks passed and all four known failures in [#43](https://github.com/tungv/event-booking-agent/issues/43) reproduced. Look for `Known counterexample` in the log and read the numbered states above it. The runner accepts only exit 12 for the named invariant. Unexpected passes, other failures and trace mismatches fail CI.
+All properties are required. A trace mismatch or invariant failure fails CI. Read the numbered states in the log, reproduce the ordering in the payment fixtures and update the model alongside any behavior change. See [#43](https://github.com/tungv/event-booking-agent/issues/43) for the original counterexamples.
 
-When fixing a finding, update its trace scenario and model to reflect the fix. Move its property from the expected failures in `verification/run.ts` into the corresponding model as a required invariant. For overflow, remove the expected failure argument. Run the suite again and review the explored states.
+Withdrawn drafts are archived from deployment onward. A sync checks the original shop for late charges and refunds matching booking lines with a stable key per attempt and booking. The daily job rechecks withdrawn drafts for seven days, including after the replacement payment closes. Older attempts still get checked on explicit sync. A refund decision becomes final once its key is saved, so a failed approval must be retried instead of declined.
+
+### Mutation testing
+
+Run `bun run test:mutations` with Node 24 and the project's Bun version. StrykerJS runs the booking authorization, payments, settlement and Shopify webhook integration tests with the TLA trace fixtures enabled, first unchanged and then for each generated mutant. Use `bun run test:mutations:full-suite` to run every Bun test against the same targets. Each sandbox uses an in-memory database and the fake shop. Stryker's command runner reports the suite as one test and scores each mutant from the process result. Check the failure output for unrelated errors before interpreting a kill.
+
+Nightly runs focus on eight decisions in `stryker.config.mjs`. They cover group booking completeness, series capacity, checkout quantity, seat expiry, partial refunds, withdrawn drafts, refund keys and mapping webhook orders to payments. The config resolves their source lines on each run and fails if a target is missing or ambiguous. PostgreSQL triggers remain covered by the authorization tests. StrykerJS does not mutate SQL.
+
+Open `reports/mutation/mutation.html` to inspect the generated changes and survivors. The workflow retains HTML and JSON reports for 14 days. A score below 90% fails the job. This score applies only to the selected statements. Use `bun run test:mutations:full-suite --mutate src/lib/repeat.ts` for code outside the integration suite.
+
+For the entire application, run `bun run test:mutations:all --dryRunOnly` to count mutants and verify the instrumented baseline. Remove `--dryRunOnly` to test every mutant. This includes all TypeScript and TSX under `src`, including the hidden `.well-known` route. It excludes SQL, test fixtures outside `src`, and tooling. At roughly 12,800 mutants and 26 seconds per suite, two workers would need about 46 hours before overhead. A dry run does not measure mutation score.
+
+GitHub checks the default branch nightly at 19:17 UTC (02:17 in Vietnam). The first run tests the current commit. Later runs skip installation and testing if the commit matches the previous completed nightly run, including a failed run. Re-run a failed job manually to retry the same commit. Pull requests and pushes continue to run the separate TLA checks.
 
 ## Design mode
 

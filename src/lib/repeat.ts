@@ -50,7 +50,10 @@ export function repeatDates(
           times,
           repeat === "day" ? [0, 1, 2, 3, 4, 5, 6] : weekdays,
         );
-  return dates.map((date) => new Date(date).toISOString().slice(0, 10));
+  // Calendar inputs support four-digit years. Stop before expanded ISO years.
+  return dates
+    .filter((date) => date < Date.UTC(10000, 0, 1))
+    .map((date) => new Date(date).toISOString().slice(0, 10));
 }
 
 /** The same dates always make the same rule, so that two can be compared. */

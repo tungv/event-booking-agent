@@ -318,3 +318,9 @@ describe("time zone map", () => {
     expect(offsetName("Asia/Atlantis")).toBe("");
   });
 });
+
+test("series stop at the last representable calendar year", () => {
+  for (const mode of ["day", "week", "fortnight", "date", "weekday"] as const) {
+    expect(repeatDates("9999-12-31", mode, 2)).toEqual(["9999-12-31"]);
+  }
+});

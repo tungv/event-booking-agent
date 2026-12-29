@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const dir = mkdtempSync(join(tmpdir(), "doorlist-tla-"));
 const model = (name: string) => `verification/${name}.tla.ts`;
-function check(file: string, trace?: string, expected?: string) {
+function check(file: string, trace?: string) {
   const result = Bun.spawnSync([
     process.execPath,
     "node_modules/tla/dist/cli.js",
@@ -14,15 +14,6 @@ function check(file: string, trace?: string, expected?: string) {
   const output = result.stdout.toString() + result.stderr.toString();
   console.log(output);
   if (
-    expected &&
-    result.exitCode === 12 &&
-    output.includes(`Invariant ${expected} is violated.`)
-  ) {
-    console.warn(`Known counterexample #43: ${expected}`);
-    return;
-  }
-  if (
-    expected ||
     result.exitCode !== 0 ||
     !output.includes(
       trace
@@ -32,16 +23,6 @@ function check(file: string, trace?: string, expected?: string) {
   ) {
     throw Error(`Unexpected TLA result for ${file} (exit ${result.exitCode})`);
   }
-}
-// Run each open property independently so one failure cannot hide another.
-function known(name: string, property: string, expression: string) {
-  const file = join(dir, `${property}.tla.ts`);
-  writeFileSync(
-    file,
-    readFileSync(model(name), "utf8") +
-      `\nexport const ${property}=()=>${expression}\n`,
-  );
-  check(file, undefined, property);
 }
 try {
   const env: NodeJS.ProcessEnv = { ...process.env, TLA_TRACE_DIR: dir };
@@ -68,22 +49,7 @@ try {
     check(model(name));
   }
   check(model("series"));
-  known(
-    "refund",
-    "consistentDecision",
-    'status!=="refund_declined" || sent===0',
-  );
-  known(
-    "checkout",
-    "accounted",
-    "!(checked && replaced && oldPaid && !recorded && refunds===0)",
-  );
-  known(
-    "checkout",
-    "singleCharge",
-    "!(checked && replaced && oldPaid && currentPaid && refunds===0)",
-  );
-  check(model("overflow"), undefined, "validDates");
+  check(model("overflow"));
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

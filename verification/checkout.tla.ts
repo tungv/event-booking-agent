@@ -25,8 +25,13 @@ export function payCurrent() {
 }
 export function sync() {
   recorded = currentPaid;
+  if (replaced && oldPaid) refunds = 1;
   checked = true;
 }
+export const accounted = () =>
+  !(checked && replaced && oldPaid && !recorded && refunds === 0);
+export const singleCharge = () =>
+  !(checked && replaced && oldPaid && currentPaid && refunds === 0);
 export const recordedOnlyAfterPayment = () => !recorded || currentPaid;
 export const synchronized = () => !checked || recorded === currentPaid;
 export const refundRequiresPayment = () =>

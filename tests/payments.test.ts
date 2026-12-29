@@ -1,5 +1,5 @@
 /** Paying for bookings in Shopify, with a fake shop. Each test has its own store. */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { Client } from "pg";
 import { joinStore } from "@/data/accounts";
@@ -28,6 +28,7 @@ import {
 } from "@/data/payments";
 import { disconnectShop, getConnection, saveConnection } from "@/data/shopify";
 import { createStore } from "@/data/stores";
+import * as db from "@/db/client";
 import { withPayments, withTenant } from "@/db/client";
 import {
   bookings,
@@ -282,7 +283,7 @@ describe("what Shopify says", () => {
   });
 
   test("counts however often and late it's heard", async () => {
-    const { shop, checkout, sync, stateOf, staff } = await open("twice");
+    const { shop, checkout, sync, stateOf } = await open("twice");
     const { id, draftId, paymentId } = await checkout();
     shop.pay(draftId);
     // The refund can be heard of before the payment.
@@ -291,7 +292,21 @@ describe("what Shopify says", () => {
     expect(all).toEqual(["refunded", "refunded", "refunded"]);
     expect(await sync(paymentId)).toBe("refunded");
     expect(await stateOf(id)).toEqual(["cancelled", "refunded", 10000]);
-    expect(await syncPayment(staff.storeId, crypto.randomUUID())).toBeNull();
+  });
+
+  test.serial("a missing payment stops after the initial lookup", async () => {
+    const { storeId } = await open("missing");
+    // A withdrawn draft belongs to an existing payment. Don't open another
+    // transaction to search for drafts when the payment itself was absent.
+    const transactions = spyOn(db, "withPayments");
+    try {
+      expect(await syncPayment(storeId, crypto.randomUUID())).toBeNull();
+      expect(
+        transactions.mock.calls.filter(([id]) => id === storeId),
+      ).toHaveLength(1);
+    } finally {
+      transactions.mockRestore();
+    }
   });
 
   test("another draft order doesn't pay for it", async () => {
@@ -403,6 +418,31 @@ describe("before it's paid", () => {
     shop.pay(next.shopify_draft_order_id);
     expect(await sync(paymentId)).toBe("paid");
     expect(await stateOf(id)).toEqual(["pending", "paid", 20000]);
+  });
+
+  test("a late charge on an earlier draft is refunded once even after the replacement is paid", async () => {
+    const { shop, checkout, ann, sessionIds, paymentOf, sync } =
+      await open("oldtab");
+    const { id, draftId, paymentId } = await checkout();
+    const old = shop.draftOrders.get(draftId);
+    if (!old) throw Error("Missing original draft");
+    await changeBooking(ann, id, { sessionId: sessionIds[0], seats: 3 });
+    const current = (await paymentOf(id)).shopify_draft_order_id;
+    shop.pay(current);
+    await sync(paymentId);
+    shop.draftOrders.set(draftId, old);
+    shop.pay(draftId);
+    shop.fail("refundLine");
+    await expect(sync(paymentId)).rejects.toThrow("down");
+    shop.recover();
+    await Promise.all([sync(paymentId), sync(paymentId)]);
+    expect(shop.refunds.size).toBe(1);
+    expect(old.lines[0].refundedMinor).toBe(10000);
+    expect(shop.draftOrders.get(current)?.lines[0].refundedMinor).toBe(0);
+    expect(await paymentOf(id)).toMatchObject({
+      status: "paid",
+      amount_minor: 15000,
+    });
   });
 
   test("a change that's refused leaves something to pay", async () => {
@@ -784,6 +824,9 @@ describe("a refund", () => {
     expect(await code(resolveBooking(staff, id, "refund", ""))).toBe(
       "REFUND_FAILED",
     );
+    expect(await code(resolveBooking(staff, id, "decline-refund", ""))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
     shop.refundLine = real;
     await resolveBooking(staff, id, "refund", "");
     expect((await stateOf(id))[1]).toBe("refunded");
@@ -1082,7 +1125,9 @@ if (traceDir) {
     const refund = shop.refundLine.bind(shop);
     shop.refundLine = async (input) => {
       trace.push(await snapshot());
-      await resolveBooking(staff, id, "decline-refund", "");
+      expect(await code(resolveBooking(staff, id, "decline-refund", ""))).toBe(
+        "PAYMENT_NOT_ALLOWED",
+      );
       trace.push(await snapshot());
       await refund(input);
       trace.push(await snapshot());
@@ -1122,6 +1167,9 @@ if (traceDir) {
     trace.push(await snapshot());
     await sync(paymentId);
     trace.push(await snapshot(true));
+    expect(old.lines[0].refundedMinor).toBe(10000);
+    expect(shop.refunds.size).toBe(1);
+    expect((await paymentOf(id)).amount_minor).toBe(15000);
     await Bun.write(`${traceDir}/checkout.json`, JSON.stringify(trace));
   });
 }

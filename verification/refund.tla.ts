@@ -5,7 +5,7 @@ export function approve() {
   if (status === "refund_requested") key = true;
 }
 export function decline() {
-  if (status === "refund_requested") status = "refund_declined";
+  if (!key && status === "refund_requested") status = "refund_declined";
 }
 export function shopAccepts() {
   if (key && sent === 0) sent = 1;
@@ -19,4 +19,6 @@ export function secondApprovalCompletes() {
     status = "refunded";
   }
 }
+export const consistentDecision = () =>
+  status !== "refund_declined" || sent === 0;
 export const once = () => sent <= 1 && (status !== "refunded" || sent === 1);

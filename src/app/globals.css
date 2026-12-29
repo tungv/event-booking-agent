@@ -185,6 +185,32 @@
 .ticket {
   --notch: 0.5rem;
   --stub: 10.5rem;
+  --stacked-stub:
+    radial-gradient(
+      circle at 0 0,
+      transparent var(--notch),
+      #000 calc(var(--notch) + 0.5px)
+    )
+    left / 51% 100% no-repeat,
+    radial-gradient(
+      circle at 100% 0,
+      transparent var(--notch),
+      #000 calc(var(--notch) + 0.5px)
+    )
+    right / 51% 100% no-repeat;
+  --stacked-body:
+    radial-gradient(
+      circle at 0 100%,
+      transparent var(--notch),
+      #000 calc(var(--notch) + 0.5px)
+    )
+    left / 51% 100% no-repeat,
+    radial-gradient(
+      circle at 100% 100%,
+      transparent var(--notch),
+      #000 calc(var(--notch) + 0.5px)
+    )
+    right / 51% 100% no-repeat;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--stub);
   filter: drop-shadow(0 1px 1px rgb(24 26 33 / 0.1));
@@ -238,34 +264,10 @@
     grid-template-rows: 1fr auto;
   }
   .ticket-body {
-    mask:
-      radial-gradient(
-        circle at 0 100%,
-        transparent var(--notch),
-        #000 calc(var(--notch) + 0.5px)
-      )
-      left / 51% 100% no-repeat,
-      radial-gradient(
-        circle at 100% 100%,
-        transparent var(--notch),
-        #000 calc(var(--notch) + 0.5px)
-      )
-      right / 51% 100% no-repeat;
+    mask: var(--stacked-body);
   }
   .ticket-stub {
-    mask:
-      radial-gradient(
-        circle at 0 0,
-        transparent var(--notch),
-        #000 calc(var(--notch) + 0.5px)
-      )
-      left / 51% 100% no-repeat,
-      radial-gradient(
-        circle at 100% 0,
-        transparent var(--notch),
-        #000 calc(var(--notch) + 0.5px)
-      )
-      right / 51% 100% no-repeat;
+    mask: var(--stacked-stub);
   }
   .ticket-stub::before {
     inset: 0 0.875rem auto;
@@ -274,6 +276,45 @@
   }
 }
 
+.event-grid > .ticket-slot {
+  container-type: normal;
+  display: grid;
+  grid-row: span 6;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.event-card {
+  grid-row: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+}
+.event-card .ticket-body {
+  mask: var(--stacked-body);
+}
+.event-card .ticket-stub {
+  mask: var(--stacked-stub);
+}
+.event-card .ticket-stub::before {
+  inset: 0 0.875rem auto;
+  border-left: 0;
+  border-top: 2px dashed var(--color-line);
+}
+
+/* Share the cover, store, title, summary, price and stub rows. */
+.ticket.event-card,
+.event-card .ticket-body,
+.event-card .event-details {
+  display: grid;
+  grid-template-rows: subgrid;
+}
+.event-card .ticket-body {
+  grid-row: span 5;
+}
+.event-card .event-details {
+  grid-row: span 4;
+}
+.event-card .ticket-stub {
+  align-items: start;
+}
 /* The chats open from the side on wide screens. */
 .chat-sheet {
   display: flex;

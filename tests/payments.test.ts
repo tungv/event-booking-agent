@@ -1043,3 +1043,85 @@ test("a query that fails doesn't tell which values it had", async () => {
   expect(error.message).toStartWith("Failed query");
   expect(Bun.inspect(error)).not.toContain("secret-link");
 });
+
+// The verification runner supplies a private temporary directory. Only model
+// variables leave the fixture, never booking references or customer data.
+const traceDir = process.env.TLA_TRACE_DIR;
+if (traceDir) {
+  test("TLA seat capacity", async () => {
+    const { book, left, customer } = await open("capacity");
+    const bob = await customer("bob");
+    const snapshot = async () => ({ remaining: (await left())[0] });
+    const trace = [await snapshot()];
+    await book([0], 3);
+    trace.push(await snapshot());
+    expect(await code(book([0], 3, bob))).toBe("event_sessions_not_oversold");
+    trace.push(await snapshot());
+    await book([0], 2, bob);
+    trace.push(await snapshot());
+    expect(trace.map((s) => s.remaining)).toEqual([5, 2, 2, 0]);
+    await Bun.write(`${traceDir}/seats.json`, JSON.stringify(trace));
+  });
+  test("TLA refund decision", async () => {
+    const { ann, staff, shop, checkout, sync } = await open("decision");
+    const { id, draftId, paymentId } = await checkout();
+    shop.pay(draftId);
+    await sync(paymentId);
+    await cancelBooking(ann, id, { reason: "sick", requestRefund: true });
+    const trace = [];
+    const snapshot = async () => {
+      const [row] = await withPayments(staff.storeId, (tx) =>
+        tx
+          .select({ key: bookings.refundKey, status: bookings.paymentStatus })
+          .from(bookings)
+          .where(eq(bookings.id, id)),
+      );
+      return { key: !!row.key, status: row.status, sent: shop.refunds.size };
+    };
+    trace.push(await snapshot());
+    const refund = shop.refundLine.bind(shop);
+    shop.refundLine = async (input) => {
+      trace.push(await snapshot());
+      await resolveBooking(staff, id, "decline-refund", "");
+      trace.push(await snapshot());
+      await refund(input);
+      trace.push(await snapshot());
+    };
+    await resolveBooking(staff, id, "refund", "");
+    trace.push(await snapshot());
+    await Bun.write(`${traceDir}/refund.json`, JSON.stringify(trace));
+  });
+  test("TLA replaced checkout", async () => {
+    const { ann, shop, checkout, sync, sessionIds, paymentOf } =
+      await open("replacement");
+    const { id, draftId, paymentId } = await checkout();
+    const old = shop.draftOrders.get(draftId);
+    if (!old) throw Error("Missing original draft");
+    const snapshot = async (checked = false) => {
+      const row = await paymentOf(id);
+      const current = row.shopify_draft_order_id;
+      return {
+        replaced: current !== draftId,
+        oldPaid: !!old.orderId,
+        currentPaid: !!shop.draftOrders.get(current)?.orderId,
+        recorded: row.status === "paid",
+        checked,
+        refunds: shop.refunds.size,
+      };
+    };
+    const trace = [await snapshot()];
+    await changeBooking(ann, id, { sessionId: sessionIds[0], seats: 3 });
+    trace.push(await snapshot());
+    // Same conditional late-tab assumption as payTooLate above.
+    shop.draftOrders.set(draftId, old);
+    shop.pay(draftId);
+    trace.push(await snapshot());
+    await sync(paymentId);
+    trace.push(await snapshot(true));
+    shop.pay((await paymentOf(id)).shopify_draft_order_id);
+    trace.push(await snapshot());
+    await sync(paymentId);
+    trace.push(await snapshot(true));
+    await Bun.write(`${traceDir}/checkout.json`, JSON.stringify(trace));
+  });
+}

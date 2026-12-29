@@ -12,6 +12,7 @@
     "format": "biome format --write",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "bun --env-file=.env.local test --concurrent --timeout 30000",
+    "verify:tla": "bun --no-env-file verification/run.ts",
     "eval:investigator": "bun --env-file=.env.local --conditions=react-server --preload ./evals/cache.ts evals/investigator/run.ts",
     "eval:ablation": "bun --env-file=.env.local --conditions=react-server --preload ./evals/cache.ts evals/investigator/run.ts --ablation",
     "eval": "bun --env-file=.env.local --conditions=react-server --preload ./evals/preload.ts evals/run.ts",
@@ -57,6 +58,7 @@
     "drizzle-kit": "^0.31.11",
     "sharp": "^0.35.6",
     "tailwindcss": "4.3.3",
+    "tla": "0.0.35",
     "typescript": "^5"
   },
   "packageManager": "bun@1.4.2",

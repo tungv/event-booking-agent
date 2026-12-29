@@ -25,7 +25,7 @@ export function SiteHeader({
           href="/"
           className={
             landing
-              ? "font-editorial text-[2rem] tracking-[-0.045em] max-[761px]:text-[1.4rem]"
+              ? "font-display font-bold text-[2rem] tracking-[-0.045em] max-[761px]:text-[1.4rem]"
               : "font-display text-xl font-bold tracking-tight"
           }
         >

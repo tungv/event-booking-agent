@@ -30,7 +30,7 @@ export default function Home() {
           <div className="flex flex-wrap items-baseline justify-between gap-x-6">
             <h2
               id="soon"
-              className="font-editorial text-[2rem] font-normal tracking-[-0.045em]"
+              className="font-display font-bold text-[2rem] tracking-[-0.045em]"
             >
               Coming up
             </h2>
@@ -58,7 +58,7 @@ export default function Home() {
         >
           <h2
             id="stores"
-            className="font-editorial text-[2rem] font-normal tracking-[-0.045em]"
+            className="font-display font-bold text-[2rem] tracking-[-0.045em]"
           >
             Stores
           </h2>
@@ -132,7 +132,7 @@ async function YourStores() {
     <section aria-labelledby="yours">
       <h2
         id="yours"
-        className="font-editorial text-[2rem] font-normal tracking-[-0.045em]"
+        className="font-display font-bold text-[2rem] tracking-[-0.045em]"
       >
         Your accounts
       </h2>

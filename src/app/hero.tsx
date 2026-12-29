@@ -14,7 +14,7 @@ export function Hero({ children }: { children: ReactNode }) {
       {children}
       <div className="relative mx-auto mt-6 max-w-5xl rounded-t-[2rem] bg-sand pt-12 pr-[min(46vw,29rem)] pl-[min(5vw,3rem)] max-[761px]:mt-4 max-[761px]:px-[6%] max-[761px]:pt-8">
         <h1
-          className={`${fade} relative font-editorial text-[clamp(2.5rem,6.7vw,4.5rem)] leading-[0.99] tracking-[-0.045em]`}
+          className={`${fade} relative font-display font-bold text-[clamp(2.5rem,6.7vw,4.5rem)] leading-[0.99] tracking-[-0.045em]`}
         >
           Host events.
           <br />

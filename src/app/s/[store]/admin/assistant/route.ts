@@ -5,7 +5,7 @@ import { createEventAgent } from "@/agent/event-agent";
 import { eventModel } from "@/agent/model";
 import { respond } from "@/agent/respond";
 import { startTrace } from "@/agent/trace";
-import { forgetChats } from "@/data/chats";
+import { chatHistory, forgetChats } from "@/data/chats";
 import { tags } from "@/lib/cache-tags";
 import { currentProfile, requireStaff } from "@/lib/session";
 
@@ -63,12 +63,21 @@ async function find({ params }: Context) {
 }
 
 /** Their chat, for when they come back to it. */
-export async function GET(_: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
   const { store, owner } = await find(context);
-  return Response.json(await restore(owner, store.timezone));
+  const query = new URL(request.url).searchParams;
+  if (query.has("history"))
+    return Response.json(owner ? await chatHistory(owner) : []);
+  const selected = query.get("chat") ?? undefined;
+  const chat = owner
+    ? await restore(owner, store.timezone, undefined, selected)
+    : { messages: [], id: undefined };
+  return Response.json(chat, {
+    status: selected !== undefined && !chat.id ? 404 : 200,
+  });
 }
 
-/** Starts over. */
+/** Clears all chats with this assistant. */
 export async function DELETE(_: Request, context: Context) {
   const { owner } = await find(context);
   await forgetChats(owner);

@@ -127,10 +127,18 @@ export function Conversation<Message extends UIMessage>(
   );
   const [attempt, setAttempt] = useState(0);
 
+  const [selected, select] = useState<string>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: loads it once more for each attempt
   useEffect(() => {
     const left = new AbortController();
-    fetch(api, { signal: left.signal, cache: "no-store" })
+    if (selected === "") {
+      setChat({ messages: [] });
+      return;
+    }
+    fetch(selected ? `${api}?chat=${encodeURIComponent(selected)}` : api, {
+      signal: left.signal,
+      cache: "no-store",
+    })
       .then(async (response) => {
         if (!response.ok) throw new Error(`It answered ${response.status}.`);
         setChat(await response.json());
@@ -139,9 +147,10 @@ export function Conversation<Message extends UIMessage>(
         if (!left.signal.aborted) setChat("failed");
       });
     return () => left.abort();
-  }, [api, attempt]);
+  }, [api, attempt, selected]);
 
-  function load() {
+  function load(id?: string) {
+    select(id);
     setChat("loading");
     setAttempt((count) => count + 1);
   }
@@ -153,9 +162,22 @@ export function Conversation<Message extends UIMessage>(
     return (
       <div role="alert" className="grid justify-items-start gap-2 p-5">
         <p>Your chat couldn’t be opened.</p>
-        <button type="button" className="btn btn-small" onClick={load}>
+        <button
+          type="button"
+          className="btn btn-small"
+          onClick={() => load(selected)}
+        >
           Try again
         </button>
+        {selected && (
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={() => load()}
+          >
+            Open latest chat
+          </button>
+        )}
       </div>
     );
   }
@@ -165,7 +187,7 @@ export function Conversation<Message extends UIMessage>(
       key={`${api} ${attempt}`}
       {...props}
       restored={chat}
-      onReload={load}
+      onOpen={load}
     />
   );
 }
@@ -179,11 +201,10 @@ function OpenConversation<Message extends UIMessage>({
   revisable = false,
   renderPart,
   restored,
-  onReload,
+  onOpen,
 }: ConversationProps<Message> & {
   restored: RestoredChat;
-  /** Shows what the server has. */
-  onReload: () => void;
+  onOpen: (id?: string) => void;
 }) {
   const router = useRouter();
   const [input, setInput] = useState("");
@@ -196,6 +217,7 @@ function OpenConversation<Message extends UIMessage>({
       }),
   );
   const {
+    id,
     messages,
     sendMessage,
     addToolApprovalResponse,
@@ -213,6 +235,7 @@ function OpenConversation<Message extends UIMessage>({
     },
   });
 
+  const onReload = () => onOpen(id);
   const busy = status === "submitted" || status === "streaming";
   const cards = (messages.at(-1)?.parts ?? [])
     .filter(isToolUIPart)
@@ -248,6 +271,7 @@ function OpenConversation<Message extends UIMessage>({
 
   return (
     <>
+      <History api={api} disabled={busy} current={id} onOpen={onOpen} />
       <div
         className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5 [&_p]:text-[0.9375rem] [&_p]:leading-normal"
         aria-live="polite"
@@ -345,9 +369,94 @@ function OpenConversation<Message extends UIMessage>({
         </button>
       </form>
       {messages.length > 0 && (
-        <StartOver api={api} disabled={busy} onDone={onReload} />
+        <StartOver api={api} disabled={busy} onDone={() => onOpen()} />
       )}
     </>
+  );
+}
+
+type Summary = { id: string; title: string | null; updated: string };
+
+function History({
+  api,
+  disabled,
+  current,
+  onOpen,
+}: {
+  api: string;
+  disabled: boolean;
+  current: string;
+  onOpen: (id: string) => void;
+}) {
+  const [items, setItems] = useState<Summary[] | "loading" | "error" | null>(
+    null,
+  );
+  async function toggle() {
+    if (items) {
+      setItems(null);
+      return;
+    }
+    setItems("loading");
+    try {
+      const response = await fetch(`${api}?history`, { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      setItems(await response.json());
+    } catch {
+      setItems("error");
+    }
+  }
+  return (
+    <div className="shrink-0 border-b border-line">
+      <div className="flex justify-between px-5 py-2">
+        <button
+          type="button"
+          className="btn btn-small"
+          disabled={disabled || items === "loading"}
+          aria-expanded={items !== null}
+          onClick={toggle}
+        >
+          {items ? "Hide history" : "History"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-small"
+          disabled={disabled}
+          onClick={() => onOpen("")}
+        >
+          New chat
+        </button>
+      </div>
+      {items && (
+        <div className="max-h-[30dvh] overflow-auto px-5 pb-3 text-sm">
+          {items === "loading"
+            ? "Loading chats…"
+            : items === "error"
+              ? "Couldn’t load chats. Close history and try again."
+              : items.length === 0
+                ? "No saved chats yet."
+                : items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={disabled}
+                      aria-current={current === item.id}
+                      className="grid w-full border-t border-line py-2 text-left hover:underline aria-current:font-semibold"
+                      onClick={() =>
+                        current === item.id ? setItems(null) : onOpen(item.id)
+                      }
+                    >
+                      <span className="truncate">
+                        {item.title || "Untitled chat"}
+                      </span>
+                      <span className="text-xs text-soft">
+                        {new Date(item.updated).toLocaleString()}
+                        {current === item.id && " · Current"}
+                      </span>
+                    </button>
+                  ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -372,16 +481,16 @@ function StartOver({
         disabled={disabled}
         className="mx-4 -mt-1 mb-3 h-auto self-start border-0 bg-transparent p-0 text-sm font-normal text-soft underline underline-offset-3 hover:text-ink disabled:opacity-55"
       >
-        Start over
+        Clear all chats
       </AlertDialogTrigger>
       <AlertDialogBackdrop />
       <AlertDialogContent className="w-[min(28rem,calc(100vw-2rem))] p-6">
         <AlertDialogTitle className="font-display text-xl font-semibold">
-          Start over?
+          Clear all chats?
         </AlertDialogTitle>
         <AlertDialogDescription className="text-[0.9375rem] text-soft">
-          This clears your chat. What you did in it stays as it is, and the
-          store’s owner can still read their record of it.
+          This deletes every chat with this assistant in this store. Bookings,
+          events and store records stay unchanged.
         </AlertDialogDescription>
         <AlertDialogClose
           action={clear}
@@ -391,9 +500,9 @@ function StartOver({
                 {state.error instanceof Error && state.error.message}
               </p>
               <div className="flex flex-wrap justify-end gap-2">
-                <AlertDialogClose className="btn">Keep it</AlertDialogClose>
+                <AlertDialogClose className="btn">Cancel</AlertDialogClose>
                 <button {...props} className="btn btn-primary">
-                  {state.pending ? "Clearing…" : "Clear the chat"}
+                  {state.pending ? "Clearing…" : "Clear all chats"}
                 </button>
               </div>
             </div>

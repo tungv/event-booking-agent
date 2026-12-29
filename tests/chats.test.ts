@@ -4,6 +4,7 @@ import { isToolUIPart, type UIMessage } from "ai";
 import { asChange } from "@/agent/change";
 import { incoming, receive, restore } from "@/agent/chat";
 import {
+  chatHistory,
   forgetChats,
   forgetOldChats,
   inChat,
@@ -134,7 +135,41 @@ describe("after a reload", () => {
     expect(await world.created()).toMatchObject([{ priceMinor: 25 }]);
   });
 
-  test("it's empty after starting over, in every window", async () => {
+  test("history reopens an older chat and continues it independently", async () => {
+    const world = await newWorld();
+    const owner = await ownerOf(world, "support");
+    const first = await openWindow(world, "support", {
+      steps: [{ say: "Hello." }],
+    });
+    await first.say("First");
+    const second = await openWindow(world, "support", {
+      steps: [{ say: "Hi." }],
+    });
+    await second.say("Second");
+    expect(await chatHistory(owner)).toContainEqual(
+      expect.objectContaining({ id: first.id, title: "First" }),
+    );
+    const other = await ownerOf(world, "event");
+    expect(await chatHistory(other)).toEqual([]);
+    expect(await restore(other, "UTC", undefined, first.id)).toEqual({
+      messages: [],
+    });
+    const saved = await restore(owner, "UTC", undefined, first.id);
+    const resumed = await openWindow(world, "support", {
+      id: saved.id,
+      from: saved.messages,
+      steps: [{ say: "Again." }],
+    });
+    await resumed.say("More");
+    expect(
+      (await restore(owner, "UTC", undefined, first.id)).messages,
+    ).toHaveLength(4);
+    expect(
+      (await restore(owner, "UTC", undefined, second.id)).messages,
+    ).toHaveLength(2);
+  });
+
+  test("it's empty after clearing all chats, in every window", async () => {
     const world = await newWorld();
     for (const text of ["One", "Two"]) {
       const chat = await openWindow(world, "support", {

@@ -326,7 +326,7 @@ Keep it that way when you change them. Every provider has a cache of its own. AI
 
 ### Saved chats
 
-A chat is still there after a reload, on another device, or a week later. Everyone has one with each assistant in a store. "Start over" clears it.
+A chat is still there after a reload, on another device, or a week later. History lists your chats with that assistant in that store, newest first. New chat keeps the others. Clear all chats deletes them for that assistant.
 
 **The server keeps it**, in `agent_messages` ([src/data/chats.ts](src/data/chats.ts)). The browser only sends what's new: a message, or an answer to a card. The server puts that into its own copy ([src/agent/chat.ts](src/agent/chat.ts)), so nobody can make up what was said before.
 

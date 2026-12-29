@@ -93,6 +93,26 @@
   }
 }
 
+/* Snap through the hero, then allow free scrolling inside the main content. */
+@layer base {
+  @variant scrolling {
+    html:has([data-landing]) {
+      scroll-snap-type: y mandatory;
+    }
+
+    [data-landing]::before {
+      content: "";
+      display: block;
+      scroll-snap-align: start;
+    }
+
+    [data-landing] > main {
+      scroll-snap-align: start;
+      scroll-margin-top: -1rem;
+    }
+  }
+}
+
 /* A pending filter link lives outside the grid it refreshes. */
 @custom-variant refreshing (&[aria-busy="true"],
 [data-queues]:has([aria-busy="true"]) + div &);

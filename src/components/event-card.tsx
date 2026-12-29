@@ -33,7 +33,7 @@ export function EventCard({
 }) {
   const [cover] = event.media;
   return (
-    <article className="ticket group relative h-full">
+    <article className="ticket event-card group relative">
       <div className="ticket-body overflow-hidden">
         <div className="relative aspect-3/2 bg-curtain-wash">
           {cover && (
@@ -47,7 +47,7 @@ export function EventCard({
             />
           )}
         </div>
-        <div className="p-4 pb-5">
+        <div className="event-details p-4 pb-5">
           <p className="text-sm">
             {/* Above the link that covers the whole card. */}
             <Link
@@ -84,4 +84,4 @@ export function EventCard({
 }
 
 /** A grid for them. Each of its items needs the class `ticket-slot`. */
-export const cardGrid = "grid gap-5 sm:grid-cols-2 lg:grid-cols-3";
+export const cardGrid = "event-grid grid gap-5 sm:grid-cols-2 lg:grid-cols-3";

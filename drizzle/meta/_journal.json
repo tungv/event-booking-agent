@@ -225,6 +225,20 @@
       "when": 1798561897460,
       "tag": "0031_staff_search",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798564191641,
+      "tag": "0032_booking_activity",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798564191812,
+      "tag": "0033_booking_activity_triggers",
+      "breakpoints": true
     }
   ]
 }

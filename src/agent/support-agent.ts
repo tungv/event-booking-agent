@@ -115,7 +115,8 @@ export function createSupportAgent(
   model: LanguageModel = supportModel,
   trace?: AgentTrace,
 ) {
-  const { store, tenant, accountId } = context;
+  const { store, accountId } = context;
+  const tenant = { ...context.tenant, bookingSource: "support" as const };
   const { attempt, askFirst } = createGuard(trace, context.onRefused);
   const usesShopify = shopifyOf(tenant);
 

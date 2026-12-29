@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { twMerge } from "tailwind-merge";
 import type { SupportMessage } from "@/agent/support-agent";
+import { BookingReference } from "@/components/booking-reference";
 import { buttonStyles } from "@/components/button";
 import { panelStyles } from "@/components/styles";
 import {
@@ -220,7 +221,7 @@ function BookingCard({
         <span className="block text-sm">
           {statusLabel[booking.status]}
           {paymentLabel[booking.payment]} ·{" "}
-          <span className="font-mono">{booking.reference}</span>
+          <BookingReference reference={booking.reference} />
         </span>
       </Link>
       {payLink && (

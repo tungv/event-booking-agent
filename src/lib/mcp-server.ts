@@ -89,7 +89,11 @@ function toolsFor(store: PublicStore, access: Access, origin: string) {
       }),
   );
   if (!access) return server;
-  const tenant = { storeId: store.id, userId: access.userId };
+  const tenant = {
+    storeId: store.id,
+    userId: access.userId,
+    bookingSource: "mcp" as const,
+  };
   const page = (id: string) => `${origin}/s/${store.slug}/bookings/${id}`;
   server.registerTool(
     "my_bookings",

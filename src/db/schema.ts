@@ -719,6 +719,7 @@ export const bookings = pgTable(
       .defaultNow(),
   },
   (t) => [
+    unique("bookings_store_id_id").on(t.storeId, t.id),
     unique("bookings_store_reference").on(t.storeId, t.reference),
     foreignKey({
       name: "bookings_session_fk",
@@ -770,6 +771,57 @@ export const bookings = pgTable(
       to: appPayments,
       using: sql`${inStore} and payment_id is not null`,
       withCheck: sql`${inStore} and payment_id is not null`,
+    }),
+  ],
+);
+
+/** Only committed changes. No chat text, payment keys or free-form notes. */
+export type BookingChange = {
+  created?: true;
+  status?: BookingStatus;
+  payment?: PaymentStatus;
+  seats?: number;
+  previousSeats?: number;
+  previousStart?: string;
+  previousEnd?: string;
+  end?: string;
+  start?: string;
+  refundedMinor?: number;
+  refundStarted?: true;
+  totalMinor?: number;
+};
+
+export const bookingActivity = pgTable(
+  "booking_activity",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    storeId: uuid("store_id").notNull(),
+    bookingId: uuid("booking_id").notNull(),
+    actorId: uuid("actor_id"),
+    source: text("source", {
+      enum: ["customer", "staff", "support", "mcp", "shopify", "system"],
+    }).notNull(),
+    changes: jsonb("changes").$type<BookingChange>().notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: "booking_activity_booking_fk",
+      columns: [t.storeId, t.bookingId],
+      foreignColumns: [bookings.storeId, bookings.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "booking_activity_actor_fk",
+      columns: [t.storeId, t.actorId],
+      foreignColumns: [storeAccounts.storeId, storeAccounts.id],
+    }),
+    index("booking_activity_history").on(t.storeId, t.bookingId, t.id),
+    pgPolicy("booking_activity_staff_read", {
+      for: "select",
+      to: appUser,
+      using: sql`${inStore} and ${isStaff}`,
     }),
   ],
 );

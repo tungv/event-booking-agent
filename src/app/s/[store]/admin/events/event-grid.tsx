@@ -50,7 +50,7 @@ export function EventGrid({
         }}
         columns={{ title: "Event", booked: "Booked", status: "Status" }}
         layout="grid-cols-[minmax(0,1fr)_auto_6rem]"
-        created
+        extraSorts={{ created: "Created" }}
         openRow
       >
         {events.map((event) => (

@@ -1,5 +1,7 @@
 "use client";
 
+import { ArrowDown02Icon, ArrowUp02Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import {
   GridList,
   GridListBody,
@@ -7,8 +9,6 @@ import {
   GridListContent,
   GridListHeader,
   GridListHeaderRow,
-  GridListHighlight,
-  GridListSort,
   type GridListSortState,
 } from "@tungv/ui-sdk-grid-list";
 import { useLinkStatus } from "next/link";
@@ -76,7 +76,7 @@ export function StaffGrid({
   filters,
   filterKey = "filter",
   queue,
-  created = false,
+  extraSorts,
   openRow = false,
   empty,
 }: {
@@ -85,12 +85,12 @@ export function StaffGrid({
   count: number;
   noun: string;
   placeholder: string;
-  columns: Record<string, string>;
+  columns?: Record<string, string>;
   layout: string;
   filters?: Record<string, string>;
   filterKey?: string;
   queue?: string;
-  created?: boolean;
+  extraSorts?: Record<string, string>;
   openRow?: boolean;
   empty?: string;
 }) {
@@ -138,20 +138,14 @@ export function StaffGrid({
     });
   }
 
-  function arrow(column: string) {
-    return (
-      <span
-        aria-hidden="true"
-        className={sort.column === column ? "text-curtain" : "text-edge"}
-      >
-        {sort.column !== column
-          ? "↕"
-          : sort.direction === "ascending"
-            ? "↑"
-            : "↓"}
-      </span>
-    );
-  }
+  const arrow = (
+    <HugeiconsIcon
+      aria-hidden="true"
+      size={16}
+      strokeWidth={2}
+      icon={sort.direction === "ascending" ? ArrowUp02Icon : ArrowDown02Icon}
+    />
+  );
 
   return (
     <section className="pb-[20dvh] @container">
@@ -218,56 +212,43 @@ export function StaffGrid({
             summary
           )}
         </span>
-        <label htmlFor={pageSizeId} className="flex items-center gap-1">
-          Per page
-          <Select
-            id={pageSizeId}
-            className="w-auto py-1 pl-2 pr-1 text-sm"
-            value={view.size}
-            onChange={(event) =>
-              navigate(
-                sort,
-                view.q,
-                view.filter,
-                1,
-                Number(event.currentTarget.value),
-              )
-            }
-          >
-            {pageSizes.map((size) => (
-              <option key={size} value={size}>
-                {size}
-              </option>
-            ))}
-          </Select>
-        </label>
-        {created && (
-          <button
-            type="button"
-            className="flex items-center gap-1 py-1 font-medium hover:text-curtain"
-            aria-label={
-              sort.column === "created"
-                ? `Created, sorted ${sort.direction}. Reverse order`
-                : "Sort by creation date, newest first"
-            }
-            onClick={() =>
+        <label className="flex items-center gap-1">
+          {arrow}
+          <select
+            aria-label="Sort by"
+            className="cursor-pointer py-1 font-medium hover:text-ink"
+            value={`${sort.column}:${sort.direction}`}
+            onChange={(event) => {
+              const [column, direction] = event.currentTarget.value.split(":");
               navigate({
-                column: "created",
+                column,
                 direction:
-                  sort.column === "created" && sort.direction === "descending"
-                    ? "ascending"
-                    : "descending",
-              })
-            }
+                  direction === "descending" ? "descending" : "ascending",
+              });
+            }}
           >
-            {sort.column !== "created"
-              ? "Created"
-              : sort.direction === "descending"
-                ? "Newest first"
-                : "Oldest first"}{" "}
-            {arrow("created")}
-          </button>
-        )}
+            {Object.entries({ ...extraSorts, ...columns }).map(
+              ([key, label]) => (
+                <optgroup key={key} label={label}>
+                  <option value={`${key}:ascending`}>
+                    {key === "created"
+                      ? "Oldest first"
+                      : key === "session"
+                        ? "Earliest session"
+                        : `${label} ascending`}
+                  </option>
+                  <option value={`${key}:descending`}>
+                    {key === "created"
+                      ? "Newest first"
+                      : key === "session"
+                        ? "Latest session"
+                        : `${label} descending`}
+                  </option>
+                </optgroup>
+              ),
+            )}
+          </select>
+        </label>
       </div>
       {pending && count === 0 ? (
         <div
@@ -289,14 +270,8 @@ export function StaffGrid({
       ) : (
         <>
           <GridList
-            className={twMerge(
-              panelStyles,
-              "overflow-hidden [--gl-accent:var(--color-curtain)] [--gl-ring:var(--color-curtain)]",
-            )}
+            className="[--gl-radius:0.75rem] [--gl-ring:var(--color-curtain)]"
             sort={sort}
-            onSortChange={(next) => {
-              if (next) navigate(next);
-            }}
             onAction={
               openRow ? (id) => router.push(`${path}/${id}`) : undefined
             }
@@ -305,26 +280,25 @@ export function StaffGrid({
               aria-label={`${noun[0].toUpperCase()}${noun.slice(1)}s`}
               className={`${layout} gap-x-3 @lg:gap-x-6`}
             >
-              <GridListHighlight />
-              <GridListHeader>
-                <GridListHeaderRow className="border-b border-line bg-paper px-4 py-3 text-sm font-semibold text-soft">
-                  {Object.entries(columns).map(([column, label]) => (
-                    <GridListColumnHeader
-                      key={column}
-                      value={column}
-                      className="[&[aria-sort]]:text-curtain"
-                    >
-                      <GridListSort className="hover:text-curtain hover:underline after:hidden">
-                        {label} {arrow(column)}
-                      </GridListSort>
-                    </GridListColumnHeader>
-                  ))}
-                </GridListHeaderRow>
-              </GridListHeader>
+              {columns && (
+                <GridListHeader>
+                  <GridListHeaderRow className="hidden px-4 py-2 @2xl:grid text-sm font-semibold text-soft">
+                    {Object.entries(columns).map(([column, label]) => (
+                      <GridListColumnHeader
+                        key={column}
+                        value={column}
+                        className="flex items-center gap-1"
+                      >
+                        {label} {sort.column === column && arrow}
+                      </GridListColumnHeader>
+                    ))}
+                  </GridListHeaderRow>
+                </GridListHeader>
+              )}
               <GridListBody
                 aria-busy={pending}
                 className={twJoin(
-                  "relative divide-y divide-line refreshing:before:pointer-events-none refreshing:before:absolute refreshing:before:inset-x-0",
+                  "staff-rows relative gap-y-1 [&>[role=row]]:rounded-xl [&>[role=row]]:border [&>[role=row]]:border-line [&>[role=row]]:bg-card [&>[role=row]]:hover:border-edge refreshing:before:pointer-events-none refreshing:before:absolute refreshing:before:inset-x-0",
                   "refreshing:before:top-0 refreshing:before:h-0.5 refreshing:before:bg-curtain",
                   "motion-safe:refreshing:before:animate-staff-progress motion-safe:refreshing:[&>[role=row]]:opacity-75",
                   "motion-safe:refreshing:[&>[role=row]]:transition-opacity motion-safe:refreshing:[&>[role=row]]:delay-[120ms]",
@@ -334,32 +308,59 @@ export function StaffGrid({
               </GridListBody>
             </GridListContent>
           </GridList>
-          {pages > 1 && (
+          {count > pageSizes[0] && (
             <nav
               aria-label="Pagination"
-              className="mt-4 flex flex-wrap items-center justify-center gap-3 text-sm"
+              className="mt-4 flex flex-wrap items-center justify-center gap-3 text-sm text-soft"
             >
-              <Button
-                type="button"
-                disabled={pending || view.page === 1}
-                onClick={() =>
-                  navigate(sort, view.q, view.filter, view.page - 1)
-                }
-              >
-                Previous
-              </Button>
-              <span className="tabular-nums">
-                {pending ? <Updating /> : `Page ${view.page} of ${pages}`}
-              </span>
-              <Button
-                type="button"
-                disabled={pending || view.page === pages}
-                onClick={() =>
-                  navigate(sort, view.q, view.filter, view.page + 1)
-                }
-              >
-                Next
-              </Button>
+              <label htmlFor={pageSizeId} className="flex items-center gap-1">
+                Per page
+                <Select
+                  id={pageSizeId}
+                  className="w-auto py-1 pl-2 pr-1 text-sm"
+                  value={view.size}
+                  onChange={(event) =>
+                    navigate(
+                      sort,
+                      view.q,
+                      view.filter,
+                      1,
+                      Number(event.currentTarget.value),
+                    )
+                  }
+                >
+                  {pageSizes.map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              {pages > 1 && (
+                <>
+                  <Button
+                    type="button"
+                    disabled={pending || view.page === 1}
+                    onClick={() =>
+                      navigate(sort, view.q, view.filter, view.page - 1)
+                    }
+                  >
+                    Previous
+                  </Button>
+                  <span className="tabular-nums">
+                    {pending ? <Updating /> : `Page ${view.page} of ${pages}`}
+                  </span>
+                  <Button
+                    type="button"
+                    disabled={pending || view.page === pages}
+                    onClick={() =>
+                      navigate(sort, view.q, view.filter, view.page + 1)
+                    }
+                  >
+                    Next
+                  </Button>
+                </>
+              )}
             </nav>
           )}
           {view.page === pages && (pages === 1 || !pending) && (

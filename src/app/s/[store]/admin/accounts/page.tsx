@@ -61,7 +61,7 @@ async function Accounts({ params, searchParams }: Props) {
       filters={{ "": "All roles", ...names }}
       columns={{ name: "Account", bookings: "Bookings", role: "Role" }}
       layout="grid-cols-[minmax(0,1fr)_auto_auto] @lg:grid-cols-[minmax(0,1fr)_auto_minmax(6rem,auto)]"
-      created
+      extraSorts={{ created: "Created" }}
       empty="No accounts yet."
     >
       {accounts.map((account) => (

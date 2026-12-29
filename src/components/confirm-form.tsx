@@ -19,6 +19,7 @@ import { type FormAction, FormContext, FormError, SubmitButton } from "./form";
 export function ConfirmForm({
   action,
   trigger,
+  renderTrigger,
   title,
   description,
   confirm,
@@ -30,6 +31,7 @@ export function ConfirmForm({
 }: {
   action: FormAction;
   trigger: string;
+  renderTrigger?: (openDialog: () => void, trigger: ReactNode) => ReactNode;
   title: string;
   description: string;
   confirm: string;
@@ -53,15 +55,35 @@ export function ConfirmForm({
   );
 
   const triggerButton = (
-    <AlertDialogTrigger className={buttonStyles({ variant: "danger", small })}>
+    <AlertDialogTrigger
+      className={buttonStyles({
+        variant: grid ? "default" : "danger",
+        small,
+        className: grid
+          ? "border-transparent px-1 text-soft hover:underline"
+          : undefined,
+      })}
+    >
       {trigger}
     </AlertDialogTrigger>
   );
+  const button = grid ? (
+    <GridListAction render={triggerButton} />
+  ) : (
+    triggerButton
+  );
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
-      {grid ? <GridListAction render={triggerButton} /> : triggerButton}
+      {renderTrigger ? renderTrigger(() => setOpen(true), button) : button}
       <AlertDialogBackdrop />
-      <AlertDialogContent className="w-[min(28rem,calc(100vw-2rem))] p-6">
+      <AlertDialogContent
+        container={
+          renderTrigger && typeof document !== "undefined"
+            ? document.body
+            : undefined
+        }
+        className="w-[min(28rem,calc(100vw-2rem))] p-6"
+      >
         <AlertDialogTitle className="font-display text-xl font-semibold">
           {title}
         </AlertDialogTitle>

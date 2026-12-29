@@ -20,6 +20,7 @@ import {
   agentConversations,
   agentRuns,
   agentSteps,
+  bookingActivity,
   bookingStatus,
   bookings,
   checkoutStatus,
@@ -55,6 +56,8 @@ const personId = z
 const booked = z.strictObject({
   /** Who booked. Someone who isn't in `people` joins as a customer. */
   by: personId.default("customer"),
+  /** Seed creation and subsequent decisions for the staff timeline. */
+  bookedVia: z.enum(["customer", "support", "mcp"]).optional(),
   seats: z.int().default(2),
   /** Usually "pending". "cancelled" if its checkout expired or was refunded. */
   status: z.enum(bookingStatus.enumValues).optional(),
@@ -383,6 +386,7 @@ export function expand(
     series: [] as (typeof eventSeries.$inferInsert)[],
     sessions: [] as (typeof eventSessions.$inferInsert)[],
     bookings: [] as (typeof bookings.$inferInsert)[],
+    activity: [] as (typeof bookingActivity.$inferInsert)[],
     apps: [] as (typeof shopifyApps.$inferInsert)[],
     connections: [] as (typeof shopifyConnections.$inferInsert)[],
     payments: [] as (typeof payments.$inferInsert)[],
@@ -810,6 +814,37 @@ export function expand(
             // Lists show the newest first. Keep them in this order.
             createdAt: new Date(now - rows.bookings.length * 1000),
           });
+          if (made.bookedVia) {
+            const row = rows.bookings[rows.bookings.length - 1];
+            const created = now - unit.h - rows.bookings.length * 1000;
+            row.createdAt = new Date(created);
+            const base = { storeId, bookingId: id };
+            rows.activity.push({
+              ...base,
+              source: made.bookedVia,
+              actorId: row.accountId,
+              occurredAt: row.createdAt,
+              changes: { created: true, seats: row.seats },
+            });
+            if (staff && made.status !== "pending") {
+              rows.activity.push({
+                ...base,
+                source: "staff",
+                actorId: accounts.get(staff),
+                occurredAt: new Date(created + 10 * unit.m),
+                changes: { status: made.status },
+              });
+            }
+            if (payment === "paid") {
+              rows.activity.push({
+                ...base,
+                source: checkout ? "shopify" : "staff",
+                actorId: !checkout && staff ? accounts.get(staff) : null,
+                occurredAt: new Date(created + 25 * unit.m),
+                changes: { payment },
+              });
+            }
+          }
           if (sold && checkout) {
             const row = rows.bookings[rows.bookings.length - 1];
             // Booked together, so paid together.
@@ -888,6 +923,7 @@ export async function apply<T extends PgQueryResultHKT>(
       [eventSessions, rows.sessions],
       [payments, rows.payments],
       [bookings, rows.bookings],
+      [bookingActivity, rows.activity],
     ] as const;
     for (const [table, values] of tables) {
       if (values.length === 0) continue;

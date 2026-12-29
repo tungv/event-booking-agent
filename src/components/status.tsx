@@ -68,10 +68,12 @@ const run: Record<RunStatus, keyof typeof tones> = {
 };
 
 export function BookingBadges({
+  staff = false,
   expired = false,
   inShopify = false,
   ...made
 }: Parameters<typeof keptMoney>[0] & {
+  staff?: boolean;
   status: BookingStatus;
   /** Its time to pay is over. */
   expired?: boolean;
@@ -92,6 +94,21 @@ export function BookingBadges({
     money = ["open", "Paid in Shopify"];
   } else if (keptMoney(made)) {
     money = ["few", "Not fully refunded"];
+  }
+  if (staff) {
+    const attention =
+      money && (expired || money[0] === "few" || money[0] === "curtain");
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5 text-sm text-soft [&>span]:whitespace-normal">
+        {status === "pending" ? <Badge tone={tone}>{label}</Badge> : label}
+        {money &&
+          (attention ? (
+            <Badge tone={expired ? "few" : money[0]}>{money[1]}</Badge>
+          ) : (
+            ` · ${money[1]}`
+          ))}
+      </span>
+    );
   }
   return (
     <span className="inline-flex flex-wrap gap-1.5">

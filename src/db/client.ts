@@ -12,6 +12,8 @@ export type Tenant = {
   userId: string | null;
   /** Undo it all at the end. It still fails if doing it for real would. */
   rehearse?: boolean;
+  /** Attribution only. The assistant has the customer’s permissions. */
+  bookingSource?: "support" | "mcp";
 };
 
 /** Thrown to roll a rehearsal back. */
@@ -77,7 +79,7 @@ export function withPayments<T>(
  * `database` is deliberately not exported: outside this function, queries would
  * run as Neon's owner role, which ignores row-level security.
  *
- * All three settings are local to the transaction, so a pooled connection never
+ * All settings are local to the transaction, so a pooled connection never
  * carries one person's identity over to the next request.
  */
 async function inRole<T>(
@@ -92,6 +94,7 @@ async function inRole<T>(
     return await connect().transaction(async (tx) => {
       await tx.execute(sql`
         select set_config('role', ${role}, true),
+               set_config('app.booking_source', ${tenant.bookingSource ?? ""}, true),
                set_config('app.user_id', ${tenant.userId ?? ""}, true),
                set_config('app.store_id', ${tenant.storeId ?? ""}, true)`);
       const result = await run(tx);

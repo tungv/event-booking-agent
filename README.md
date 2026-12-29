@@ -165,6 +165,8 @@ The proxy only sees the URL. The store a server action works on is one of its ar
 
 Policies decide which rows someone can touch. Triggers decide which changes they can make: a customer can cancel a booking, but not confirm it or mark it as paid. A `CHECK` constraint on the seat count makes overselling impossible.
 
+**Booking activity.** Staff can open a booking to see changes, newest first in the store’s time zone. Postgres records booking changes and session reschedules in the same transaction. Only the affected store’s staff can read them. Support assistant and MCP entries identify the account on whose behalf the change was made. Approval previews, failed transactions, lookups and private chat content stay out of the log. Shopify timestamps show when Doorlist recorded a change. For bookings that predate the log, the drawer uses the original creation time and any available last update without guessing the actor or action. In design mode, set `"bookedVia": "support"` on a booking to seed sample activity.
+
 **Unlisting an event** is turning it back into a draft. That stops new bookings, and only staff can see it, along with the people who booked it before. Their bookings go ahead, and they can still cancel them, but not move or resize them. To call it off instead, cancel the event.
 
 ### Dates that repeat

@@ -30,6 +30,7 @@
     "@base-ui/react": "^1.10.0",
     "@clerk/nextjs": "^7.15.3",
     "@modelcontextprotocol/server": "^2.6.0",
+    "@tungv/react-reducer-context": "^0.1.0",
     "@tungv/ui-sdk-grid-list": "^0.1.0",
     "@ui-sdk/core": "^0.1.0-beta.26",
     "@ui-sdk/react": "^0.1.0-beta.26",

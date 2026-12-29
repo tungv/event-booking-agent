@@ -2,15 +2,6 @@
 
 import { useChat } from "@ai-sdk/react";
 import {
-  AlertDialog,
-  AlertDialogBackdrop,
-  AlertDialogClose,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@ui-sdk/react/alert-dialog";
-import {
   Dialog,
   DialogClose,
   DialogContent,
@@ -35,10 +26,12 @@ import {
 import { useRouter } from "next/navigation";
 import {
   Component,
+  createContext,
   type FormEvent,
   Fragment,
   type ReactNode,
   Suspense,
+  use,
   useEffect,
   useRef,
   useState,
@@ -47,14 +40,14 @@ import { tooBusy } from "@/agent/busy";
 import { asChange } from "@/agent/change";
 import type { RestoredChat } from "@/agent/chat";
 import {
-  type ChatSummary,
-  chatHistorySchema,
   isCutOff,
   longestMessage,
   outcomeOf,
   type Problem,
   toRequest,
 } from "@/lib/chat";
+import { History } from "./chat-history";
+import { ChatNavigation, useNavigate, useNavigation } from "./chat-navigation";
 import { Icon } from "./icon";
 
 /** The button in the corner of the page that opens a chat. */
@@ -65,6 +58,13 @@ export function ChatTrigger({ children }: { children: ReactNode }) {
       {children}
     </DialogTrigger>
   );
+}
+
+const NavigateContext = createContext<(() => void) | null>(null);
+export function useChatLink() {
+  const onNavigate = use(NavigateContext);
+  if (!onNavigate) throw new Error("Chat links require a ChatPanel");
+  return onNavigate;
 }
 
 /** Share the page on desktop and take the full screen on small devices. */
@@ -78,7 +78,7 @@ export function ChatPanel({
   trigger: ReactNode;
   title: string;
   description: string;
-  children: (close: () => void) => ReactNode;
+  children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [compact, setCompact] = useState(true);
@@ -128,9 +128,13 @@ export function ChatPanel({
         {wasOpened && (
           <ChatBoundary>
             <Suspense fallback={<ChatLoading />}>
-              {children(() => {
-                if (compact) setOpen(false);
-              })}
+              <NavigateContext
+                value={() => {
+                  if (compact) setOpen(false);
+                }}
+              >
+                {children}
+              </NavigateContext>
             </Suspense>
           </ChatBoundary>
         )}
@@ -176,11 +180,9 @@ function ChatLoading() {
 }
 
 /** Answers a confirmation card. Declining can say what should be different. */
-export type Answer = (
-  approvalId: string,
-  approved: boolean,
-  reason?: string,
-) => void;
+type Answer = (approvalId: string, approved: boolean, reason?: string) => void;
+
+const AnswerContext = createContext<Answer | null>(null);
 
 type ConversationProps<Message extends UIMessage> = {
   api: string;
@@ -192,46 +194,44 @@ type ConversationProps<Message extends UIMessage> = {
   /** Lets people answer a card with a message, to have something changed. */
   revisable?: boolean;
   /** Everything but text. */
-  renderPart: (part: Message["parts"][number], answer: Answer) => ReactNode;
+  renderPart: (part: Message["parts"][number]) => ReactNode;
 };
 
 /** The chat with an assistant, from where they left it. */
 export function Conversation<Message extends UIMessage>(
   props: ConversationProps<Message>,
 ) {
-  const { api } = props;
-  const [chat, setChat] = useState<RestoredChat | "loading" | "failed">(
-    "loading",
+  return (
+    <ChatNavigation key={props.api}>
+      <Restore api={props.api}>
+        <OpenConversation {...props} />
+      </Restore>
+    </ChatNavigation>
   );
-  const [attempt, setAttempt] = useState(0);
+}
 
-  const [selected, select] = useState<string>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: loads it once more for each attempt
+function Restore({ api, children }: { api: string; children: ReactNode }) {
+  const { chat, selected, attempt } = useNavigation();
+  const dispatch = useNavigate();
+  const loading = chat === "loading";
   useEffect(() => {
+    if (!loading) return;
     const left = new AbortController();
-    if (selected === "") {
-      setChat({ messages: [] });
-      return;
-    }
     fetch(selected ? `${api}?chat=${encodeURIComponent(selected)}` : api, {
       signal: left.signal,
       cache: "no-store",
     })
       .then(async (response) => {
         if (!response.ok) throw new Error(`It answered ${response.status}.`);
-        setChat(await response.json());
+        const chat: RestoredChat = await response.json();
+        if (!left.signal.aborted) dispatch({ type: "restored", chat });
       })
       .catch(() => {
-        if (!left.signal.aborted) setChat("failed");
+        if (!left.signal.aborted)
+          dispatch({ type: "restored", chat: "failed" });
       });
     return () => left.abort();
-  }, [api, attempt, selected]);
-
-  function load(id?: string) {
-    select(id);
-    setChat("loading");
-    setAttempt((count) => count + 1);
-  }
+  }, [api, loading, selected, dispatch]);
 
   if (chat === "loading") {
     return <ChatLoading />;
@@ -243,7 +243,7 @@ export function Conversation<Message extends UIMessage>(
         <button
           type="button"
           className="btn btn-small"
-          onClick={() => load(selected)}
+          onClick={() => dispatch({ type: "open", id: selected })}
         >
           Try again
         </button>
@@ -251,7 +251,7 @@ export function Conversation<Message extends UIMessage>(
           <button
             type="button"
             className="btn btn-small"
-            onClick={() => load()}
+            onClick={() => dispatch({ type: "open" })}
           >
             Open latest chat
           </button>
@@ -259,15 +259,8 @@ export function Conversation<Message extends UIMessage>(
       </div>
     );
   }
-  return (
-    <OpenConversation<Message>
-      // Another chat, or a newer state of the same one.
-      key={`${api} ${attempt}`}
-      {...props}
-      restored={chat}
-      onOpen={load}
-    />
-  );
+  // Reset the SDK and composer even when starting another empty chat.
+  return <Fragment key={attempt}>{children}</Fragment>;
 }
 
 function OpenConversation<Message extends UIMessage>({
@@ -278,14 +271,12 @@ function OpenConversation<Message extends UIMessage>({
   unsure,
   revisable = false,
   renderPart,
-  restored,
-  onOpen,
-}: ConversationProps<Message> & {
-  restored: RestoredChat;
-  onOpen: (id?: string) => void;
-}) {
+}: ConversationProps<Message>) {
   const router = useRouter();
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const { history, chat: restored } = useNavigation();
+  if (typeof restored === "string")
+    throw new Error("Conversation must be restored first");
+  const dispatch = useNavigate();
   const [input, setInput] = useState("");
   const [scroll] = useState(createScrollAreaController);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -316,8 +307,7 @@ function OpenConversation<Message extends UIMessage>({
   });
 
   const hasMessages = messages.length > 0;
-  const showNewChat = historyOpen || hasMessages;
-  const onReload = () => onOpen(id);
+  const onReload = () => dispatch({ type: "open", id });
   const busy = status === "submitted" || status === "streaming";
   const cards = (messages.at(-1)?.parts ?? [])
     .filter(isToolUIPart)
@@ -351,17 +341,13 @@ function OpenConversation<Message extends UIMessage>({
   return (
     <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)]">
       <History
-        visible={historyOpen}
-        showNewChat={showNewChat}
-        onVisible={setHistoryOpen}
+        hasMessages={hasMessages}
         api={api}
         disabled={busy}
         current={id}
-        onOpen={onOpen}
-        onClear={() => onOpen()}
       />
       <div
-        inert={historyOpen}
+        inert={history !== "hidden"}
         className="col-start-1 row-start-2 flex min-h-0 flex-col"
       >
         <ScrollArea
@@ -375,81 +361,85 @@ function OpenConversation<Message extends UIMessage>({
             aria-busy={busy}
             className="size-full overscroll-contain"
           >
-            <ScrollAreaContent className="flex min-h-full flex-col gap-5 p-5 wrap-anywhere text-[0.9375rem] leading-relaxed">
-              {!hasMessages && (
-                <div className="my-auto grid gap-2 py-4">
-                  <h2 className="mb-3 font-display text-2xl leading-tight font-semibold">
-                    {greeting}
-                  </h2>
-                  {suggestions.map((suggestion) => (
-                    <button
-                      key={suggestion}
-                      type="button"
-                      className="group flex items-center justify-between gap-3 rounded-2xl border border-line bg-card px-4 py-3 text-left text-sm shadow-xs transition-colors hover:border-curtain/40 hover:bg-curtain-wash/50"
-                      onClick={() => send(suggestion)}
-                    >
-                      {suggestion}
-                      <Icon
-                        name="arrow"
-                        className="size-4 rotate-45 text-soft group-hover:text-curtain"
-                      />
-                    </button>
-                  ))}
-                </div>
-              )}
-              {messages.map((message) =>
-                message.role === "user" ? (
-                  <Fragment key={message.id}>
-                    <When metadata={message.metadata} />
-                    <Said>
-                      {message.parts.map((part) =>
-                        part.type === "text" ? part.text : null,
-                      )}
-                    </Said>
-                  </Fragment>
-                ) : (
-                  <div key={message.id} className="grid grid-cols-1 gap-3">
-                    {message.parts.map((part, index) => (
-                      // Parts have no id, and are only ever appended.
-                      // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                      <Fragment key={index}>
-                        {part.type === "text" ? (
-                          <p className="whitespace-pre-wrap">{part.text}</p>
-                        ) : isUnsure(part) ? (
-                          <p>{unsure}</p>
-                        ) : (
-                          renderPart(part, answer)
-                        )}
-                      </Fragment>
+            <AnswerContext value={answer}>
+              <ScrollAreaContent className="flex min-h-full flex-col gap-5 p-5 wrap-anywhere text-[0.9375rem] leading-relaxed">
+                {!hasMessages && (
+                  <div className="my-auto grid gap-2 py-4">
+                    <h2 className="mb-3 font-display text-2xl leading-tight font-semibold">
+                      {greeting}
+                    </h2>
+                    {suggestions.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        className="group flex items-center justify-between gap-3 rounded-2xl border border-line bg-card px-4 py-3 text-left text-sm shadow-xs transition-colors hover:border-curtain/40 hover:bg-curtain-wash/50"
+                        onClick={() => send(suggestion)}
+                      >
+                        {suggestion}
+                        <Icon
+                          name="arrow"
+                          className="size-4 rotate-45 text-soft group-hover:text-curtain"
+                        />
+                      </button>
                     ))}
                   </div>
-                ),
-              )}
-              {status === "submitted" && (
-                <p className="text-soft motion-safe:animate-pulse">Thinking…</p>
-              )}
-              {error && (
-                <div role="alert" className="grid justify-items-start gap-2">
-                  <Trouble
-                    {...{ error, problem, failure, unsure, onReload }}
-                    outcome={outcomeOf(messages.at(-1))}
-                    onRetry={() => regenerate()}
-                  />
-                </div>
-              )}
-              {status === "ready" && isCutOff(messages) && (
-                <div className="grid justify-items-start gap-2">
-                  <p className="text-soft">The answer to this was cut off.</p>
-                  <button
-                    type="button"
-                    className="btn btn-small"
-                    onClick={() => regenerate()}
-                  >
-                    Ask again
-                  </button>
-                </div>
-              )}
-            </ScrollAreaContent>
+                )}
+                {messages.map((message) =>
+                  message.role === "user" ? (
+                    <Fragment key={message.id}>
+                      <When metadata={message.metadata} />
+                      <Said>
+                        {message.parts.map((part) =>
+                          part.type === "text" ? part.text : null,
+                        )}
+                      </Said>
+                    </Fragment>
+                  ) : (
+                    <div key={message.id} className="grid grid-cols-1 gap-3">
+                      {message.parts.map((part, index) => (
+                        // Parts have no id, and are only ever appended.
+                        // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                        <Fragment key={index}>
+                          {part.type === "text" ? (
+                            <p className="whitespace-pre-wrap">{part.text}</p>
+                          ) : isUnsure(part) ? (
+                            <p>{unsure}</p>
+                          ) : (
+                            renderPart(part)
+                          )}
+                        </Fragment>
+                      ))}
+                    </div>
+                  ),
+                )}
+                {status === "submitted" && (
+                  <p className="text-soft motion-safe:animate-pulse">
+                    Thinking…
+                  </p>
+                )}
+                {error && (
+                  <div role="alert" className="grid justify-items-start gap-2">
+                    <Trouble
+                      {...{ error, problem, failure, unsure, onReload }}
+                      outcome={outcomeOf(messages.at(-1))}
+                      onRetry={() => regenerate()}
+                    />
+                  </div>
+                )}
+                {status === "ready" && isCutOff(messages) && (
+                  <div className="grid justify-items-start gap-2">
+                    <p className="text-soft">The answer to this was cut off.</p>
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      onClick={() => regenerate()}
+                    >
+                      Ask again
+                    </button>
+                  </div>
+                )}
+              </ScrollAreaContent>
+            </AnswerContext>
           </ScrollAreaViewport>
           <ScrollAreaScrollToEnd
             aria-label="Jump to latest"
@@ -497,167 +487,6 @@ function OpenConversation<Message extends UIMessage>({
         </div>
       </div>
     </div>
-  );
-}
-
-function History({
-  visible,
-  showNewChat,
-  onVisible,
-  api,
-  disabled,
-  current,
-  onClear,
-  onOpen,
-}: {
-  api: string;
-  disabled: boolean;
-  visible: boolean;
-  showNewChat: boolean;
-  onVisible: (open: boolean) => void;
-  current: string;
-  onClear: () => void;
-  onOpen: (id: string) => void;
-}) {
-  const [items, setItems] = useState<ChatSummary[] | "loading" | "error">(
-    "loading",
-  );
-  async function showHistory() {
-    if (visible && items !== "error") return;
-    onVisible(true);
-    setItems("loading");
-    try {
-      const response = await fetch(`${api}?history=1`, { cache: "no-store" });
-      if (!response.ok) throw new Error();
-      setItems(chatHistorySchema.parse(await response.json()));
-    } catch {
-      setItems("error");
-    }
-  }
-  return (
-    <>
-      <nav
-        aria-label="Assistant"
-        className="flex items-center gap-1 border-b border-line px-2 py-2 sm:px-3"
-      >
-        <button
-          type="button"
-          className="chat-action"
-          aria-current={!visible ? "page" : undefined}
-          onClick={() => onVisible(false)}
-        >
-          <Icon name="agent" className="size-4" />
-          Chat
-        </button>
-        <button
-          type="button"
-          className="chat-action"
-          disabled={disabled || (visible && items === "loading")}
-          aria-current={visible ? "page" : undefined}
-          onClick={showHistory}
-        >
-          <Icon name="history" className="size-4" />
-          History
-        </button>
-        {showNewChat && (
-          <button
-            type="button"
-            className="chat-action ml-auto"
-            disabled={disabled}
-            onClick={() => onOpen("")}
-          >
-            <Icon name="plus" className="size-4" />
-            New chat
-          </button>
-        )}
-      </nav>
-      {visible && (
-        <div className="col-start-1 row-start-2 z-10 overflow-auto overscroll-contain bg-card p-3 text-sm">
-          {items === "loading"
-            ? "Loading chats…"
-            : items === "error"
-              ? "Couldn’t load chats. Select History to retry."
-              : items.length === 0
-                ? "No saved chats yet."
-                : items.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={disabled}
-                      aria-current={current === item.id}
-                      className="grid w-full grid-cols-1 gap-1 rounded-xl px-3 py-3 text-left hover:bg-paper aria-current:bg-curtain-wash aria-current:font-semibold"
-                      onClick={() =>
-                        current === item.id ? onVisible(false) : onOpen(item.id)
-                      }
-                    >
-                      <span className="truncate">
-                        {item.title || "Untitled chat"}
-                      </span>
-                      <span className="text-xs text-soft">
-                        {new Date(item.updated).toLocaleString()}
-                        {current === item.id && " · Current"}
-                      </span>
-                    </button>
-                  ))}
-          {Array.isArray(items) && items.length > 0 && (
-            <StartOver api={api} disabled={disabled} onDone={onClear} />
-          )}
-        </div>
-      )}
-    </>
-  );
-}
-
-/** Clears the chat, after asking. */
-function StartOver({
-  api,
-  disabled,
-  onDone,
-}: {
-  api: string;
-  disabled: boolean;
-  onDone: () => void;
-}) {
-  async function clear() {
-    const response = await fetch(api, { method: "DELETE" });
-    if (!response.ok) throw new Error("The chat couldn’t be cleared.");
-    onDone();
-  }
-  return (
-    <AlertDialog pendingAnnouncement="Clearing the chat">
-      <AlertDialogTrigger
-        disabled={disabled}
-        className="mt-3 h-auto self-start border-0 bg-transparent p-0 text-sm font-normal text-soft underline underline-offset-3 hover:text-ink disabled:opacity-55"
-      >
-        Clear all chats
-      </AlertDialogTrigger>
-      <AlertDialogBackdrop />
-      <AlertDialogContent className="w-[min(28rem,calc(100vw-2rem))] p-6">
-        <AlertDialogTitle className="font-display text-xl font-semibold">
-          Clear all chats?
-        </AlertDialogTitle>
-        <AlertDialogDescription className="text-[0.9375rem] text-soft">
-          This deletes every chat with this assistant in this store. Bookings,
-          events and store records stay unchanged.
-        </AlertDialogDescription>
-        <AlertDialogClose
-          action={clear}
-          render={(props, state) => (
-            <div className="grid gap-3">
-              <p role="alert" className="text-sm text-curtain empty:hidden">
-                {state.error instanceof Error && state.error.message}
-              </p>
-              <div className="flex flex-wrap justify-end gap-2">
-                <AlertDialogClose className="btn">Cancel</AlertDialogClose>
-                <button {...props} className="btn btn-primary">
-                  {state.pending ? "Clearing…" : "Clear all chats"}
-                </button>
-              </div>
-            </div>
-          )}
-        />
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 
@@ -738,13 +567,15 @@ export function ApprovalCard({
   children,
   confirm,
   dismiss,
-  onAnswer,
+  approvalId,
 }: {
   children: ReactNode;
   confirm: string;
   dismiss: string;
-  onAnswer: (approved: boolean) => void;
+  approvalId: string;
 }) {
+  const onAnswer = use(AnswerContext);
+  if (!onAnswer) throw new Error("Approval cards require a conversation");
   return (
     <div className="rounded-2xl border border-curtain/30 bg-curtain-wash/50 p-4">
       {children}
@@ -752,14 +583,14 @@ export function ApprovalCard({
         <button
           type="button"
           className="btn btn-primary btn-small"
-          onClick={() => onAnswer(true)}
+          onClick={() => onAnswer(approvalId, true)}
         >
           {confirm}
         </button>
         <button
           type="button"
           className="btn btn-small"
-          onClick={() => onAnswer(false)}
+          onClick={() => onAnswer(approvalId, false)}
         >
           {dismiss}
         </button>

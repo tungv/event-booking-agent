@@ -4,13 +4,13 @@ import Link from "next/link";
 import { changeIn } from "@/agent/change";
 import type { EventMessage } from "@/agent/event-agent";
 import {
-  type Answer,
   ApprovalCard,
   ChatPanel,
   ChatTrigger,
   Conversation,
   Progress,
   Said,
+  useChatLink,
 } from "./chat";
 
 const suggestions = [
@@ -31,19 +31,15 @@ export function EventAssistant({ slug }: { slug: string }) {
       title="Event assistant"
       description="Check performance or draft an event. You review it before it’s created."
     >
-      {(close) => (
-        <Conversation<EventMessage>
-          api={`/s/${slug}/admin/assistant`}
-          greeting="What would you like to plan or check?"
-          suggestions={suggestions}
-          failure="The assistant couldn’t answer. Check your events before you try again."
-          unsure="The connection was lost, so check your events to see whether it was created."
-          revisable
-          renderPart={(part, onAnswer) => (
-            <Part {...{ part, slug, onAnswer }} onNavigate={close} />
-          )}
-        />
-      )}
+      <Conversation<EventMessage>
+        api={`/s/${slug}/admin/assistant`}
+        greeting="What would you like to plan or check?"
+        suggestions={suggestions}
+        failure="The assistant couldn’t answer. Check your events before you try again."
+        unsure="The connection was lost, so check your events to see whether it was created."
+        revisable
+        renderPart={(part) => <Part part={part} slug={slug} />}
+      />
     </ChatPanel>
   );
 }
@@ -51,14 +47,11 @@ export function EventAssistant({ slug }: { slug: string }) {
 function Part({
   part,
   slug,
-  onNavigate,
-  onAnswer,
 }: {
   part: EventMessage["parts"][number];
   slug: string;
-  onNavigate: () => void;
-  onAnswer: Answer;
 }) {
+  const onNavigate = useChatLink();
   switch (part.type) {
     case "tool-lookUpStore":
       return part.state === "output-available" ? null : (
@@ -74,7 +67,6 @@ function Part({
         <ReportPanel
           report={part.output}
           bookings={`/s/${slug}/admin/bookings`}
-          onNavigate={onNavigate}
         />
       );
 
@@ -85,7 +77,7 @@ function Part({
           <ApprovalCard
             confirm="Create event"
             dismiss="Not now"
-            onAnswer={(approved) => onAnswer(id, approved)}
+            approvalId={id}
           >
             <Preview text={requestReason} />
           </ApprovalCard>
@@ -150,12 +142,11 @@ type Report = Exclude<
 function ReportPanel({
   report: { period, sessionsHeld, waitingNow },
   bookings,
-  onNavigate,
 }: {
   report: Report;
   bookings: string;
-  onNavigate: () => void;
 }) {
+  const onNavigate = useChatLink();
   const { count, seatsBooked, seats, paid, stillToBePaid } = sessionsHeld;
   const waiting = [
     { view: "review", label: "To accept", count: waitingNow.bookingsToAccept },

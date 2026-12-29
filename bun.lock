@@ -9,6 +9,7 @@
         "@base-ui/react": "^1.10.0",
         "@clerk/nextjs": "^7.15.3",
         "@modelcontextprotocol/server": "^2.6.0",
+        "@tungv/react-reducer-context": "^0.1.0",
         "@ui-sdk/core": "^0.1.0-beta.26",
         "@ui-sdk/react": "^0.1.0-beta.26",
         "@vercel/blob": "^3.0.1",
@@ -441,6 +442,8 @@
     "@tailwindcss/turbopack": ["@tailwindcss/turbopack@4.3.3", "", { "dependencies": { "@alloc/quick-lru": "^5.2.0", "@tailwindcss/node": "4.3.3", "@tailwindcss/oxide": "4.3.3", "tailwindcss": "4.3.3" } }, "sha512-FgL4wRgItNdXcDjcgYUSd59gNsWqNVK4GotjZimZMmt7OOIkRNqH2QEUcRXLdBDXvwTsi5rkYxDxzfrFUkmObQ=="],
 
     "@tanstack/query-core": ["@tanstack/query-core@5.108.9", "", {}, "sha512-ymbA7PTXmWQPAxCnw6FyOzsQuUQih6RbA0SE3hUIVitjIbgR0uni2RBg/hmCs5TiPJlQTidtDfwK6DRUrb7zRw=="],
+
+    "@tungv/react-reducer-context": ["@tungv/react-reducer-context@0.1.0", "", { "peerDependencies": { "react": "^19.0.0" } }, "sha512-Jywg7TyCeb6rkX6eoV3L5xZD0wwc/0sQvYtQHI5JAlmFhBJF3U73DinqftaGp0JoBVFhQquoMBR/9M86IqRMyg=="],
 
     "@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 

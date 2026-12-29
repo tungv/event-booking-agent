@@ -5,12 +5,12 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { SupportMessage } from "@/agent/support-agent";
 import {
-  type Answer,
   ApprovalCard,
   ChatPanel,
   ChatTrigger,
   Conversation,
   Progress,
+  useChatLink,
 } from "./chat";
 
 const suggestions = [
@@ -33,25 +33,19 @@ export function SupportChat({
       title={`${storeName} assistant`}
       description="Finds events and manages your bookings. It asks before it changes anything."
     >
-      {(close) => (
-        <>
-          <Show when="signed-in">
-            <Conversation<SupportMessage>
-              api={`/s/${slug}/support`}
-              greeting="What can I help you with?"
-              suggestions={suggestions}
-              failure="The assistant couldn’t answer. Your bookings are unchanged."
-              unsure="The connection was lost, so check My bookings to see whether that was done."
-              renderPart={(part, onAnswer) => (
-                <Part {...{ part, slug, onAnswer }} onNavigate={close} />
-              )}
-            />
-          </Show>
-          <Show when="signed-out">
-            <SignInFirst />
-          </Show>
-        </>
-      )}
+      <Show when="signed-in">
+        <Conversation<SupportMessage>
+          api={`/s/${slug}/support`}
+          greeting="What can I help you with?"
+          suggestions={suggestions}
+          failure="The assistant couldn’t answer. Your bookings are unchanged."
+          unsure="The connection was lost, so check My bookings to see whether that was done."
+          renderPart={(part) => <Part part={part} slug={slug} />}
+        />
+      </Show>
+      <Show when="signed-out">
+        <SignInFirst />
+      </Show>
     </ChatPanel>
   );
 }
@@ -74,14 +68,11 @@ function SignInFirst() {
 function Part({
   part,
   slug,
-  onNavigate,
-  onAnswer,
 }: {
   part: SupportMessage["parts"][number];
   slug: string;
-  onNavigate: () => void;
-  onAnswer: Answer;
 }) {
+  const onNavigate = useChatLink();
   switch (part.type) {
     case "tool-searchEvents":
       if (part.state !== "output-available") return <LookingUp part={part} />;
@@ -114,7 +105,7 @@ function Part({
         <ul className="grid gap-2">
           {part.output.bookings.slice(0, 5).map((booking) => (
             <li key={booking.id}>
-              <BookingCard {...{ booking, slug, onNavigate }} />
+              <BookingCard {...{ booking, slug }} />
             </li>
           ))}
         </ul>
@@ -132,11 +123,7 @@ function Part({
       if (part.state === "approval-requested") {
         const { id, requestReason } = part.approval;
         return (
-          <ApprovalCard
-            confirm="Confirm"
-            dismiss="Don’t do it"
-            onAnswer={(approved) => onAnswer(id, approved)}
-          >
+          <ApprovalCard confirm="Confirm" dismiss="Don’t do it" approvalId={id}>
             <p className="font-medium">{requestReason}</p>
           </ApprovalCard>
         );
@@ -160,7 +147,7 @@ function Part({
             : [part.output.booking]
           ).map((booking) => (
             <li key={booking.id}>
-              <BookingCard {...{ booking, slug, onNavigate }} />
+              <BookingCard {...{ booking, slug }} />
             </li>
           ))}
         </ul>
@@ -194,7 +181,6 @@ const paymentLabel = {
 function BookingCard({
   booking,
   slug,
-  onNavigate,
 }: {
   booking: {
     checkout?: { payBy?: string; payLink?: string };
@@ -207,8 +193,8 @@ function BookingCard({
     payment: keyof typeof paymentLabel;
   };
   slug: string;
-  onNavigate: () => void;
 }) {
+  const onNavigate = useChatLink();
   const { payLink, payBy } = booking.checkout ?? {};
   return (
     <>

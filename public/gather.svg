@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 360">
+<defs>
+ <g id="stripe"><path fill="#af4633" d="M0 0h24v65a12 12 0 0 1-24 0Z"/><path fill="#fff2d5" d="M24 0h24v65a12 12 0 0 1-24 0Z"/></g>
+ <g id="plant">
+ <path fill="#355441" d="M0 0Q-55-30-41-62Q-20-58-6-21Q-28-83 3-100Q17-87 7-36Q23-75 42-68Q49-39 0 0"/>
+ <path fill="#738350" d="M0 0Q-43-12-48-35Q-22-42 0-8Q10-44 36-34Q32-15 0 0"/>
+ <path fill="#be5736" d="M-23-9H23L16 32H-16Z"/><path stroke="#773324" stroke-width="6" d="M-25-6H25"/>
+ </g>
+ <path id="spark" fill="#fff9e5" d="M0-16Q1-2 11 0Q1 2 0 16Q-1 2-11 0Q-1-2 0-16"/>
+</defs>
+<circle cx="216" cy="180" r="164" fill="#f4bb7e"/>
+<ellipse cx="210" cy="319" rx="199" ry="14" fill="#d9ae80"/>
+<path fill="#d0724e" d="M76 77H345V314H76Z"/>
+<path fill="#ffdc9e" d="M76 81H325V313H76Z"/>
+<rect x="84" y="54" width="244" height="51" rx="5" fill="#354e40"/>
+<text x="206" y="88" fill="#fff1ce" text-anchor="middle" font-family="Georgia,serif" font-size="28" letter-spacing="3">Doorlist</text>
+<g fill="#ffbd58" stroke="#503328" stroke-width="7">
+<path d="M97 157H221V276H97Z"/>
+<path fill="#36594c" d="M240 314V167H308V314"/>
+</g>
+<path fill="#ffcf78" d="M251 265V206a23 23 0 0 1 46 0V265Z"/>
+<circle cx="298" cy="277" r="4" fill="#ffc16b"/>
+<circle cx="157" cy="214" r="41" fill="#ffda82"/>
+<path stroke="#543429" stroke-width="3" d="M157 165V203"/>
+<circle cx="157" cy="215" r="9" fill="#fff8ca"/>
+<path fill="#913324" d="M134 214a23 20 0 0 1 46 0Z"/>
+<path fill="#75402c" d="M97 268H222V277H97ZM117 267Q100 247 122 245V237H135V245Q155 247 138 267M172 267V256H202V267"/>
+<path stroke="#503328" stroke-width="5" d="M97 185H220M159 231V274"/>
+<path stroke="#633527" stroke-width="10" d="M89 280H228M230 313H320"/>
+<g transform="translate(62 102)"><use href="#stripe"/><use href="#stripe" x="48"/><use href="#stripe" x="96"/><use href="#stripe" x="144"/><use href="#stripe" x="192"/><use href="#stripe" x="240"/><path fill="#61281d" opacity=".14" d="M0 54H288V63H0Z"/></g>
+<use href="#plant" transform="translate(67 285) scale(1.12)"/>
+<use href="#plant" transform="translate(350 294) scale(.79)"/>
+<use href="#spark" x="88" y="38"/><use href="#spark" x="367" y="79"/><use href="#spark" x="39" y="141"/>
+</svg>

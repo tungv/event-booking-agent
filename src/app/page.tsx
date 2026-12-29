@@ -10,22 +10,16 @@ import { listStores, listStoresOf } from "@/data/stores";
 import { findEvents } from "@/lib/explore";
 import { getUserId } from "@/lib/session";
 
+import { Hero } from "./hero";
+import "./home.css";
+
 export default function Home() {
   return (
-    <>
-      <SiteHeader />
-      <main className="mx-auto grid max-w-5xl gap-12 px-4 py-12 sm:px-6 sm:py-16">
-        <div className="max-w-2xl">
-          <h1 className="font-display text-4xl font-bold tracking-tight sm:text-5xl">
-            Find something on. Book your seats.
-          </h1>
-          <p className="mt-4 mb-6 text-lg text-soft">
-            Every store runs its own events here. Move your booking if your
-            plans change, or ask the store’s assistant to do it for you.
-          </p>
-          <EventSearch />
-        </div>
-
+    <div id="top" className="home">
+      <Hero>
+        <SiteHeader />
+      </Hero>
+      <main className="mx-auto grid max-w-5xl gap-12 px-4 pt-10 sm:px-6">
         <Suspense>
           <YourStores />
         </Suspense>
@@ -39,6 +33,9 @@ export default function Home() {
               Explore all events
             </Link>
           </div>
+          <div className="mt-4">
+            <EventSearch />
+          </div>
           <Suspense
             fallback={<div className="skeleton mt-4 h-96 rounded-xl" />}
           >
@@ -47,31 +44,14 @@ export default function Home() {
         </section>
 
         <section aria-labelledby="stores">
-          <h2
-            id="stores"
-            className="scroll-mt-6 font-display text-2xl font-semibold"
-          >
+          <h2 id="stores" className="font-display text-2xl font-semibold">
             Stores
           </h2>
           <Stores />
         </section>
-
-        <section className="panel flex flex-wrap items-center justify-between gap-4 p-6">
-          <div>
-            <h2 className="font-display text-xl font-semibold">
-              Run events of your own?
-            </h2>
-            <p className="mt-1 text-soft">
-              Open a store and publish your first event in a few minutes.
-            </p>
-          </div>
-          <Link href="/new" className="btn btn-primary">
-            Open a store
-          </Link>
-        </section>
       </main>
       <LegalLinks />
-    </>
+    </div>
   );
 }
 

@@ -364,7 +364,11 @@ function Sessions({
     const kept = after.length - later;
     const follows = series && !detached && session.startsAt > now;
     return (
-      <li key={session.id} className="panel">
+      <li
+        key={session.id}
+        id={`session-${session.id}`}
+        className="panel scroll-mt-20 target:ring-2 target:ring-curtain"
+      >
         <details>
           <summary className="flex flex-wrap items-baseline gap-x-4 px-4 py-3">
             <span

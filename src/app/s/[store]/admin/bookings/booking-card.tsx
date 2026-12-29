@@ -27,7 +27,6 @@ export function BookingCard({
   id,
   children,
   customer,
-  email,
   reference,
   event,
   session,
@@ -39,7 +38,6 @@ export function BookingCard({
   id: string;
   children: ReactNode;
   customer: string;
-  email?: string | null;
   reference: string;
   event: string;
   session: string;
@@ -82,34 +80,33 @@ export function BookingCard({
       >
         <GridListRowHeader className="min-w-0">
           <div className="flex items-center gap-2">
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <div className="flex items-center gap-2">
-                <HugeiconsIcon
-                  icon={Calendar03Icon}
-                  size={16}
-                  aria-hidden="true"
-                  className="shrink-0 text-soft"
-                />
-                <h2 className="truncate font-semibold">{event}</h2>
-                <span className="ml-auto shrink-0 text-sm text-soft">
+            <div className="grid min-w-0 flex-1 grid-cols-[1rem_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 text-sm text-soft">
+              <HugeiconsIcon
+                icon={Calendar03Icon}
+                size={16}
+                aria-hidden="true"
+                className="self-center"
+              />
+              <div className="flex min-w-0 items-baseline gap-1.5 @sm:gap-2">
+                <h2 className="truncate text-base font-semibold text-ink">
+                  {event}
+                </h2>
+                <span className="ml-auto shrink-0 tabular-nums">
                   <span className="@lg:hidden">{date}</span>
                   <span className="hidden @lg:inline">{session}</span>
                 </span>
               </div>
-              <div className="flex items-center gap-2 text-sm text-soft">
-                <HugeiconsIcon
-                  icon={User03Icon}
-                  size={16}
-                  aria-hidden="true"
-                  className="shrink-0"
-                />
+              <HugeiconsIcon
+                icon={User03Icon}
+                size={16}
+                aria-hidden="true"
+                className="self-center"
+              />
+              <div className="flex min-w-0 items-center gap-1.5 @sm:gap-2">
                 <span className="truncate">{customer}</span>
-                <span className="shrink-0 text-xs">
+                <span className="flex shrink-0 text-xs">
                   <BookingReference reference={reference} />
                 </span>
-                {email && (
-                  <span className="hidden truncate @2xl:inline">{email}</span>
-                )}
                 <span className="ml-auto shrink-0 tabular-nums">
                   {seats}
                   {total && (

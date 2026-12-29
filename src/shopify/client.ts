@@ -86,6 +86,7 @@ export function setShopifyFactory(next: ShopifyFactory) {
  */
 export async function shopifyFor(
   storeId: string,
+  expectedShop?: string,
 ): Promise<ShopifyClient | null> {
   const [connection] = await withPayments(storeId, (tx) =>
     tx
@@ -101,5 +102,6 @@ export async function shopifyFor(
         ),
       ),
   );
+  if (expectedShop && connection?.shopDomain !== expectedShop) return null;
   return connection ? factory(connection) : null;
 }

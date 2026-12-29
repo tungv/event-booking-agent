@@ -262,6 +262,14 @@ async function timeZoneOf(tx: Tx, storeId: string) {
   return store.timeZone;
 }
 
+function requireDates(dates: string[], count: number) {
+  if (dates.length < count)
+    throw new DomainError(
+      "SERIES_TOO_LONG",
+      "Choose dates before the year 10000.",
+    );
+}
+
 /** One session, or a series and all of its sessions. Returns how many. */
 async function insertSessions(
   tx: Tx,
@@ -277,6 +285,7 @@ async function insertSessions(
   const timeZone = await timeZoneOf(tx, storeId);
   const { firstDate, repeat, times, weekdays } = values;
   let dates = repeatDates(firstDate, repeat, times ?? 1, weekdays);
+  requireDates(dates, times ?? 1);
   if (times === null) {
     const soon = datesUntil(values, bookableUntil(today(timeZone)));
     // It can start later than that. Then its first date is there already.
@@ -581,6 +590,7 @@ export async function updateSeries(
       values,
       times ?? planned + mostDates,
     );
+    requireDates(all, times ?? planned);
     const until = bookableUntil(today(timeZone));
     const dates =
       times === null

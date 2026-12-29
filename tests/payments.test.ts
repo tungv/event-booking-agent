@@ -405,6 +405,31 @@ describe("before it's paid", () => {
     expect(await stateOf(id)).toEqual(["pending", "paid", 20000]);
   });
 
+  test("a late charge on an earlier draft is refunded once even after the replacement is paid", async () => {
+    const { shop, checkout, ann, sessionIds, paymentOf, sync } =
+      await open("oldtab");
+    const { id, draftId, paymentId } = await checkout();
+    const old = shop.draftOrders.get(draftId);
+    if (!old) throw Error("Missing original draft");
+    await changeBooking(ann, id, { sessionId: sessionIds[0], seats: 3 });
+    const current = (await paymentOf(id)).shopify_draft_order_id;
+    shop.pay(current);
+    await sync(paymentId);
+    shop.draftOrders.set(draftId, old);
+    shop.pay(draftId);
+    shop.fail("refundLine");
+    await expect(sync(paymentId)).rejects.toThrow("down");
+    shop.recover();
+    await Promise.all([sync(paymentId), sync(paymentId)]);
+    expect(shop.refunds.size).toBe(1);
+    expect(old.lines[0].refundedMinor).toBe(10000);
+    expect(shop.draftOrders.get(current)?.lines[0].refundedMinor).toBe(0);
+    expect(await paymentOf(id)).toMatchObject({
+      status: "paid",
+      amount_minor: 15000,
+    });
+  });
+
   test("a change that's refused leaves something to pay", async () => {
     const { checkout, ann, sessionIds, stateOf } = await open("refused");
     const { id } = await checkout();
@@ -784,6 +809,9 @@ describe("a refund", () => {
     expect(await code(resolveBooking(staff, id, "refund", ""))).toBe(
       "REFUND_FAILED",
     );
+    expect(await code(resolveBooking(staff, id, "decline-refund", ""))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
     shop.refundLine = real;
     await resolveBooking(staff, id, "refund", "");
     expect((await stateOf(id))[1]).toBe("refunded");
@@ -1082,7 +1110,9 @@ if (traceDir) {
     const refund = shop.refundLine.bind(shop);
     shop.refundLine = async (input) => {
       trace.push(await snapshot());
-      await resolveBooking(staff, id, "decline-refund", "");
+      expect(await code(resolveBooking(staff, id, "decline-refund", ""))).toBe(
+        "PAYMENT_NOT_ALLOWED",
+      );
       trace.push(await snapshot());
       await refund(input);
       trace.push(await snapshot());
@@ -1122,6 +1152,9 @@ if (traceDir) {
     trace.push(await snapshot());
     await sync(paymentId);
     trace.push(await snapshot(true));
+    expect(old.lines[0].refundedMinor).toBe(10000);
+    expect(shop.refunds.size).toBe(1);
+    expect((await paymentOf(id)).amount_minor).toBe(15000);
     await Bun.write(`${traceDir}/checkout.json`, JSON.stringify(trace));
   });
 }

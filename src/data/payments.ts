@@ -436,6 +436,54 @@ export async function syncPayment(
   storeId: string,
   paymentId: string,
 ): Promise<CheckoutStatus | null> {
+  const status = await syncCurrent(storeId, paymentId);
+  if (status) await refundWithdrawn(storeId, paymentId);
+  return status;
+}
+
+// A replaced checkout never pays for the new seats. Only return money for
+// matching booking lines from the original shop, using a key per attempt and line.
+async function refundWithdrawn(storeId: string, paymentId: string) {
+  const { rows } = await withPayments(storeId, (tx) =>
+    tx.execute<{
+      shop_domain: string;
+      draft_id: string;
+      refund_keys: Record<string, string>;
+    }>(sql`
+ SELECT d.shop_domain,d.draft_id,d.refund_keys FROM app.withdrawn_drafts d
+ JOIN shopify_connections c ON c.store_id=d.store_id AND c.shop_domain=d.shop_domain
+ WHERE d.store_id=${storeId} AND d.payment_id=${paymentId} AND c.status='active'`),
+  );
+  if (!rows.length) return;
+  const client = await shopifyFor(storeId, rows[0].shop_domain);
+  if (!client) return;
+  for (const { draft_id, refund_keys } of rows) {
+    const order = await client.getOrderState(draft_id);
+    if (!order?.orderId || !order.paid) continue;
+    for (const line of order.lines) {
+      if (line.refundedMinor >= line.paidMinor) continue;
+      const key = refund_keys[line.bookingReference];
+      if (
+        typeof key !== "string" ||
+        !line.lineItemId ||
+        order.lines.filter((l) => l.bookingReference === line.bookingReference)
+          .length !== 1
+      )
+        throw new Error("Cannot match a withdrawn checkout line.");
+      await client.refundLine({
+        orderId: order.orderId,
+        lineItemId: line.lineItemId,
+        quantity: line.quantity,
+        idempotencyKey: key,
+      });
+    }
+  }
+}
+
+async function syncCurrent(
+  storeId: string,
+  paymentId: string,
+): Promise<CheckoutStatus | null> {
   const { payment, stale, state, client } = await look(storeId, paymentId);
   if (!payment) return null;
   if (payment.refundDue && state && client) {
@@ -959,6 +1007,15 @@ export async function settlePayments({
                 connected,
               )
             : undefined,
+          // A replacement can close before the old tab finishes paying.
+          recheckPaid
+            ? and(
+                connected,
+                lt(payments.checkedAt, sql`now() - interval '12 hours'`),
+                sql`exists (select 1 from app.withdrawn_drafts d where d.store_id=${payments.storeId}
+                  and d.payment_id=${payments.id} and d.withdrawn_at > now() - interval '7 days')`,
+              )
+            : undefined,
           // Its draft order may still be there, or have been paid too late.
           recheckPaid
             ? and(
@@ -1015,6 +1072,7 @@ export async function settlePayments({
       if (claimed.length === 0) continue;
       try {
         const status = await settle(payment.storeId, payment.id);
+        if (payment.status === "refunded") checked = { checkedAt: sql`now()` };
         if (status !== payment.status) {
           result[status === "expired" ? "expired" : "settled"]++;
         }

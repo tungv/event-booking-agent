@@ -2235,14 +2235,15 @@ describe("paying in Shopify", () => {
         "FORBIDDEN",
       );
       const row = connection(shop.storeId);
-      for (const attempt of [
+      const attempts = [
         withPayments(shop.storeId, (tx) => tx.delete(shopifyConnections)),
         withPayments(shop.storeId, (tx) => tx.delete(shopifyTokens)),
         withPayments(shop.storeId, (tx) =>
           tx.insert(shopifyConnections).values(row),
         ),
-      ]) {
-        expect(await code(attempt)).toBe("FORBIDDEN");
+      ];
+      for (const result of await Promise.all(attempts.map(code))) {
+        expect(result).toBe("FORBIDDEN");
       }
       // A webhook knows the shop, but not which store it belongs to.
       const found = await withPayments(null, (tx) =>
@@ -2377,14 +2378,15 @@ describe("paying in Shopify", () => {
     });
     expect(+payment.expiresAt - +payment.createdAt).toBe(hour / 2);
     for (const who of [customer, a.staff]) {
-      for (const attempt of [
+      const attempts = [
         withTenant(who, (tx) => tx.update(payments).set(paid(0))),
         withTenant(who, (tx) =>
           tx.update(payments).set({ shopifyDraftOrderId: "x" }),
         ),
         withTenant(who, (tx) => tx.delete(payments)),
-      ]) {
-        expect(await code(attempt)).toBe("FORBIDDEN");
+      ];
+      for (const result of await Promise.all(attempts.map(code))) {
+        expect(result).toBe("FORBIDDEN");
       }
     }
   }, 20_000);
@@ -2597,6 +2599,9 @@ describe("paying in Shopify", () => {
     await cancelBooking(customer, id, { reason: "", requestRefund: true });
     expect(await code(asPerson(customer, id, key))).toBe("PAYMENT_NOT_ALLOWED");
     await asPerson(a.staff, id, key);
+    expect(await code(resolveBooking(a.staff, id, "decline-refund", ""))).toBe(
+      "PAYMENT_NOT_ALLOWED",
+    );
     const other = { refundKey: crypto.randomUUID() };
     expect(await code(asPerson(a.staff, id, other))).toBe(
       "PAYMENT_NOT_ALLOWED",

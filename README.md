@@ -55,9 +55,9 @@ The payment tests record a sequence of states for each of three scenarios. [TLA-
 - Checkout covers one replacement and payment in either tab. Restoring the original draft simulates a late payment. Whether Shopify permits it remains open.
 - Recurrence calls the application helpers directly for four starting dates, five modes and six indices. A separate check crosses the year 9999 boundary.
 
-A green run means the bounded checks passed and all four known failures in [#43](https://github.com/tungv/event-booking-agent/issues/43) reproduced. Look for `Known counterexample` in the log and read the numbered states above it. The runner accepts only exit 12 for the named invariant. Unexpected passes, other failures and trace mismatches fail CI.
+All properties are required. A trace mismatch or invariant failure fails CI. Read the numbered states in the log, reproduce the ordering in the payment fixtures and update the model alongside any behavior change. See [#43](https://github.com/tungv/event-booking-agent/issues/43) for the original counterexamples.
 
-When fixing a finding, update its trace scenario and model to reflect the fix. Move its property from the expected failures in `verification/run.ts` into the corresponding model as a required invariant. For overflow, remove the expected failure argument. Run the suite again and review the explored states.
+Withdrawn drafts are archived from deployment onward. A sync checks the original shop for late charges and refunds matching booking lines with a stable key per attempt and booking. The daily job rechecks withdrawn drafts for seven days, including after the replacement payment closes. Older attempts still get checked on explicit sync. A refund decision becomes final once its key is saved, so a failed approval must be retried instead of declined.
 
 ## Design mode
 

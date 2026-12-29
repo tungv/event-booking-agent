@@ -23,6 +23,7 @@ import {
   stores,
 } from "@/db/schema";
 import { formatDate } from "@/lib/format";
+import { pageOffset, type StaffListView } from "@/lib/staff-list";
 import type { BookingView, StaffIntent } from "./bookings-shared";
 import {
   refundBooking,
@@ -459,8 +460,64 @@ const viewFilter: Record<BookingView, SQL | undefined> = {
 export async function listBookingsForStaff(
   tenant: StoreTenant,
   view: BookingView,
+  list: StaffListView<"created" | "customer" | "event" | "session"> = {
+    page: 1,
+    size: 25,
+    column: "created",
+    direction: "descending",
+    q: "",
+    filter: "",
+  },
 ) {
-  return findBookings(tenant, viewFilter[view]);
+  const order = list.direction === "ascending" ? asc : desc;
+  const sorts = {
+    created: bookings.createdAt,
+    session: eventSessions.startsAt,
+    customer: sql`lower(coalesce(nullif(${storeAccounts.name}, ''), ${storeAccounts.email}))`,
+    event: sql`lower(${events.title})`,
+  };
+  return withTenant(tenant, (tx) => {
+    // Evaluate the group before filtering by reference or limiting the queue.
+    const groupDates = tx
+      .select({
+        id: bookings.id,
+        later:
+          sql<boolean>`${bookings.groupId} is not null and ${eventSessions.startsAt} < max(${eventSessions.startsAt}) over (
+          partition by ${bookings.groupId}, ${bookings.accountId}, ${bookings.status}, ${bookings.paymentStatus}
+        )`.as("has_later"),
+      })
+      .from(bookings)
+      .innerJoin(eventSessions, eq(eventSessions.id, bookings.sessionId))
+      .where(and(eq(bookings.storeId, tenant.storeId), viewFilter[view]))
+      .as("group_dates");
+    return tx
+      .select({
+        ...columns,
+        later: groupDates.later,
+        matchCount: sql`count(*) over ()`.mapWith(Number),
+      })
+      .from(bookings)
+      .innerJoin(groupDates, eq(groupDates.id, bookings.id))
+      .innerJoin(storeAccounts, eq(storeAccounts.id, bookings.accountId))
+      .innerJoin(eventSessions, eq(eventSessions.id, bookings.sessionId))
+      .innerJoin(events, eq(events.id, eventSessions.eventId))
+      .where(
+        and(
+          eq(bookings.storeId, tenant.storeId),
+          list.q
+            ? sql`strpos(lower(concat_ws(' ', ${storeAccounts.name}, ${storeAccounts.email}, ${events.title}, ${bookings.reference})), lower(${list.q})) > 0`
+            : undefined,
+        ),
+      )
+      .orderBy(
+        order(sorts[list.column]),
+        desc(bookings.createdAt),
+        asc(eventSessions.startsAt),
+        asc(bookings.id),
+      )
+      .limit(list.size)
+      .offset(pageOffset(list));
+  });
 }
 
 export async function countBookings(tenant: StoreTenant) {

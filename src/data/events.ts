@@ -24,6 +24,7 @@ import {
   eventSeries,
   eventSessions,
   events,
+  hosts,
   stores,
 } from "@/db/schema";
 import { tags } from "@/lib/cache-tags";
@@ -37,6 +38,7 @@ import {
   type Rule,
   repeatDates,
 } from "@/lib/repeat";
+import { pageOffset, type StaffListView } from "@/lib/staff-list";
 import { fromLocalInput, today } from "@/lib/time";
 import { renewCheckouts } from "./payments";
 
@@ -180,6 +182,82 @@ export async function getAvailability(
 
 const notFound = () =>
   new DomainError("NOT_FOUND", "That event doesn't exist in this store.");
+
+export type StaffEventView = StaffListView<
+  "created" | "title" | "booked" | "status",
+  EventStatus
+>;
+
+export function listStaffEventRows(tenant: StoreTenant, view: StaffEventView) {
+  return withTenant(tenant, (tx) => {
+    // Aggregate hosts separately so two hosts never double the seat counts.
+    const names = tx
+      .select({
+        eventId: eventHosts.eventId,
+        names:
+          sql<string>`string_agg(${hosts.name}, ', ' order by ${hosts.name})`.as(
+            "names",
+          ),
+      })
+      .from(eventHosts)
+      .innerJoin(hosts, eq(hosts.id, eventHosts.hostId))
+      .where(eq(eventHosts.storeId, tenant.storeId))
+      .groupBy(eventHosts.eventId)
+      .as("host_names");
+    const booked = sql`coalesce(sum(${eventSessions.seatsTaken}), 0)`.mapWith(
+      Number,
+    );
+    const order = view.direction === "ascending" ? asc : desc;
+    const columns = {
+      created: events.createdAt,
+      title: sql`lower(${events.title})`,
+      booked,
+      status: sql`${events.status}::text`,
+    };
+    return tx
+      .select({
+        matchCount: sql`count(*) over ()`.mapWith(Number),
+        id: events.id,
+        title: events.title,
+        status: events.status,
+        createdAt: events.createdAt,
+        priceMinor: events.priceMinor,
+        shopifyVariantId: events.shopifyVariantId,
+        hosts: names.names,
+        booked,
+        sessions: count(eventSessions.id),
+        capacity: sql`coalesce(sum(${eventSessions.capacity}), 0)`.mapWith(
+          Number,
+        ),
+      })
+      .from(events)
+      .leftJoin(names, eq(names.eventId, events.id))
+      .leftJoin(
+        eventSessions,
+        and(
+          eq(eventSessions.eventId, events.id),
+          eq(eventSessions.status, "scheduled"),
+        ),
+      )
+      .where(
+        and(
+          eq(events.storeId, tenant.storeId),
+          view.filter ? eq(events.status, view.filter) : undefined,
+          view.q
+            ? sql`strpos(lower(concat_ws(' ', ${events.title}, ${names.names})), lower(${view.q})) > 0`
+            : undefined,
+        ),
+      )
+      .groupBy(events.id, names.names)
+      .orderBy(
+        order(columns[view.column]),
+        desc(events.createdAt),
+        asc(events.id),
+      )
+      .limit(view.size)
+      .offset(pageOffset(view));
+  });
+}
 
 export async function listEventsForStaff(tenant: StoreTenant) {
   return withTenant(tenant, (tx) =>

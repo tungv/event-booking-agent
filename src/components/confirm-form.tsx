@@ -1,4 +1,5 @@
 "use client";
+import { GridListAction } from "@tungv/ui-sdk-grid-list";
 
 import {
   AlertDialog,
@@ -23,6 +24,7 @@ export function ConfirmForm({
   confirm,
   dismiss = "Keep it",
   hidden = {},
+  grid = false,
   small = false,
   children,
 }: {
@@ -33,6 +35,7 @@ export function ConfirmForm({
   confirm: string;
   dismiss?: string;
   hidden?: Record<string, string>;
+  grid?: boolean;
   small?: boolean;
   children?: ReactNode;
 }) {
@@ -49,13 +52,16 @@ export function ConfirmForm({
     idle,
   );
 
+  const triggerButton = (
+    <AlertDialogTrigger
+      className={`btn btn-danger ${small ? "btn-small" : ""}`}
+    >
+      {trigger}
+    </AlertDialogTrigger>
+  );
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger
-        className={`btn btn-danger ${small ? "btn-small" : ""}`}
-      >
-        {trigger}
-      </AlertDialogTrigger>
+      {grid ? <GridListAction render={triggerButton} /> : triggerButton}
       <AlertDialogBackdrop />
       <AlertDialogContent className="w-[min(28rem,calc(100vw-2rem))] p-6">
         <AlertDialogTitle className="font-display text-xl font-semibold">

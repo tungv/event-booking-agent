@@ -2,6 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const integration = [
+  "tests/authorization.test.ts",
+  "tests/payments.test.ts",
+  "tests/settle-payments.test.ts",
+  "tests/shopify-webhooks.test.ts",
+];
 const dir = mkdtempSync(join(tmpdir(), "doorlist-trace-"));
 try {
   const env: NodeJS.ProcessEnv = { ...process.env, TLA_TRACE_DIR: dir };
@@ -16,6 +22,7 @@ try {
       process.execPath,
       "--no-env-file",
       "test",
+      ...(env.MUTATION_SUITE === "integration" ? integration : []),
       "--concurrent",
       "--timeout",
       "30000",

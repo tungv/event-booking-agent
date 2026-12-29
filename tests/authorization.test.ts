@@ -1460,6 +1460,16 @@ describe("changing a series", () => {
     expect((await a.sessionsOf(eventId)).map(atTime)).toEqual(
       Array(3).fill("19:00"),
     );
+    // Exactly the number already booked still fits.
+    await updateSeries(a.staff, ids[0], {
+      ...daily(1, "08:00"),
+      capacity: 4,
+      times: 3,
+      planned: 3,
+    });
+    expect((await a.sessionsOf(eventId)).map((s) => s.capacity)).toEqual([
+      4, 4, 4,
+    ]);
   });
 
   test("the end of the month stays the end of the month", async () => {

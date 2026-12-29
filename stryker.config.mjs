@@ -13,9 +13,20 @@ function statement(file, text) {
 
 export default {
   mutate: [
+    // Reject incomplete groups and capacity cuts below existing bookings.
+    statement("src/data/bookings.ts", "sessions.length !== wanted.size"),
+    statement("src/data/events.ts", "s.seatsTaken > values.capacity"),
+    // Only accept the correct quantity and keep unexpired seats reserved.
+    statement("src/data/payments.ts", "lines[0].quantity === booking.seats"),
+    statement("src/data/payments.ts", "unpaid.length > 0 && !payment.lapsed"),
+    // A partial refund must leave the remaining balance outstanding.
+    statement("src/data/payments.ts", "refundedMinor === booking.totalMinor"),
     statement("src/data/payments.ts", "if (status) await refundWithdrawn("),
     statement("src/data/payments.ts", "if (!booking.key) {"),
-    statement("src/lib/repeat.ts", ".filter((date) => date < Date.UTC("),
+    statement(
+      "src/app/api/shopify/webhooks/route.ts",
+      "if (attribute.success)",
+    ),
   ],
   testRunner: "command",
   commandRunner: {

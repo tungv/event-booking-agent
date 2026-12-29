@@ -38,6 +38,8 @@ import { tooBusy } from "@/agent/busy";
 import { asChange } from "@/agent/change";
 import type { RestoredChat } from "@/agent/chat";
 import {
+  type ChatSummary,
+  chatHistorySchema,
   isCutOff,
   longestMessage,
   outcomeOf,
@@ -375,8 +377,6 @@ function OpenConversation<Message extends UIMessage>({
   );
 }
 
-type Summary = { id: string; title: string | null; updated: string };
-
 function History({
   api,
   disabled,
@@ -388,9 +388,9 @@ function History({
   current: string;
   onOpen: (id: string) => void;
 }) {
-  const [items, setItems] = useState<Summary[] | "loading" | "error" | null>(
-    null,
-  );
+  const [items, setItems] = useState<
+    ChatSummary[] | "loading" | "error" | null
+  >(null);
   async function toggle() {
     if (items) {
       setItems(null);
@@ -398,9 +398,9 @@ function History({
     }
     setItems("loading");
     try {
-      const response = await fetch(`${api}?history`, { cache: "no-store" });
+      const response = await fetch(`${api}?history=1`, { cache: "no-store" });
       if (!response.ok) throw new Error();
-      setItems(await response.json());
+      setItems(chatHistorySchema.parse(await response.json()));
     } catch {
       setItems("error");
     }

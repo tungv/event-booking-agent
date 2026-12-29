@@ -38,7 +38,7 @@ test("staff event sorting and filters use one total per event even with multiple
     expect(
       await listStaffEventRows(tenant, {
         ...view,
-        q: "QUANG",
+        q: "le   dinneR",
         filter: "draft",
       }),
     ).toMatchObject([{ id, capacity: 12, sessions: 1 }]);

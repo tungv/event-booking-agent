@@ -315,19 +315,52 @@
 .event-card .ticket-stub {
   align-items: start;
 }
-/* The chats open from the side on wide screens. */
-.chat-sheet {
+/* Reserve room for the assistant while the page remains interactive. */
+body {
+  --assistant-width: clamp(23rem, 32vw, 30rem);
+}
+@media (width >= 64rem) {
+  body:has(.chat-panel[data-open]) {
+    margin-right: var(--assistant-width);
+  }
+}
+.chat-panel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  transform: none;
+  translate: none;
   display: flex;
   flex-direction: column;
-  width: min(27rem, 100vw);
+  gap: 0;
+  overflow: hidden;
+  width: 100vw;
+  max-width: none;
   height: 100dvh;
+  max-height: none;
   background: var(--color-card);
+  border: 0;
+  border-left: 1px solid var(--color-line);
+  box-shadow: none;
   border-radius: 0;
   padding: 0;
+}
+@media (width >= 64rem) {
+  .chat-panel {
+    width: var(--assistant-width);
+  }
+}
+.chat-action[aria-current="page"] {
+  background: var(--color-curtain-wash);
+  color: var(--color-curtain);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .skeleton {
     animation: none;
   }
+}
+
+.chat-action {
+  @apply inline-flex items-center gap-2 rounded-xl border-0 bg-transparent px-3 py-2 text-sm font-medium text-soft shadow-none transition-colors hover:bg-paper hover:text-ink disabled:opacity-50;
 }

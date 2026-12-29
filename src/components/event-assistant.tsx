@@ -6,7 +6,7 @@ import type { EventMessage } from "@/agent/event-agent";
 import {
   type Answer,
   ApprovalCard,
-  ChatSheet,
+  ChatPanel,
   ChatTrigger,
   Conversation,
   Progress,
@@ -26,15 +26,15 @@ const suggestions = [
  */
 export function EventAssistant({ slug }: { slug: string }) {
   return (
-    <ChatSheet
+    <ChatPanel
       trigger={<ChatTrigger>Ask the assistant</ChatTrigger>}
       title="Event assistant"
-      description="Writes a new event from what you tell it, and knows how your events are doing. You see an event before it’s created. Platform operators can review a masked copy of this chat."
+      description="Check performance or draft an event. You review it before it’s created."
     >
       {(close) => (
         <Conversation<EventMessage>
           api={`/s/${slug}/admin/assistant`}
-          greeting="Ask about your sessions, seats and money. Or plan an event: say what it is, when, for how many people and, unless you sell it through Shopify, what a seat costs."
+          greeting="What would you like to plan or check?"
           suggestions={suggestions}
           failure="The assistant couldn’t answer. Check your events before you try again."
           unsure="The connection was lost, so check your events to see whether it was created."
@@ -44,7 +44,7 @@ export function EventAssistant({ slug }: { slug: string }) {
           )}
         />
       )}
-    </ChatSheet>
+    </ChatPanel>
   );
 }
 

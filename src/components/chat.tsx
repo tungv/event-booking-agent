@@ -11,14 +11,21 @@ import {
   AlertDialogTrigger,
 } from "@ui-sdk/react/alert-dialog";
 import {
-  Drawer,
-  DrawerBackdrop,
-  DrawerClose,
-  DrawerContent,
-  DrawerDescription,
-  DrawerTitle,
-  DrawerTrigger,
-} from "@ui-sdk/react/drawer";
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@ui-sdk/react/dialog";
+import {
+  createScrollAreaController,
+  ScrollArea,
+  ScrollAreaContent,
+  ScrollAreaScrollToEnd,
+  ScrollAreaViewport,
+} from "@ui-sdk/react/scroll-area";
+import { Textarea } from "@ui-sdk/react/textarea";
 import {
   DefaultChatTransport,
   isToolUIPart,
@@ -27,9 +34,11 @@ import {
 } from "ai";
 import { useRouter } from "next/navigation";
 import {
+  Component,
   type FormEvent,
   Fragment,
   type ReactNode,
+  Suspense,
   useEffect,
   useRef,
   useState,
@@ -44,18 +53,20 @@ import {
   type Problem,
   toRequest,
 } from "@/lib/chat";
+import { Icon } from "./icon";
 
 /** The button in the corner of the page that opens a chat. */
 export function ChatTrigger({ children }: { children: ReactNode }) {
   return (
-    <DrawerTrigger className="btn btn-primary fixed right-4 bottom-4 z-10 shadow-lg sm:right-6 sm:bottom-6">
+    <DialogTrigger className="btn btn-primary data-open:invisible fixed right-4 bottom-4 z-10 shadow-lg sm:right-6 sm:bottom-6">
+      <Icon name="agent" />
       {children}
-    </DrawerTrigger>
+    </DialogTrigger>
   );
 }
 
-/** The sheet that a chat is in. */
-export function ChatSheet({
+/** Share the page on desktop and take the full screen on small devices. */
+export function ChatPanel({
   trigger,
   title,
   description,
@@ -68,6 +79,14 @@ export function ChatSheet({
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [compact, setCompact] = useState(true);
+  useEffect(() => {
+    const screen = window.matchMedia("(width < 64rem)");
+    const sync = () => setCompact(screen.matches);
+    sync();
+    screen.addEventListener("change", sync);
+    return () => screen.removeEventListener("change", sync);
+  }, []);
   // Most people never open it, so it isn't loaded with every page.
   const [wasOpened, setWasOpened] = useState(false);
   function change(next: boolean) {
@@ -75,25 +94,82 @@ export function ChatSheet({
     if (next) setWasOpened(true);
   }
   return (
-    <Drawer side="end" open={open} onOpenChange={change}>
+    <Dialog
+      modal={compact}
+      closeOnOutsidePress={false}
+      open={open}
+      onOpenChange={change}
+    >
       {trigger}
-      <DrawerBackdrop className="bg-ink/40" />
-      {/* Stays mounted, so closing the sheet doesn't interrupt an answer. */}
-      <DrawerContent keepMounted className="chat-sheet">
-        <div className="flex items-start gap-4 border-b border-line px-5 py-4">
-          <div className="mr-auto">
-            <DrawerTitle className="font-display text-lg leading-tight font-semibold">
+
+      {/* Stays mounted, so closing the panel doesn't interrupt an answer. */}
+      <DialogContent keepMounted className="chat-panel">
+        <div className="flex items-start gap-3 px-5 pt-5 pb-2">
+          <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-curtain text-white">
+            <Icon name="agent" />
+          </span>
+          <div className="mr-auto min-w-0 wrap-anywhere">
+            <DialogTitle className="font-display text-lg leading-tight font-semibold">
               {title}
-            </DrawerTitle>
-            <DrawerDescription className="mt-1.5 text-sm leading-snug text-soft">
+            </DialogTitle>
+            <DialogDescription className="mt-1 text-[13px] leading-snug text-soft">
               {description}
-            </DrawerDescription>
+            </DialogDescription>
           </div>
-          <DrawerClose className="btn btn-small">Close</DrawerClose>
+          <DialogClose
+            aria-label="Close"
+            className="chat-action size-9 shrink-0 justify-center"
+          >
+            <Icon name="close" />
+          </DialogClose>
         </div>
-        {wasOpened && children(() => setOpen(false))}
-      </DrawerContent>
-    </Drawer>
+        {wasOpened && (
+          <ChatBoundary>
+            <Suspense fallback={<ChatLoading />}>
+              {children(() => {
+                if (compact) setOpen(false);
+              })}
+            </Suspense>
+          </ChatBoundary>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Keep the page and the panel's close control available if a card fails. */
+class ChatBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div role="alert" className="grid justify-items-start gap-3 p-5">
+        <p>The assistant couldn’t display this chat.</p>
+        <button
+          type="button"
+          className="btn btn-small"
+          onClick={() => this.setState({ failed: false })}
+        >
+          Open latest chat
+        </button>
+      </div>
+    );
+  }
+}
+
+function ChatLoading() {
+  return (
+    <div className="grid gap-3 p-5">
+      <output className="text-sm text-soft">Opening your chat…</output>
+      <div className="skeleton h-10 w-2/3 justify-self-end rounded-2xl" />
+      <div className="skeleton h-4 w-5/6" />
+      <div className="skeleton h-4 w-1/2" />
+    </div>
   );
 }
 
@@ -156,7 +232,7 @@ export function Conversation<Message extends UIMessage>(
   }
 
   if (chat === "loading") {
-    return <p className="p-5 text-soft">Opening your chat…</p>;
+    return <ChatLoading />;
   }
   if (chat === "failed") {
     return (
@@ -207,8 +283,10 @@ function OpenConversation<Message extends UIMessage>({
   onOpen: (id?: string) => void;
 }) {
   const router = useRouter();
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [input, setInput] = useState("");
-  const end = useRef<HTMLDivElement>(null);
+  const [scroll] = useState(createScrollAreaController);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const [transport] = useState(
     () =>
       new DefaultChatTransport<Message>({
@@ -244,11 +322,6 @@ function OpenConversation<Message extends UIMessage>({
   const blocked =
     busy || problem !== undefined || (cards.length > 0 && !revisable);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when they change
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [messages, status]);
-
   const answer: Answer = (id, approved, reason) => {
     addToolApprovalResponse({ id, approved, reason });
   };
@@ -261,7 +334,9 @@ function OpenConversation<Message extends UIMessage>({
     } else {
       sendMessage({ text });
     }
+    scroll.scrollToEnd({ behavior: "smooth" });
     setInput("");
+    composer.current?.focus({ preventScroll: true });
   }
 
   function submit(event: FormEvent) {
@@ -270,132 +345,181 @@ function OpenConversation<Message extends UIMessage>({
   }
 
   return (
-    <>
-      <History api={api} disabled={busy} current={id} onOpen={onOpen} />
+    <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)]">
+      <History
+        visible={historyOpen}
+        onVisible={setHistoryOpen}
+        api={api}
+        disabled={busy}
+        current={id}
+        onOpen={onOpen}
+        onClear={() => onOpen()}
+      />
       <div
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5 [&_p]:text-[0.9375rem] [&_p]:leading-normal"
-        aria-live="polite"
-        aria-busy={busy}
+        inert={historyOpen}
+        className="col-start-1 row-start-2 flex min-h-0 flex-col"
       >
-        {messages.length === 0 && (
-          <div className="grid justify-items-start gap-2">
-            <p className="mb-1">{greeting}</p>
-            {suggestions.map((suggestion) => (
-              <button
-                key={suggestion}
-                type="button"
-                className="btn btn-small"
-                onClick={() => send(suggestion)}
-              >
-                {suggestion}
-              </button>
-            ))}
-          </div>
-        )}
-        {messages.map((message) =>
-          message.role === "user" ? (
-            <Fragment key={message.id}>
-              <When metadata={message.metadata} />
-              <Said>
-                {message.parts.map((part) =>
-                  part.type === "text" ? part.text : null,
-                )}
-              </Said>
-            </Fragment>
-          ) : (
-            <div key={message.id} className="grid gap-3">
-              {message.parts.map((part, index) => (
-                // Parts have no id, and are only ever appended.
-                // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                <Fragment key={index}>
-                  {part.type === "text" ? (
-                    <p className="whitespace-pre-wrap">{part.text}</p>
-                  ) : isUnsure(part) ? (
-                    <p>{unsure}</p>
-                  ) : (
-                    renderPart(part, answer)
-                  )}
-                </Fragment>
-              ))}
-            </div>
-          ),
-        )}
-        {status === "submitted" && <p className="text-soft">Thinking…</p>}
-        {error && (
-          <div role="alert" className="grid justify-items-start gap-2">
-            <Trouble
-              {...{ error, problem, failure, unsure, onReload }}
-              outcome={outcomeOf(messages.at(-1))}
-              onRetry={() => regenerate()}
-            />
-          </div>
-        )}
-        {status === "ready" && isCutOff(messages) && (
-          <div className="grid justify-items-start gap-2">
-            <p className="text-soft">The answer to this was cut off.</p>
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => regenerate()}
-            >
-              Ask again
-            </button>
-          </div>
-        )}
-        <div ref={end} />
-      </div>
-      <form onSubmit={submit} className="flex gap-2 border-t border-line p-4">
-        <input
-          className="field"
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          aria-label="Message"
-          placeholder={
-            cards.length === 0
-              ? "Message"
-              : revisable
-                ? "Or say what to change"
-                : "Answer the question above first"
-          }
-          maxLength={longestMessage}
-          autoComplete="off"
-        />
-        <button
-          type="submit"
-          className="btn btn-primary"
-          disabled={blocked || !input.trim()}
+        <ScrollArea
+          controller={scroll}
+          stickToEnd={messages.length > 0}
+          className="relative min-h-0 flex-1 rounded-none border-0"
         >
-          Send
-        </button>
-      </form>
-      {messages.length > 0 && (
-        <StartOver api={api} disabled={busy} onDone={() => onOpen()} />
-      )}
-    </>
+          <ScrollAreaViewport
+            role="log"
+            aria-label="Conversation"
+            aria-busy={busy}
+            className="size-full overscroll-contain"
+          >
+            <ScrollAreaContent className="flex min-h-full flex-col gap-5 p-5 wrap-anywhere text-[0.9375rem] leading-relaxed">
+              {messages.length === 0 && (
+                <div className="my-auto grid gap-2 py-4">
+                  <h2 className="mb-3 font-display text-2xl leading-tight font-semibold">
+                    {greeting}
+                  </h2>
+                  {suggestions.map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      className="group flex items-center justify-between gap-3 rounded-2xl border border-line bg-card px-4 py-3 text-left text-sm shadow-xs transition-colors hover:border-curtain/40 hover:bg-curtain-wash/50"
+                      onClick={() => send(suggestion)}
+                    >
+                      {suggestion}
+                      <Icon
+                        name="arrow"
+                        className="size-4 rotate-45 text-soft group-hover:text-curtain"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+              {messages.map((message) =>
+                message.role === "user" ? (
+                  <Fragment key={message.id}>
+                    <When metadata={message.metadata} />
+                    <Said>
+                      {message.parts.map((part) =>
+                        part.type === "text" ? part.text : null,
+                      )}
+                    </Said>
+                  </Fragment>
+                ) : (
+                  <div key={message.id} className="grid grid-cols-1 gap-3">
+                    {message.parts.map((part, index) => (
+                      // Parts have no id, and are only ever appended.
+                      // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                      <Fragment key={index}>
+                        {part.type === "text" ? (
+                          <p className="whitespace-pre-wrap">{part.text}</p>
+                        ) : isUnsure(part) ? (
+                          <p>{unsure}</p>
+                        ) : (
+                          renderPart(part, answer)
+                        )}
+                      </Fragment>
+                    ))}
+                  </div>
+                ),
+              )}
+              {status === "submitted" && (
+                <p className="text-soft motion-safe:animate-pulse">Thinking…</p>
+              )}
+              {error && (
+                <div role="alert" className="grid justify-items-start gap-2">
+                  <Trouble
+                    {...{ error, problem, failure, unsure, onReload }}
+                    outcome={outcomeOf(messages.at(-1))}
+                    onRetry={() => regenerate()}
+                  />
+                </div>
+              )}
+              {status === "ready" && isCutOff(messages) && (
+                <div className="grid justify-items-start gap-2">
+                  <p className="text-soft">The answer to this was cut off.</p>
+                  <button
+                    type="button"
+                    className="btn btn-small"
+                    onClick={() => regenerate()}
+                  >
+                    Ask again
+                  </button>
+                </div>
+              )}
+            </ScrollAreaContent>
+          </ScrollAreaViewport>
+          <ScrollAreaScrollToEnd
+            aria-label="Jump to latest"
+            className="absolute bottom-3 left-1/2 grid size-9 -translate-x-1/2 place-items-center rounded-full border border-line bg-card shadow-md transition-opacity not-data-visible:pointer-events-none not-data-visible:opacity-0"
+          >
+            <Icon name="arrow" className="size-4 rotate-180" />
+          </ScrollAreaScrollToEnd>
+        </ScrollArea>
+        <div className="shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <form
+            onSubmit={submit}
+            className="flex items-end gap-2 rounded-3xl border border-line bg-card p-2 pl-4 shadow-sm transition-shadow focus-within:border-curtain focus-within:ring-3 focus-within:ring-curtain/10"
+          >
+            <Textarea
+              ref={composer}
+              autoResize
+              rows={1}
+              submitShortcut="enter"
+              className="max-h-[min(10rem,25dvh)] min-h-10 min-w-0 flex-1 resize-none border-0 bg-transparent px-0 py-2 text-base leading-6 shadow-none outline-none focus-visible:ring-0"
+              value={input}
+              onValueChange={setInput}
+              aria-label="Message"
+              placeholder={
+                cards.length === 0
+                  ? "Write a message…"
+                  : revisable
+                    ? "Or say what to change"
+                    : "Answer the question above first"
+              }
+              maxLength={longestMessage}
+              autoComplete="off"
+            />
+            <button
+              type="submit"
+              aria-label="Send"
+              className="grid size-10 shrink-0 place-items-center rounded-full bg-curtain text-white transition-colors hover:bg-curtain-deep disabled:bg-paper disabled:text-soft"
+              disabled={blocked || !input.trim()}
+            >
+              <Icon name="arrow" />
+            </button>
+          </form>
+          <p className="mt-2 text-center text-xs text-soft">
+            Platform operators can review a masked copy of this chat.
+          </p>
+        </div>
+      </div>
+    </div>
   );
 }
 
 type Summary = { id: string; title: string | null; updated: string };
 
 function History({
+  visible,
+  onVisible,
   api,
   disabled,
   current,
+  onClear,
   onOpen,
 }: {
   api: string;
   disabled: boolean;
+  visible: boolean;
+  onVisible: (open: boolean) => void;
   current: string;
+  onClear: () => void;
   onOpen: (id: string) => void;
 }) {
-  const [items, setItems] = useState<Summary[] | "loading" | "error" | null>(
-    null,
+  const [items, setItems] = useState<Summary[] | "loading" | "error">(
+    "loading",
   );
-  async function toggle() {
-    if (items) {
-      setItems(null);
-      return;
-    }
+  async function showHistory() {
+    if (visible && items !== "error") return;
+    onVisible(true);
     setItems("loading");
     try {
       const response = await fetch(`${api}?history`, { cache: "no-store" });
@@ -406,32 +530,46 @@ function History({
     }
   }
   return (
-    <div className="shrink-0 border-b border-line">
-      <div className="flex justify-between px-5 py-2">
+    <>
+      <nav
+        aria-label="Assistant"
+        className="flex items-center gap-1 border-b border-line px-2 py-2 sm:px-3"
+      >
         <button
           type="button"
-          className="btn btn-small"
-          disabled={disabled || items === "loading"}
-          aria-expanded={items !== null}
-          onClick={toggle}
+          className="chat-action"
+          aria-current={!visible ? "page" : undefined}
+          onClick={() => onVisible(false)}
         >
-          {items ? "Hide history" : "History"}
+          <Icon name="agent" className="size-4" />
+          Chat
         </button>
         <button
           type="button"
-          className="btn btn-small"
+          className="chat-action"
+          disabled={disabled || (visible && items === "loading")}
+          aria-current={visible ? "page" : undefined}
+          onClick={showHistory}
+        >
+          <Icon name="history" className="size-4" />
+          History
+        </button>
+        <button
+          type="button"
+          className="chat-action ml-auto"
           disabled={disabled}
           onClick={() => onOpen("")}
         >
+          <Icon name="plus" className="size-4" />
           New chat
         </button>
-      </div>
-      {items && (
-        <div className="max-h-[30dvh] overflow-auto px-5 pb-3 text-sm">
+      </nav>
+      {visible && (
+        <div className="col-start-1 row-start-2 z-10 overflow-auto overscroll-contain bg-card p-3 text-sm">
           {items === "loading"
             ? "Loading chats…"
             : items === "error"
-              ? "Couldn’t load chats. Close history and try again."
+              ? "Couldn’t load chats. Select History to retry."
               : items.length === 0
                 ? "No saved chats yet."
                 : items.map((item) => (
@@ -440,9 +578,9 @@ function History({
                       type="button"
                       disabled={disabled}
                       aria-current={current === item.id}
-                      className="grid w-full border-t border-line py-2 text-left hover:underline aria-current:font-semibold"
+                      className="grid w-full grid-cols-1 gap-1 rounded-xl px-3 py-3 text-left hover:bg-paper aria-current:bg-curtain-wash aria-current:font-semibold"
                       onClick={() =>
-                        current === item.id ? setItems(null) : onOpen(item.id)
+                        current === item.id ? onVisible(false) : onOpen(item.id)
                       }
                     >
                       <span className="truncate">
@@ -454,9 +592,12 @@ function History({
                       </span>
                     </button>
                   ))}
+          {Array.isArray(items) && items.length > 0 && (
+            <StartOver api={api} disabled={disabled} onDone={onClear} />
+          )}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -479,7 +620,7 @@ function StartOver({
     <AlertDialog pendingAnnouncement="Clearing the chat">
       <AlertDialogTrigger
         disabled={disabled}
-        className="mx-4 -mt-1 mb-3 h-auto self-start border-0 bg-transparent p-0 text-sm font-normal text-soft underline underline-offset-3 hover:text-ink disabled:opacity-55"
+        className="mt-3 h-auto self-start border-0 bg-transparent p-0 text-sm font-normal text-soft underline underline-offset-3 hover:text-ink disabled:opacity-55"
       >
         Clear all chats
       </AlertDialogTrigger>
@@ -543,7 +684,7 @@ function Trouble({
   onRetry: () => void;
   onReload: () => void;
 }) {
-  // The button for this one is always there.
+  // New chat remains available in the toolbar.
   if (problem?.code === "START_OVER") return <p>{problem.text}</p>;
   // Trying again starts the answer over, and would do it twice.
   if (!problem && outcome === "done") {
@@ -579,7 +720,7 @@ function When({ metadata }: { metadata: unknown }) {
 /** Something the person wrote. */
 export function Said({ children }: { children: ReactNode }) {
   return (
-    <div className="ml-10 justify-self-end self-end rounded-xl bg-ink px-3.5 py-2 text-white">
+    <div className="ml-10 justify-self-end self-end rounded-3xl rounded-br-md bg-paper px-4 py-2.5 text-ink">
       <p className="whitespace-pre-wrap">{children}</p>
     </div>
   );
@@ -598,9 +739,9 @@ export function ApprovalCard({
   onAnswer: (approved: boolean) => void;
 }) {
   return (
-    <div className="rounded-xl border-2 border-curtain p-4">
+    <div className="rounded-2xl border border-curtain/30 bg-curtain-wash/50 p-4">
       {children}
-      <div className="mt-3 flex gap-2">
+      <div className="mt-3 flex flex-wrap gap-2">
         <button
           type="button"
           className="btn btn-primary btn-small"

@@ -8,30 +8,23 @@ import { twJoin } from "tailwind-merge";
 const fade =
   "scrolling:animate-hero-fade scrolling:[animation-timeline:scroll(root)] scrolling:[animation-range:0px_280px]";
 
-export function Hero({
-  children,
-  explore = false,
-}: {
-  children: ReactNode;
-  explore?: boolean;
-}) {
+export function Hero({ children }: { children: ReactNode }) {
   return (
     <>
       {children}
       <div className="relative mx-auto mt-6 max-w-5xl rounded-t-[2rem] bg-sand pt-12 pr-[min(46vw,29rem)] pl-[min(5vw,3rem)] max-[761px]:mt-4 max-[761px]:px-[6%] max-[761px]:pt-8">
         <h1
-          className={`${fade} relative font-editorial text-[clamp(3rem,7.3vw,4.9rem)] leading-[0.99] tracking-[-0.045em]`}
+          className={`${fade} relative font-editorial text-[clamp(2.5rem,6.7vw,4.5rem)] leading-[0.99] tracking-[-0.045em]`}
         >
-          {explore ? "Explore" : "Bring people"}
+          Host events.
           <br />
-          <em className="text-curtain">{explore ? "events" : "together."}</em>
+          Take bookings.
         </h1>
         <p
           className={`${fade} relative mt-[1.4rem] max-w-[36ch] pb-6 leading-[1.65] text-[#63493d] max-[761px]:my-4 max-[761px]:pb-0`}
         >
-          {explore
-            ? "Find a workshop, a shared meal or a night out. Search upcoming events from every store on Doorlist."
-            : "From pottery classes to supper clubs, open a store to share your events and take bookings."}
+          Open a store for your classes, workshops or supper club. Guests can
+          reserve seats and manage their bookings online.
         </p>
         <div
           className={`${fade} absolute inset-[1rem_3%_-2rem_54%] bg-[url('/gather.svg')] bg-contain bg-center bg-no-repeat max-[761px]:static max-[761px]:m-auto max-[761px]:h-[min(42vw,190px)] scrolling:max-[761px]:[animation-range:180px_400px]`}
@@ -59,10 +52,10 @@ export function Hero({
         >
           <CreateStore />
           <Link
-            href={explore ? "#events" : "#soon"}
+            href="#soon"
             className="font-medium text-sm max-[381px]:text-[0.78rem]"
           >
-            {explore ? "Find events ↓" : "Browse events ↓"}
+            Browse events
           </Link>
         </div>
       </div>

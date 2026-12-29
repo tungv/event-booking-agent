@@ -18,9 +18,6 @@ import {
   exploreTimes,
 } from "@/lib/validation";
 
-import { Hero } from "../hero";
-import { Landing } from "../landing";
-
 type Props = PageProps<"/explore">;
 
 export const metadata: Metadata = {
@@ -30,19 +27,25 @@ export const metadata: Metadata = {
 
 export default function ExplorePage({ searchParams }: Props) {
   return (
-    <Landing>
-      <Hero explore>
-        <SiteHeader landing />
-      </Hero>
+    <>
+      <SiteHeader />
       <main
         id="events"
-        className="mx-auto mt-8 min-h-[calc(100dvh-var(--bar))] max-w-5xl px-4 py-10 sm:px-6"
+        className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10"
       >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
+            Explore events
+          </h1>
+          <Link href="/new" className={linkStyles}>
+            Create a store
+          </Link>
+        </div>
         <Suspense fallback={<Loading />}>
           <Explore searchParams={searchParams} />
         </Suspense>
       </main>
-    </Landing>
+    </>
   );
 }
 

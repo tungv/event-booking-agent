@@ -71,8 +71,8 @@ export function EventGrid({
               <p className="text-sm text-soft">
                 {event.price}
                 {event.hosts && ` · with ${event.hosts}`}
-                {` · created ${event.created}`}
               </p>
+              <p className="mt-1 text-xs text-soft">Created {event.created}</p>
             </GridListRowHeader>
             <GridListCell className="col-span-2 text-sm tabular-nums @lg:col-span-1">
               {event.sessions === 0 ? (

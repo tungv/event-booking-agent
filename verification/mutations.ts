@@ -15,6 +15,10 @@ const mutations = [
     from: "IF OLD.refund_key IS NOT NULL",
     to: "IF FALSE",
     test: "TLA refund decision",
+    related: [
+      "staff decide on a refund with a key, which stays the same",
+      "waits when Shopify fails, and then happens once",
+    ],
     evidence: "PAYMENT_NOT_ALLOWED",
   },
   {
@@ -22,6 +26,9 @@ const mutations = [
     from: "if (status) await refundWithdrawn(storeId, paymentId);",
     to: "",
     test: "TLA replaced checkout",
+    related: [
+      "a late charge on an earlier draft is refunded once even after the replacement is paid",
+    ],
     evidence: "Expected: 10000",
   },
   {
@@ -46,50 +53,77 @@ for (const key of [
 ])
   delete env[key];
 
-function run(test: string) {
-  const file = test.startsWith("TLA ")
-    ? "tests/payments.test.ts"
-    : "tests/lib.test.ts";
+function run() {
   const result = Bun.spawnSync(
-    [process.execPath, "--no-env-file", "test", file, "-t", `^${test}$`],
+    [
+      process.execPath,
+      "--no-env-file",
+      "test",
+      "--concurrent",
+      "--timeout",
+      "30000",
+    ],
     { cwd, env },
   );
   const output = result.stdout.toString() + result.stderr.toString();
-  return { output, exit: result.exitCode };
+  const summary = output.match(/^Ran (\d+) tests across (\d+) files/m)?.[0];
+  // Bun repeats failing test names in its end-of-run summary.
+  const failed = [
+    ...new Set(
+      [...output.matchAll(/^\(fail\) (.+?)(?: \[[^\]]+\])?$/gm)].map(
+        (m) => m[1],
+      ),
+    ),
+  ];
+  console.log(summary ?? "Incomplete test run", failed);
+  return { exit: result.exitCode, output, summary, failed };
 }
 
 try {
-  // Never modify the checkout or copy local environment files.
-  for (const path of [
-    "src",
-    "tests",
-    "drizzle",
-    "design",
-    "bunfig.toml",
-    "package.json",
-    "tsconfig.json",
-  ])
-    cpSync(path, join(cwd, path), { recursive: true });
-  symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "dir");
-  for (const { test } of mutations) {
-    const { exit, output } = run(test);
-    if (exit !== 0 || !output.includes(`(pass) ${test}`))
-      throw Error(`Baseline failed for ${test}\n${output}`);
+  // Copy the tracked project, including eval fixtures used by the full suite.
+  const files = Bun.spawnSync(["git", "ls-files", "-z"]);
+  if (files.exitCode !== 0) throw Error(files.stderr.toString());
+  for (const path of files.stdout.toString().split("\0").filter(Boolean)) {
+    if (!path.split("/").some((part) => part.startsWith(".env")))
+      cpSync(path, join(cwd, path));
   }
+  symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "dir");
+  console.log("Baseline");
+  const baseline = run();
+  if (
+    baseline.exit !== 0 ||
+    !baseline.summary ||
+    mutations.some(({ test }) => !baseline.output.includes(`(pass) ${test}`))
+  )
+    throw Error(`Baseline failed\n${baseline.output}`);
   let failures = 0;
-  for (const { file, from, to, test, evidence } of mutations) {
+  for (const { file, from, to, test, evidence, related = [] } of mutations) {
     const path = join(cwd, file);
     const source = readFileSync(path, "utf8");
     if (source.split(from).length !== 2)
       throw Error(`Expected one mutation target in ${file}`);
     writeFileSync(path, source.replace(from, to));
     try {
-      const { exit, output } = run(test);
+      console.log("Mutating", file);
+      const { exit, output, summary, failed } = run();
+      const allowed = [test, ...related];
+      const assertion =
+        output
+          .split(`(fail) ${test}`)[0]
+          .split(/^(?:\(pass\)|\(fail\))/m)
+          .at(-1) ?? "";
       if (
         exit === 1 &&
-        output.includes(`(fail) ${test}`) &&
-        output.includes("error: expect(") &&
-        output.includes(evidence)
+        summary === baseline.summary &&
+        failed.includes(test) &&
+        failed.every((name) =>
+          allowed.some(
+            (title) => name === title || name.endsWith(` > ${title}`),
+          ),
+        ) &&
+        !/^\s*\d+ errors?$/m.test(output) &&
+        assertion.includes("error: expect(") &&
+        assertion.includes(evidence)
       ) {
         console.log(`Detected: ${test} (${file})`);
       } else {

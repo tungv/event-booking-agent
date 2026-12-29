@@ -61,7 +61,15 @@ Withdrawn drafts are archived from deployment onward. A sync checks the original
 
 ### Mutation testing
 
-Run `bun run test:mutations` to check whether the regression tests catch three deliberate mistakes in a temporary copy. The runner first checks that each test passes unchanged. It then disables the refund decision guard, skips reconciliation of a replaced checkout and removes the calendar year limit, one at a time. Each test must fail at its expected assertion. A surviving mutation, missing target, broken baseline or unrelated error fails the run. This measures coverage of these three mistakes only.
+Run `bun run test:mutations` from the repository root after installing dependencies. The runner copies tracked files to a temporary directory, uses an in-memory database and enables the three TLA trace tests. It runs the entire Bun test suite four times, once unchanged and once for each deliberate mistake.
+
+| Mutation | Expected detection |
+| --- | --- |
+| Disable the refund decision guard | A decline succeeds after approval starts |
+| Skip reconciliation of withdrawn drafts | The old charge goes unrefunded |
+| Remove the calendar year limit | Recurrence produces a malformed date |
+
+The baseline must pass. Each mutation must run the same number of tests and files and trigger its designated assertion. Additional failures are allowed only for listed tests of the same behavior. A surviving mutation, missing target, unrelated failure or incomplete run fails the job. The result measures the suite against these three mistakes. It does not measure mutation coverage of every source file.
 
 GitHub checks the default branch nightly at 19:17 UTC (02:17 in Vietnam). The first run tests the current commit. Later runs skip installation and testing if the commit matches the previous completed nightly run, including a failed run. Re-run a failed job manually to retry the same commit. Pull requests and pushes continue to run the separate TLA checks.
 

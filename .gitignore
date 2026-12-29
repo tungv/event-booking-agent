@@ -54,3 +54,8 @@ evals/.agents
 
 # what design mode shows
 /design/current.json
+
+# StrykerJS sandboxes and local reports
+/.stryker-tmp/
+/reports/mutation/
+/stryker.log

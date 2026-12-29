@@ -61,15 +61,11 @@ Withdrawn drafts are archived from deployment onward. A sync checks the original
 
 ### Mutation testing
 
-Run `bun run test:mutations` from the repository root after installing dependencies. The runner copies tracked files to a temporary directory, uses an in-memory database and enables the three TLA trace tests. It runs the entire Bun test suite four times, once unchanged and once for each deliberate mistake.
+Run `bun run test:mutations` with Node 24 and the project's Bun version. StrykerJS runs the full Bun suite with the TLA trace fixtures enabled, first unchanged and then for each generated mutant. Each sandbox uses an in-memory database and the fake shop. Stryker's command runner reports the suite as one test and scores each mutant from the process result. Check the failure output for unrelated errors before interpreting a kill.
 
-| Mutation | Expected detection |
-| --- | --- |
-| Disable the refund decision guard | A decline succeeds after approval starts |
-| Skip reconciliation of withdrawn drafts | The old charge goes unrefunded |
-| Remove the calendar year limit | Recurrence produces a malformed date |
+The nightly scope covers three TypeScript decisions in `stryker.config.mjs`: processing withdrawn drafts, saving a refund key and limiting recurrence dates. The config resolves their source lines on each run and fails if a target is missing or ambiguous. PostgreSQL triggers remain covered by the authorization tests. StrykerJS does not mutate SQL.
 
-The baseline must pass. Each mutation must run the same number of tests and files and trigger its designated assertion. Additional failures are allowed only for listed tests of the same behavior. A surviving mutation, missing target, unrelated failure or incomplete run fails the job. The result measures the suite against these three mistakes. It does not measure mutation coverage of every source file.
+Open `reports/mutation/mutation.html` to inspect the generated changes and survivors. The workflow retains HTML and JSON reports for 14 days. A score below 90% fails the job. This score applies only to the selected statements. To explore a larger scope locally, run `bun run test:mutations --mutate src/lib/repeat.ts`. Each additional mutant costs another full suite run.
 
 GitHub checks the default branch nightly at 19:17 UTC (02:17 in Vietnam). The first run tests the current commit. Later runs skip installation and testing if the commit matches the previous completed nightly run, including a failed run. Re-run a failed job manually to retry the same commit. Pull requests and pushes continue to run the separate TLA checks.
 

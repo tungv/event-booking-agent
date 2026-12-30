@@ -103,7 +103,7 @@ export function Investigator({
   return (
     <section
       aria-labelledby="investigator"
-      className={twMerge(panelStyles, "grid gap-4 p-5 sm:p-6")}
+      className={twMerge(panelStyles, "grid gap-3 p-4")}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="investigator" className="font-display text-xl font-semibold">
@@ -272,7 +272,7 @@ export function Investigator({
                 <Link
                   className={linkStyles}
                   prefetch={false}
-                  href={`/agentops/${e.id}`}
+                  href={`/agentops/${e.id}?${new URLSearchParams({ ...(store && { store }), ...(agent && { agent }) })}`}
                 >
                   Trace #{e.number} · {agentLabel[e.agent]} ↗
                 </Link>

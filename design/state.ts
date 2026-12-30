@@ -906,6 +906,9 @@ export async function apply<T extends PgQueryResultHKT>(
     await tx.execute(
       sql`insert into app.platform_operators values ('operator') on conflict do nothing`,
     );
+    await tx.execute(
+      sql`insert into app.operator_invitations(email) values ('invitee@example.com') on conflict do nothing`,
+    );
     await tx.execute(sql`truncate ${stores} cascade`);
     const tables = [
       [stores, rows.stores],

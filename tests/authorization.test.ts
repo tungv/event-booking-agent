@@ -39,6 +39,7 @@ import {
   updateSession,
 } from "@/data/events";
 import { createHost, listHosts } from "@/data/hosts";
+import { claimOperatorInvitation } from "@/data/operator-invitations";
 import { createStore } from "@/data/stores";
 import {
   addStep,
@@ -339,6 +340,60 @@ describe("traces of the assistants", () => {
     );
     return { id, conversationId };
   }
+
+  test("only a matching verified identity can consume a live operator invitation once", async () => {
+    const userId = user("invite");
+    const tenant = { userId, storeId: null };
+    const email = `${userId}@example.test`;
+    const claim = (address = email, status = "verified", id = userId) =>
+      claimOperatorInvitation(userId, {
+        id,
+        primaryEmailAddress: {
+          emailAddress: address,
+          verification: { status },
+        },
+      });
+    const revoke = () =>
+      owner.query("delete from app.platform_operators where user_id = $1", [
+        userId,
+      ]);
+    await owner.query(
+      "insert into app.operator_invitations(email, expires_at) values ($1, now() - interval '1 day')",
+      [email],
+    );
+    try {
+      await claim();
+      expect(await isOperator(tenant)).toBe(false);
+      await owner.query(
+        "update app.operator_invitations set expires_at = default where email = $1",
+        [email],
+      );
+      for (const query of [
+        sql`select * from app.operator_invitations`,
+        sql`insert into app.operator_invitations(email) values ('fake@example.test')`,
+        sql`select app.claim_operator_invitation(${email})`,
+      ]) {
+        expect(await code(withTenant(tenant, (tx) => tx.execute(query)))).toBe(
+          "FORBIDDEN",
+        );
+      }
+      await claim(email, "unverified");
+      await claim(email, "verified", user("someone_else"));
+      await claim("other@example.test");
+      expect(await isOperator(tenant)).toBe(false);
+      await claim(email.toUpperCase());
+      expect(await isOperator(tenant)).toBe(true);
+      await revoke();
+      await claim();
+      expect(await isOperator(tenant)).toBe(false);
+    } finally {
+      await revoke();
+      await owner.query(
+        "delete from app.operator_invitations where email = $1",
+        [email],
+      );
+    }
+  });
 
   test("only platform operators read other people's traces", async () => {
     const [talker, nosy, elsewhere, helper] = await Promise.all([

@@ -27,6 +27,8 @@ This is a subset of the schema. The dashed line represents a lookup by step ID. 
 
 **Operator access.** The receipt lookup verifies the operator, store, account and tool execution. Only current booking statuses leave that lookup. Payment is checked separately.
 
+See [row-level security](row-level-security.md) for how Postgres decides who can read or change a booking.
+
 ## Walk through a two-date booking
 
 A customer requests two seats for each of two workshops. The dates belong to one event, but only the first date has enough room. Leaving a booking for the first date would turn a single request into a partial purchase the customer never approved.

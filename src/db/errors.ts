@@ -45,7 +45,7 @@ const constraints: Record<string, string> = {
   events_store_slug: "Another event in this store already uses that address.",
   stores_slug_unique: "Another store already uses that address.",
   bookings_session_fk:
-    "It has bookings, so it can't be deleted. Cancel it instead.",
+    "To delete this event, all bookings must be cancelled and none can have a payment or Shopify checkout.",
   shopify_connections_domain:
     "That isn't a shop's address. It ends in .myshopify.com.",
   shopify_apps_domain:

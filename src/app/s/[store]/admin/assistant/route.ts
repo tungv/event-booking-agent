@@ -1,3 +1,4 @@
+import { del } from "@vercel/blob";
 import { revalidateTag } from "next/cache";
 import { after } from "next/server";
 import { restore } from "@/agent/chat";
@@ -48,6 +49,7 @@ export async function POST(request: Request, { params }: Context) {
             // next visitor, and takes effect when the response has been sent.
             onCreated: () =>
               revalidateTag(tags.storeEvents(store.id), { expire: 0 }),
+            removeImages: (urls) => after(() => del(urls)),
             onRefused: refused,
           },
           eventModel,

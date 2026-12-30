@@ -3178,6 +3178,27 @@ describe("back office", () => {
     expect(await state()).toEqual(["cancelled", "refunded"]);
   }, 20_000);
 
+  test("deleting an event removes only cancelled bookings without payments", async () => {
+    const guest = await a.customer("delete-unpaid");
+    const { eventId, first, second } = await a.newEvent("delete-unpaid", 5);
+    const book = (sessionId: string) =>
+      createBooking(guest, guest.accountId, { sessionId, seats: 1, note: "" });
+    const one = await book(first.sessionId);
+    const two = await book(second.sessionId);
+    await cancelBooking(guest, one.id, { reason: "", requestRefund: false });
+    expect(await code(deleteEvent(a.staff, eventId))).toBe(
+      "bookings_session_fk",
+    );
+    expect(await getMyBooking(guest, { id: one.id })).toMatchObject({
+      status: "cancelled",
+    });
+    await cancelEvent(a.staff, eventId, "");
+    expect(await code(deleteEvent(guest, eventId))).toBe("NOT_FOUND");
+    await deleteEvent(a.staff, eventId);
+    expect(await getMyBooking(guest, { id: one.id })).toBeNull();
+    expect(await getMyBooking(guest, { id: two.id })).toBeNull();
+  });
+
   test("cancelling an event cancels its bookings and queues refunds", async () => {
     const [paid, unpaid] = await Promise.all([
       a.customer("ce1"),

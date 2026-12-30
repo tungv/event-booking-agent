@@ -17,6 +17,7 @@ import {
   cancelEvent,
   cancelSession,
   createEvent,
+  deleteEvent,
   getAvailability,
 } from "@/data/events";
 import {
@@ -508,6 +509,7 @@ describe("before it's paid", () => {
     expect(await cancelEvent(staff, eventId, "Ill")).toBe(2);
     expect(shop.draftOrders.size).toBe(0);
     expect((await paymentOf(made[1].id)).status).toBe("expired");
+    expect(await code(deleteEvent(staff, eventId))).toBe("bookings_session_fk");
   });
 
   test("an event can be cancelled while Shopify is down", async () => {

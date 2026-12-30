@@ -253,6 +253,13 @@
       "when": 1798612726751,
       "tag": "0035_booking_outcomes",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798648194736,
+      "tag": "0036_delete_cancelled_bookings",
+      "breakpoints": true
     }
   ]
 }

@@ -5,6 +5,7 @@ import {
   addSessions,
   cancelSession,
   createEvent,
+  deleteEvent,
   getEventForStaff,
   listEventsForStaff,
   type SessionValues,
@@ -72,6 +73,7 @@ export const staffChange = z.object({
       title: z.string().optional(),
       sessions: z.array(slot).min(1).max(mostDates),
     }),
+    z.strictObject({ action: z.literal("deleteEvent"), eventId }),
     z.strictObject({ action: z.literal("addSession"), eventId, ...slot.shape }),
     z.strictObject({
       action: z.literal("reschedule"),
@@ -148,6 +150,7 @@ export function staffWork(
   tenant: Tenant,
   store: PublicStore,
   usesShopify: () => Promise<boolean>,
+  removeImages?: (urls: string[]) => void,
 ) {
   const local = (date: Date) => toLocalInput(date, store.timezone);
   const when = (s: Window) => `${local(s.startsAt)} – ${local(s.endsAt)}`;
@@ -214,6 +217,10 @@ export function staffWork(
   }
 
   // askFirst rehearses again on the request that carries the signed approval.
+  const deletions = new Map<
+    string,
+    NonNullable<Parameters<typeof deleteEvent>[2]>
+  >();
   const cancellations = new Map<
     string,
     { session: SessionValues; bookings: number }
@@ -258,9 +265,21 @@ export function staffWork(
       );
     }
     const e = await getEventForStaff(tenant, c.eventId);
-    if (!e || e.status === "cancelled")
-      invalid("Choose an active event or draft from lookUpStore.");
+    if (!e) invalid("Choose an event from lookUpStore.");
     const title = `“${e.title}” (/${e.slug})`;
+    if (c.action === "deleteEvent") {
+      const approved = deletions.get(toolCallId);
+      if (!rehearse && !approved) invalid("Show a new deletion card.");
+      const urls = await deleteEvent(actor, e.id, approved);
+      if (rehearse) deletions.set(toolCallId, e);
+      if (!rehearse && urls.length) removeImages?.(urls);
+      return result(
+        `Permanently delete ${title} [${e.status}]?\n\nThis deletes all its sessions, images and cancelled bookings. This cannot be undone.`,
+        `Deleted ${e.title}`,
+      );
+    }
+    if (e.status === "cancelled")
+      invalid("Choose an active event or draft from lookUpStore.");
     const ids = e.hosts.map((h) => h.host.id).sort();
     const names = (hosts: string[]) =>
       hosts.map((id) => host(id).name).join(", ") || "No hosts";

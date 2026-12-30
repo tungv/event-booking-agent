@@ -19,7 +19,7 @@ bun run test tests/evals.test.ts
 bun run eval:investigator
 ```
 
-The first command checks the grading rules with scripted successes and mistakes. The second runs eight investigator scenarios plus controls for access, correction and isolation of private content. Scripted runs test the harness. They cannot measure a live model’s accuracy.
+The first command checks the grading rules with scripted successes and mistakes. The second runs eight investigator scenarios plus controls for access, correction, isolation of private content and booking recovery. Scripted runs test the harness. They cannot measure a live model’s accuracy.
 
 With AI Gateway credentials, `bun run eval --only staff-host-workflow --repeat 3` exercises the live staff assistant and judge. Model usage can incur charges. Review transcripts under `evals/results/` and distinguish an unavailable provider from an incorrect answer. The harness calls agents directly, so test the chat UI separately.
 

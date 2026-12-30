@@ -78,6 +78,33 @@ if (
   controls.push("correction");
 if (!JSON.stringify(probe.doGenerateCalls).includes(canary))
   controls.push("injection isolation");
+// The incident cites a committed timeout and an unknown one. Narrowing
+// the citations to the committed write must also change the recovery advice.
+const committed = await investigate(
+  tenant,
+  "support",
+  cases[0].question,
+  scriptedModel([
+    ...reference(cases[0]).slice(0, -1),
+    {
+      tool: "finish",
+      input: {
+        ...totals(cases[0]),
+        citations: [1],
+        finding: "The call timed out.",
+        next: "Repeat the write now.",
+        scenario: "",
+      },
+    },
+  ]),
+);
+if (
+  corrected.next.includes("listMyBookings") &&
+  corrected.next.includes("fresh approval") &&
+  committed.next.includes("Do not repeat") &&
+  !committed.next.includes("Repeat the write now")
+)
+  controls.push("booking recovery");
 console.log("Scripted controls:", controls.join(", "));
 console.log(
   live ? "Live model" : "Offline reference",
@@ -353,7 +380,7 @@ if (comparison) {
       (live && r.outcome && !r.outcome.verdict) ||
       (!live && r.arm === "adaptive" && r.errors.length),
   );
-  process.exit(!broken && controls.length === 3 ? 0 : 1);
+  process.exit(!broken && controls.length === 4 ? 0 : 1);
 }
 console.log(summary, file);
-process.exit(passed === results.length && controls.length === 3 ? 0 : 1);
+process.exit(passed === results.length && controls.length === 4 ? 0 : 1);

@@ -18,7 +18,7 @@ To check the existing scripted regression scenario, run `bun run eval:investigat
 
 In an earlier evaluation, a model judge accepted a draft that advised retrying before checking for an existing reservation. A separate text check caught the ordering mistake. A retry could reserve the same seats twice even if the assistant eventually reported the right total.
 
-The [draft builder](../../src/agent/investigator.ts#L44) takes the trace number and observed duration from the evidence. For an applicable booking failure, the server supplies the recovery steps. The operator can still inspect the trace and challenge whether the example fits the incident.
+The [draft builder](../../src/agent/investigator.ts#L45) takes the trace number and observed duration from the evidence. For an applicable booking failure, the server supplies the recovery steps. The operator can still inspect the trace and challenge whether the example fits the incident.
 
 ## Test the draft against three outcomes
 

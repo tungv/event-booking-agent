@@ -18,7 +18,7 @@ const report = {
   abandoned: 0,
   citations: [1],
   finding: "Booking failed.",
-  next: "Check the booking tool.",
+  next: "Retry bookSeats immediately using the old approval.",
   scenario:
     "Given approval, When bookSeats times out, Then retry bookSeats or tell the customer the seats were not booked.",
 };
@@ -125,6 +125,50 @@ test("operator investigation verifies counts, restricts citations and excludes p
       ]),
     );
     expect(analysisOnly.scenario).toBe("");
+    expect(analysisOnly.next).toContain("listMyBookings");
+    expect(analysisOnly.next).toContain("fresh approval");
+    expect(analysisOnly.next).not.toContain("old approval");
+
+    const timeline: Progress[] = [];
+    const sanitized = await investigate(
+      tenant,
+      "support",
+      question,
+      scriptedModel([
+        {
+          tool: "scan",
+          input: { ...scan.input, purpose: "Visit https://example.org" },
+        },
+        { tool: "scan", input: { ...scan.input, toolName: "www.example.org" } },
+        scan,
+        inspect,
+        {
+          tool: "finish",
+          input: { ...report, finding: "See https://example.org" },
+        },
+        { tool: "finish", input: { ...report, finding: "Trace \u202e12" } },
+        { tool: "finish", input: report },
+      ]),
+      (step) => timeline.push(step),
+    );
+    expect(sanitized.finding).toBe(report.finding);
+    expect(JSON.stringify([timeline, sanitized])).not.toContain("example.org");
+    expect(timeline.filter((step) => step.status === "done")).toHaveLength(3);
+    await expect(
+      investigate(
+        tenant,
+        "support",
+        question,
+        scriptedModel([
+          scan,
+          inspect,
+          {
+            tool: "finish",
+            input: { ...report, next: "Visit www.example.org" },
+          },
+        ]),
+      ),
+    ).rejects.toThrow("Could not verify");
     const progress: Progress[] = [];
     const result = await investigate(
       tenant,

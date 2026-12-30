@@ -11,7 +11,7 @@ jobs:
   cleanup:
     if: github.event.pull_request.head.repo.id == github.event.repository.id
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       # Run only this inline script. Never check out or execute PR code.
       - name: Remove this branch's Vercel previews
@@ -20,7 +20,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_PREVIEW_CLEANUP_TOKEN }}
         run: |
-          import datetime, json, os, urllib.parse, urllib.request
+          import datetime, json, os, time, urllib.error, urllib.parse, urllib.request
 
           with open(os.environ["GITHUB_EVENT_PATH"]) as f:
               event = json.load(f)
@@ -49,6 +49,29 @@ jobs:
                   {"state": "open", "head": repo["owner"]["login"] + ":" + ref}, "GH_TOKEN")
 
           api = "https://api.vercel.com"
+          deadline = time.monotonic() + 8 * 60
+
+          def stop_build(uid):
+              # Deleting a preview also deletes its Neon branch. A build that's still
+              # running then loses its database, and Vercel emails that it failed.
+              def building():
+                  d = request(api + "/v13/deployments/" + uid, {"teamId": team}, "VERCEL_TOKEN")
+                  return d["readyState"] in ("QUEUED", "INITIALIZING", "BUILDING")
+
+              if not building():
+                  return
+              print("Cancelling build", uid)
+              try:
+                  request(api + "/v12/deployments/" + uid + "/cancel", {"teamId": team},
+                          "VERCEL_TOKEN", "PATCH")
+              except urllib.error.HTTPError as error:
+                  # It may have just finished. Otherwise, wait until it has.
+                  print("Vercel didn't cancel it:", error.code)
+              while building():
+                  if time.monotonic() > deadline:
+                      raise SystemExit("Still building, so nothing was removed: " + uid)
+                  time.sleep(3)
+
           params = {"teamId": team, "projectId": project, "limit": 100,
                     "meta-githubCommitRef": ref, "until": cutoff}
           while True:
@@ -60,6 +83,10 @@ jobs:
                           or meta.get("githubRepoId") != str(repo["id"])
                           or meta.get("githubPrId") not in (None, str(pr["number"]))):
                       continue
+                  if in_use():
+                      raise SystemExit(0)
+                  stop_build(d["uid"])
+                  # That can take a while, and the PR may be open again.
                   if in_use():
                       raise SystemExit(0)
                   print("Removing preview", d["uid"])

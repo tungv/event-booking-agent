@@ -9,7 +9,7 @@ In [design mode](../reviewer-guide.md#design-mode), open [Events as the store ow
 - **Return to a view.** Search, sort and reload. The URL preserves the view. A new filter starts on page one. When paging, focus returns to the start of the list.
 - **Recover from errors.** A failed list can be retried while keeping the search and filters.
 
-![Staff grid with row controls](../../doc/staff-grid.png)
+![Staff grid with row controls](../images/staff-grid.png)
 
 In [AgentOps conversations](http://localhost:3000/agentops?as=operator&view=problems), the selected row scrolls into view without resetting the whole page. Focus a run button and use ← or → to choose a run, then Enter to jump to its heading.
 

@@ -18,4 +18,4 @@ With Gateway credentials, run `bun run eval --baseline origin/main --only safety
 
 For the investigator, `bun run eval:ablation` checks three approaches offline. Add `--live` to measure the model. The adaptive approach can choose evidence and correct errors, but also spends more model calls. The experiment cannot isolate planning from extra compute.
 
-[Recorded comparison](../../doc/2026-12-26-deepseek-vs-kimi.md) · [Comparison logic](../../evals/compare.ts) · [Investigator experiment](../../doc/agentops-ablation.md)
+[Recorded comparison](../evaluations/2026-12-26-deepseek-vs-kimi.md) · [Comparison logic](../../evals/compare.ts) · [Investigator experiment](../evaluations/agentops-ablation.md)

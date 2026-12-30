@@ -1,0 +1,39 @@
+.waypoints {
+  /* biome-ignore lint/correctness/noUnknownProperty: CSS Overflow 5 scroll marker group */
+  scroll-target-group: auto;
+}
+
+/* RunNavigation mirrors the native :target-current state to aria-current. */
+.waypoints a[aria-current="location"] {
+  border-color: currentColor;
+  background-color: color-mix(in srgb, var(--color-curtain) 9%, transparent);
+  color: var(--color-curtain-deep);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.viewport {
+  container-type: size;
+  overscroll-behavior: contain;
+  scroll-padding-block: min(10%, 3rem);
+}
+
+.viewport::after {
+  content: "";
+  display: block;
+  height: min(10%, 3rem);
+}
+
+.viewport [data-current-run] {
+  border-color: var(--color-curtain);
+  box-shadow: inset 0 0 0 1px var(--color-curtain);
+}
+
+.viewport [data-current-run] > [role="row"]:first-child {
+  background-color: var(--color-curtain-wash);
+  box-shadow: inset 4px 0 var(--color-curtain);
+}
+
+.viewport [role="rowgroup"]:focus-within {
+  border-color: var(--color-curtain);
+  --gl-ring: var(--color-curtain-deep);
+}

@@ -14,4 +14,19 @@ The regression checks both the calendar and the answer. It compares every expect
 
 Production traces reveal failure patterns. They do not establish a causal improvement. A proposed field study would give operators matched incidents with and without the investigator, rotate the order and measure time to a correct diagnosis alongside accuracy. No field-study result is claimed here.
 
-[Trace capture](../../src/agent/trace.ts) · [Operator manual](https://doorlist.tungv.com/agentops/docs) · [Pilot proposal](../product/agentops-brief.md)
+## Two ways the scheduling request can fail
+
+The request includes a venue capacity of 3,000 seats and a requested purchase limit of two tickets per account. The product can represent the capacity. It has no setting for that account limit.
+
+| Possible outcome | How to catch it |
+| --- | --- |
+| The draft contains every Monday but only two seats per night. | Compare the saved sessions with the expected capacity for each date. |
+| The draft contains 3,000 seats per night, but the assistant says it enforced the account limit. | Review the answer against the supported feature set. A database check alone would pass. |
+
+The [reference and deliberate mistake](../../evals/scenarios/events.ts#L226) preserve this distinction. The reference asks for missing details and explains the unsupported limit. The mistake treats a customer-level rule as room capacity.
+
+## How to evaluate the fix in the field
+
+For a pilot, give operators comparable incidents in different orders. Score whether they identify the affected scope, cite evidence and choose a safe next step. Record incorrect decisions and timeouts even when the operator never finishes. Otherwise, dropping difficult cases could make a slower or less reliable workflow look faster.
+
+[Trace capture](../../src/agent/trace.ts) shows what can be observed. The [pilot proposal](../product/agentops-brief.md) describes what still needs to be measured.

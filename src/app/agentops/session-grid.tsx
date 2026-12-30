@@ -17,11 +17,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { RunBadge } from "@/components/status";
 import type { ConversationSummary } from "@/data/traces";
+import { AgentIcon } from "./agent-icon";
 
 type Row = Pick<
   ConversationSummary,
-  "agent" | "opening" | "id" | "runs" | "problems" | "status"
-> & { href: string; store: string; time: string };
+  "reason" | "agent" | "opening" | "id" | "runs" | "problems" | "status"
+> & { group: string; href: string; store: string; time: string };
 
 export function SessionGrid({
   rows,
@@ -55,13 +56,18 @@ export function SessionGrid({
           className="grid-cols-[minmax(0,1fr)]"
         >
           <GridListBody>
-            {rows.map((r) => (
+            {rows.map((r, i) => (
               <GridListRow
                 value={r.id}
                 key={r.id}
                 className="relative border-b border-line"
               >
                 <GridListRowHeader className="min-w-0">
+                  {r.group !== rows[i - 1]?.group && (
+                    <div className="border-b border-line bg-paper px-3 py-1 text-xs font-medium text-soft">
+                      {r.group}
+                    </div>
+                  )}
                   <GridListAction
                     render={
                       <Link href={r.href} prefetch={false} scroll={false} />
@@ -70,7 +76,11 @@ export function SessionGrid({
                     className="block border-l-[3px] border-transparent px-3 py-2.5 text-left hover:bg-paper aria-[current=page]:border-curtain aria-[current=page]:bg-curtain-wash"
                   >
                     <span className="flex items-center gap-2 text-xs text-soft">
-                      <span className="truncate font-medium">{r.store}</span>
+                      <AgentIcon agent={r.agent} />
+                      <span className="truncate font-medium">
+                        {r.store ||
+                          (r.agent === "support" ? "Customer" : "Staff")}
+                      </span>
                       <span className="ml-auto shrink-0 tabular-nums">
                         {r.time}
                       </span>
@@ -81,20 +91,22 @@ export function SessionGrid({
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-soft">
                       <span className="font-mono">#{r.id.slice(0, 8)}</span>
                       <span>
-                        {r.agent === "support" ? "Customer" : "Staff"} ·{" "}
+                        {r.store &&
+                          (r.agent === "support" ? "Customer · " : "Staff · ")}
                         {r.runs} {r.runs === 1 ? "run" : "runs"}
                       </span>
                       <span className="ml-auto [&>span]:px-1.5 [&>span]:text-[11px]">
-                        {r.problems ? (
-                          <span className="rounded bg-fault-wash py-0.5 font-medium text-fault">
-                            {r.problems}{" "}
-                            {r.problems === 1 ? "problem" : "problems"}
-                          </span>
-                        ) : (
-                          <RunBadge status={r.status} />
-                        )}
+                        <RunBadge status={r.status} />
                       </span>
                     </span>
+                    {r.problems > 0 && (
+                      <span
+                        className="mt-1 block truncate text-xs text-fault"
+                        title={r.reason ?? undefined}
+                      >
+                        {r.reason || "Run failed"}
+                      </span>
+                    )}
                   </GridListAction>
                 </GridListRowHeader>
               </GridListRow>

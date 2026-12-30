@@ -25,6 +25,7 @@ import {
 import { findMembership } from "@/data/accounts";
 import { inChat } from "@/data/chats";
 import {
+  conversationCounts,
   getConversation,
   getTraceStats,
   listConversations,
@@ -871,6 +872,19 @@ test("the list and the numbers point at what went wrong", async () => {
   );
   const boss = { storeId: shop.store.id, userId: "test-operator" };
 
+  expect(await conversationCounts(boss)).toEqual({
+    all: 2,
+    problems: 1,
+    abandoned: 0,
+  });
+  const filter = { failure: "searchEvents", search: "breaks", days: 1 };
+  expect(await conversationCounts(boss, filter)).toEqual({
+    all: 1,
+    problems: 1,
+    abandoned: 0,
+  });
+  expect(await listConversations(boss, { failure: "bookSeats" })).toEqual([]);
+  expect((await listConversations(boss, filter))[0].reason).toBeTruthy();
   const all = await listConversations(boss);
   expect(all.map((c) => [c.opening, c.problems])).toEqual([
     ["This one breaks", 1],

@@ -144,34 +144,91 @@ const percentile = (at: number, of: SQL | typeof agentSteps.durationMs) =>
     number | null
   >`(percentile_cont(${sql.raw(String(at))}) within group (order by ${of}))::int`;
 
+type ConversationFilter = {
+  agent?: AgentName;
+  days?: number;
+  search?: string;
+  end?: Date;
+  toolName?: string;
+  failure?: string;
+};
+function conversationFilters(
+  tenant: Tenant,
+  { agent, days = 30, search = "", end, toolName, failure }: ConversationFilter,
+) {
+  const said = sql`${agentSteps.output} ->> 'text'`;
+  const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+  return {
+    said,
+    where: and(
+      tenant.storeId === null
+        ? undefined
+        : eq(agentRuns.storeId, tenant.storeId),
+      since(days, end),
+      agent && eq(agentConversations.agent, agent),
+    ),
+    having: and(
+      toolName
+        ? sql`bool_or(${agentSteps.tool} = ${toolName} and ${agentSteps.kind} in ('tool','card'))`
+        : undefined,
+
+      failure
+        ? sql`bool_or((${badStep} and coalesce(nullif(${agentSteps.tool}, ''), ${agentSteps.kind}::text) = ${failure}) or (${badRun} and ${runStatus} = ${failure}))`
+        : undefined,
+      search
+        ? sql`bool_or(${said} ilike ${pattern} or ${agentSteps.error} ilike ${pattern} or ${agentRuns.error} ilike ${pattern} or ${agentSteps.tool} ilike ${pattern})`
+        : undefined,
+    ),
+  };
+}
+export async function conversationCounts(
+  tenant: Tenant,
+  filter: ConversationFilter = {},
+) {
+  const { where, having } = conversationFilters(tenant, filter);
+  return withTenant(tenant, async (tx) => {
+    const sessions = tx
+      .select({
+        problem: sql<boolean>`bool_or(${badRun} or ${badStep})`.as("problem"),
+        abandoned: sql<boolean>`bool_or(${isAbandoned})`.as("abandoned"),
+      })
+      .from(agentRuns)
+      .innerJoin(
+        agentConversations,
+        eq(agentConversations.id, agentRuns.conversationId),
+      )
+      .leftJoin(agentSteps, eq(agentSteps.runId, agentRuns.id))
+      .where(where)
+      .groupBy(agentConversations.id)
+      .having(having)
+      .as("sessions");
+    const [counts] = await tx
+      .select({
+        all: count(),
+        problems: sql<number>`count(*) filter(where ${sessions.problem})::int`,
+        abandoned: sql<number>`count(*) filter(where ${sessions.abandoned})::int`,
+      })
+      .from(sessions);
+    return counts;
+  });
+}
 export async function listConversations(
   tenant: Tenant,
   {
-    agent,
     view = "all",
-    days = 30,
     limit = 100,
     offset = 0,
-    search = "",
-    end,
-    toolName,
-  }: {
-    /** Both assistants if it's left out. */
-    agent?: AgentName;
+    ...filter
+  }: ConversationFilter & {
     view?: ConversationView;
-    days?: number;
     limit?: number;
     offset?: number;
-    search?: string;
-    end?: Date;
-    toolName?: string;
   } = {},
 ) {
+  const { said, where, having } = conversationFilters(tenant, filter);
   // A run that failed because of a step is one problem, not two.
   const problems = sql<number>`(count(distinct ${agentRuns.id}) filter (where ${badRun})
     + count(*) filter (where ${badStep} and not ${badRun}))::int`;
-  const said = sql`${agentSteps.output} ->> 'text'`;
-  const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
   return withTenant(tenant, (tx) =>
     tx
       .select({
@@ -184,6 +241,9 @@ export async function listConversations(
         status: sql<RunStatus>`(array_agg(${runStatus} order by ${agentRuns.startedAt} desc))[1]`,
         runs: sql<number>`count(distinct ${agentRuns.id})::int`,
         problems,
+        reason: sql<
+          string | null
+        >`(array_agg(coalesce(nullif(${agentSteps.error},''),nullif(${agentRuns.error},''),nullif(${agentSteps.tool},'' ) || ' failed',${runStatus}) order by ${agentRuns.startedAt} desc, ${badStep} desc, ${agentSteps.position}) filter(where ${badStep} or ${badRun}))[1]`,
         tokens: sql<number>`coalesce(sum(${agentSteps.inputTokens} + ${agentSteps.outputTokens}), 0)::int`,
       })
       .from(agentRuns)
@@ -192,26 +252,13 @@ export async function listConversations(
         eq(agentConversations.id, agentRuns.conversationId),
       )
       .leftJoin(agentSteps, eq(agentSteps.runId, agentRuns.id))
-      .where(
-        and(
-          tenant.storeId === null
-            ? undefined
-            : eq(agentRuns.storeId, tenant.storeId),
-          since(days, end),
-          agent && eq(agentConversations.agent, agent),
-        ),
-      )
+      .where(where)
       .groupBy(agentConversations.id)
       .having(
         and(
-          toolName
-            ? sql`bool_or(${agentSteps.tool} = ${toolName} and ${agentSteps.kind} in ('tool','card'))`
-            : undefined,
-          view === "problems" ? sql`${problems} > 0` : undefined,
+          having,
+          view === "problems" ? sql`${problems}>0` : undefined,
           view === "abandoned" ? sql`bool_or(${isAbandoned})` : undefined,
-          search
-            ? sql`bool_or(${said} ilike ${pattern} or ${agentSteps.error} ilike ${pattern} or ${agentRuns.error} ilike ${pattern} or ${agentSteps.tool} ilike ${pattern})`
-            : undefined,
         ),
       )
       .orderBy(

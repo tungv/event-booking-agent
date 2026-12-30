@@ -4,7 +4,6 @@ import { RunBadge } from "@/components/status";
 import type { Conversation, Run, Step } from "@/data/traces";
 import type { AgentName } from "@/db/schema";
 import { formatCount, formatDate, formatTime } from "@/lib/format";
-
 import {
   agentLabel,
   cardSummary,
@@ -17,37 +16,70 @@ import {
   modelText,
   personLabel,
   runHint,
+  runLabel,
   tokensOf,
   toolSentence,
   wasApproved,
   wasRetry,
 } from "@/lib/trace-text";
+import { AgentIcon } from "./agent-icon";
+import { CopyLink, RunNavigation } from "./run-navigation";
 
+function runDuration(run: Run) {
+  const start = run.startedAt.getTime();
+  // Without an end, the last thing that happened is the best there is.
+  const end =
+    run.endedAt?.getTime() ??
+    Math.max(
+      start,
+      ...run.steps.map((s) => s.startedAt.getTime() + s.durationMs),
+    );
+  return Math.max(1, end - start);
+}
 export function Trace({
   conversation,
   store,
   back,
   outside,
+  timeZone,
+  days,
 }: {
   conversation: Conversation;
   store: { name: string; slug: string };
   back: string;
   outside: boolean;
+  timeZone: string;
+  days: string;
 }) {
   const { id, agent, runs, createdAt } = conversation;
-  const problem = runs.find(
-    (r) =>
+  const hasProblem = (r: Run) =>
+    Boolean(
       r.error ||
-      runHint[r.status] ||
-      r.status === "failed" ||
-      r.steps.some((s) => s.status === "failed"),
-  );
+        runHint[r.status] ||
+        r.status === "failed" ||
+        r.steps.some((s) => s.status === "failed"),
+    );
+  const problem = runs.find(hasProblem);
+  const failed = problem?.steps.find((s) => s.status === "failed");
+  const failure = failed?.tool || failed?.kind || problem?.status;
+  const latest = runs.at(-1);
+  const costs = runs.map(costOf);
+  const cost =
+    costs.length && costs.every((c) => c !== null)
+      ? costs.reduce((a, b) => a + b, 0)
+      : null;
+  const slowest = runs
+    .flatMap((r) => r.steps)
+    .reduce<Step | undefined>(
+      (a, b) => (!a || b.durationMs > a.durationMs ? b : a),
+      undefined,
+    );
   const opening = runs
     .flatMap((r) => r.steps)
     .find((s) => s.kind === "customer" && customerText(s));
   return (
-    <article className="@container min-w-0">
-      <header className="sticky top-0 z-10 grid gap-1.5 border-b border-line bg-card px-4 py-3">
+    <article className="@container flex h-full min-w-0 flex-col">
+      <header className="grid max-h-[50%] shrink-0 grid-cols-1 gap-1.5 overflow-y-auto border-b border-line bg-card px-4 py-3">
         <div className="flex flex-wrap items-center gap-2 text-xs text-soft">
           <Link className="text-curtain md:hidden" href={back}>
             ← Sessions
@@ -59,10 +91,9 @@ export function Trace({
           >
             Session #{id.slice(0, 8)}
           </Link>
-          <span>{agentLabel[agent]}</span>
-          <span className="ml-auto">
-            {runs.length} {runs.length === 1 ? "run" : "runs"} ·{" "}
-            {formatCount(runs.reduce((n, r) => n + tokensOf(r), 0))} tokens
+          <span className="inline-flex items-center gap-1">
+            <AgentIcon agent={agent} />
+            {agentLabel[agent]}
           </span>
         </div>
         <h2 className="line-clamp-2 text-lg leading-6 font-semibold wrap-anywhere">
@@ -70,12 +101,13 @@ export function Trace({
         </h2>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-soft">
           <Link
-            href={`/agentops?store=${store.slug}`}
+            href={`/agentops?store=${store.slug}&days=${days}`}
             className="font-medium text-ink hover:underline"
           >
             {store.name}
           </Link>{" "}
-          · {formatDate(createdAt, "UTC")}, {formatTime(createdAt, "UTC")} UTC
+          · {formatDate(createdAt, timeZone)}, {formatTime(createdAt, timeZone)}{" "}
+          {timeZone}
           {problem && (
             <a
               className="ml-auto font-medium text-fault hover:underline"
@@ -85,23 +117,115 @@ export function Trace({
             </a>
           )}
         </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-soft tabular-nums">
+          {latest && <RunBadge status={latest.status} />}
+          <span>
+            {runs.length} {runs.length === 1 ? "run" : "runs"}
+          </span>
+          <span>
+            {duration(runs.reduce((n, r) => n + runDuration(r), 0))} active
+          </span>
+          <span>
+            {formatCount(runs.reduce((n, r) => n + tokensOf(r), 0))} tokens
+          </span>
+          <span>{cost === null ? "Cost unavailable" : dollars(cost)}</span>
+        </div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-medium text-curtain">
+          {failure && (
+            <Link
+              className="text-curtain hover:underline"
+              href={
+                "/agentops?" +
+                new URLSearchParams({
+                  store: store.slug,
+                  agent,
+                  days,
+                  view: "problems",
+                  failure,
+                })
+              }
+            >
+              Find similar failures
+            </Link>
+          )}
+          <CopyLink id={id} />
+          <details className="open:w-full">
+            <summary className="cursor-pointer hover:underline">
+              Investigate session
+            </summary>
+            <div className="mt-1 grid gap-1 rounded bg-paper p-2 font-normal wrap-anywhere text-ink">
+              <p>
+                {problem
+                  ? "First problem in run " +
+                    (runs.indexOf(problem) + 1) +
+                    " · " +
+                    (failed?.tool || failed?.kind || runLabel[problem.status]) +
+                    " · " +
+                    firstLine(
+                      failed?.error ||
+                        problem.error ||
+                        runHint[problem.status] ||
+                        "Failed",
+                    )
+                  : "No technical failure recorded."}
+              </p>
+              {slowest && (
+                <p>
+                  Slowest step · {slowest.tool || slowest.kind} ·{" "}
+                  {duration(slowest.durationMs)}
+                </p>
+              )}
+              {failed?.tool === "bookSeats" && (
+                <p>
+                  Check the booking record before retrying. A failed call does
+                  not confirm whether seats were reserved.
+                </p>
+              )}
+              <Link
+                className="text-curtain underline"
+                href={
+                  "/agentops?" +
+                  new URLSearchParams({
+                    section: "investigator",
+                    store: store.slug,
+                    agent,
+                  })
+                }
+              >
+                Investigate trends for this store and assistant ↗
+              </Link>
+            </div>
+          </details>
+        </div>
         {outside && (
           <p className="text-xs text-few">
             This session is outside the current list.
           </p>
         )}
       </header>
-      <ol className="grid gap-2.5 p-2.5 sm:p-3">
+      <RunNavigation
+        key={id}
+        items={runs.map((run) => ({
+          id: run.id,
+          label: runLabel[run.status],
+          failed: hasProblem(run),
+        }))}
+      >
         {runs.map((run, i) => (
           <li
             key={run.id}
             id={`run-${run.id}`}
-            className="min-w-0 scroll-mt-40 overflow-hidden rounded-lg border border-line bg-card target:border-curtain"
+            className="min-w-0 overflow-hidden rounded-lg border border-line bg-card target:border-curtain"
           >
-            <RunTrace run={run} agent={agent} timeZone="UTC" number={i + 1} />
+            <RunTrace
+              run={run}
+              agent={agent}
+              timeZone={timeZone}
+              number={i + 1}
+            />
           </li>
         ))}
-      </ol>
+      </RunNavigation>
     </article>
   );
 }
@@ -117,15 +241,7 @@ function RunTrace({
   timeZone: string;
   number: number;
 }) {
-  const start = run.startedAt.getTime();
-  // Without an end, the last thing that happened is the best there is.
-  const end =
-    run.endedAt?.getTime() ??
-    Math.max(
-      start,
-      ...run.steps.map((s) => s.startedAt.getTime() + s.durationMs),
-    );
-  const total = Math.max(1, end - start);
+  const total = runDuration(run);
   // Usually a step failed first, and shows the same error where it happened.
   const shown =
     run.error !== "" && run.steps.some((step) => step.error === run.error);
@@ -166,7 +282,9 @@ function RunTrace({
             <StepTrace
               step={step}
               agent={agent}
-              offset={(step.startedAt.getTime() - start) / total}
+              offset={
+                (step.startedAt.getTime() - run.startedAt.getTime()) / total
+              }
               share={step.durationMs / total}
             />
           </li>
@@ -263,7 +381,8 @@ function StepBody({ step, agent }: { step: Step; agent: AgentName }) {
       );
     case "card":
       return step.status === "ok" ? (
-        <p className="inline-block rounded-lg border-2 border-curtain px-3 py-1.5 break-words whitespace-pre-line">
+        <p className="border-l-2 border-line pl-2 break-words whitespace-pre-line text-soft">
+          <span className="font-medium">Confirmation shown · </span>
           {cardSummary(step)}
         </p>
       ) : (

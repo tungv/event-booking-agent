@@ -8,11 +8,14 @@ import {
   Store01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { cacheLife } from "next/cache";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Blocks } from "@/components/skeleton";
 import {
+  conversationCounts,
   getConversation,
   getTraceStats,
   listConversations,
@@ -21,18 +24,34 @@ import {
 } from "@/data/traces";
 import { formatCount } from "@/lib/format";
 import { requireOperator } from "@/lib/session";
+import { offsetName, today } from "@/lib/time";
 import {
-  agentLabel,
   costPerResolved,
   dollars,
   duration,
+  firstLine,
   runLabel,
 } from "@/lib/trace-text";
 import { agentNames, id as idSchema, traceFilter } from "@/lib/validation";
+import { Picker, ScopeFilters, TimeRange } from "./filters";
 import { Investigator } from "./investigator";
 import { SessionGrid, ToolGrid } from "./session-grid";
 import { Trace } from "./trace";
 
+const zones = ["UTC", ...Intl.supportedValuesOf("timeZone")];
+async function zoneOptions() {
+  "use cache";
+  cacheLife("minutes");
+  return zones.map((zone) => {
+    const detail = offsetName(zone).replace("GMT", "UTC");
+    return {
+      value: zone,
+      label: zone.replaceAll("_", " "),
+      keywords: [zone, detail],
+      detail,
+    };
+  });
+}
 type Props = {
   params?: PageProps<"/agentops/[id]">["params"];
   searchParams: PageProps<"/agentops">["searchParams"];
@@ -44,18 +63,12 @@ const pages = [
   ["investigator", "AI investigator", AiMagicIcon],
 ] as const;
 const pageSize = 50;
+const ranges = ["1", "3", "7", "14", "30"];
 const views = [
   ["all", "All"],
   ["problems", "Problems"],
   ["abandoned", "Abandoned"],
 ] as const;
-const stamp = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "UTC",
-});
 export function Workspace(props: Props) {
   return (
     <Suspense fallback={<Blocks count={4} height="h-16" />}>
@@ -82,8 +95,52 @@ async function Content({ params, searchParams }: Props) {
     typeof query.page === "string" && /^[1-9]\d{0,5}$/.test(query.page)
       ? Number(query.page)
       : 1;
-  const days = query.days === "7" ? "7" : undefined;
+  const days =
+    typeof query.days === "string" && ranges.includes(query.days)
+      ? query.days
+      : "30";
+  const failure = typeof query.failure === "string" ? query.failure : undefined;
+  const cookieName = `ops-zone-${encodeURIComponent(operator.userId)}`;
+  async function saveZone(zone: string) {
+    "use server";
+    const user = await requireOperator();
+    if (!zones.includes(zone)) return;
+    (await cookies()).set(`ops-zone-${encodeURIComponent(user.userId)}`, zone, {
+      path: "/agentops",
+      maxAge: 31536000,
+      sameSite: "lax",
+      httpOnly: true,
+    });
+  }
+
+  const saved = (await cookies()).get(cookieName)?.value;
+  const timeZone = saved && zones.includes(saved) ? saved : "UTC";
+  const stamp = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone,
+  });
+  const current = today(timeZone);
+  const yesterday = new Date(Date.parse(current) - 86400000)
+    .toISOString()
+    .slice(0, 10);
+  const group = (date: Date) => {
+    const day = today(timeZone, date);
+    return day === current
+      ? "Today"
+      : day === yesterday
+        ? "Yesterday"
+        : "Earlier";
+  };
+  const criteria = {
+    agent,
+    search: q,
+    days: Number(days),
+    toolName: tool,
+    failure,
+  };
   const filters = {
+    failure,
     days,
     ...scope,
     view,
@@ -97,21 +154,19 @@ async function Content({ params, searchParams }: Props) {
     return `/agentops?${search}`;
   };
   const listUrl = href(filters);
-  const [rows, stats] = await Promise.all([
+  const [rows, stats, counts] = await Promise.all([
     sessions
       ? listConversations(tenant, {
-          agent,
+          ...criteria,
           view,
-          search: q,
-          days: days ? statsDays : 30,
           limit: pageSize + 1,
           offset: (page - 1) * pageSize,
-          toolName: tool,
         })
       : [],
     section[0] === "overview" || section[0] === "tools"
-      ? getTraceStats(tenant, 7, agent)
+      ? getTraceStats(tenant, Number(days), agent)
       : null,
+    conversationCounts(tenant, criteria),
   ]);
   if (sessions)
     console.info("agentops.list", {
@@ -166,52 +221,58 @@ async function Content({ params, searchParams }: Props) {
                 className="hidden sm:block"
               />
               {label}
+              {key === "sessions" && counts.problems > 0 && (
+                <span
+                  title={`${counts.problems} sessions with problems`}
+                  className="ml-auto rounded bg-rose-300/15 px-1.5 text-xs text-rose-200"
+                >
+                  {counts.problems}
+                  <span className="sr-only"> sessions with problems</span>
+                </span>
+              )}
             </Link>
           ))}
         </nav>
-        {conversation && (
-          <nav
-            aria-label="Session runs"
-            className="hidden min-h-0 flex-col gap-1 border-t border-stage-line pt-4 text-stage-soft lg:flex"
-          >
-            <h2 className="px-2 pb-1 font-sans text-xs font-medium">
-              Session{" "}
-              <span className="font-mono text-white">
-                #{conversation.id.slice(0, 8)}
-              </span>
-            </h2>
-            <ol className="overflow-y-auto">
-              {conversation.runs.map((run, i) => (
-                <li key={run.id}>
-                  <a
-                    className="flex items-center gap-2 rounded px-2 py-1.5 text-xs text-stage-soft hover:bg-stage-raised hover:text-white"
-                    href={`#run-${run.id}`}
-                  >
-                    <span className="shrink-0 font-mono text-stage-soft">
-                      {String(i + 1).padStart(2, "0")}
-                    </span>
-                    <span className="truncate">{runLabel[run.status]}</span>
-                    {run.steps.some((s) => s.status === "failed") && (
-                      <span
-                        className="ml-auto text-rose-300"
-                        role="img"
-                        aria-label="Failed step"
-                      >
-                        !
-                      </span>
-                    )}
-                  </a>
-                </li>
-              ))}
-            </ol>
-          </nav>
-        )}
-        <div className="mt-auto hidden shrink-0 border-t border-stage-line pt-3 pb-8 text-stage-soft lg:block">
-          <p className="px-2 text-xs leading-5">
-            Platform operators
-            <br />
-            Masked traces · UTC
-          </p>
+        <ScopeFilters
+          base={href({ ...filters, page: undefined, section: section[0] })}
+          store={store?.slug}
+          agent={agent}
+          agents={agentNames}
+          stores={[
+            { value: "*", label: "All stores", keywords: [] },
+            ...stores.map((s) => ({
+              value: s.slug,
+              label: stores.some(
+                (other) => other.id !== s.id && other.name === s.name,
+              )
+                ? `${s.name} · ${s.slug}`
+                : s.name,
+              keywords: [s.slug],
+            })),
+          ]}
+        />
+        <div className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)] gap-2 lg:grid-cols-1 lg:gap-3">
+          {section[0] !== "investigator" && (
+            <TimeRange
+              ranges={ranges}
+              days={days}
+              base={href({
+                ...filters,
+                days: undefined,
+                page: undefined,
+                section: section[0],
+              })}
+            />
+          )}
+          <Picker
+            label="Time zone"
+            value={timeZone}
+            change={saveZone}
+            items={await zoneOptions()}
+          />
+        </div>
+        <div className="mt-auto hidden shrink-0 border-t border-stage-line pt-2 pb-5 text-xs text-stage-soft lg:block">
+          <p className="px-2">Masked traces</p>
           <Link
             href="/"
             className="mt-2 flex items-center gap-2 rounded-md p-2 text-stage-soft hover:bg-stage-raised"
@@ -222,57 +283,6 @@ async function Content({ params, searchParams }: Props) {
         </div>
       </aside>
       <div className="flex min-h-0 min-w-0 flex-col">
-        <form
-          key={JSON.stringify(scope)}
-          action="/agentops"
-          className="flex items-center gap-2 border-b border-line bg-card px-3 py-2"
-        >
-          <span className="mr-auto hidden font-semibold md:block">
-            {section[1]}
-          </span>
-          <input type="hidden" name="section" value={section[0]} />
-          <input type="hidden" name="view" value={view} />
-          {days && <input type="hidden" name="days" value={days} />}
-          {q && <input type="hidden" name="q" value={q} />}
-          {tool && <input type="hidden" name="tool" value={tool} />}
-          <select
-            aria-label="Store"
-            name="store"
-            defaultValue={store?.slug ?? ""}
-            className="h-8 min-w-0 max-w-56 flex-1 rounded-md border border-line px-2 text-xs"
-          >
-            <option value="">All stores</option>
-            {stores.map((s) => (
-              <option key={s.id} value={s.slug}>
-                {s.name}
-                {stores.some(
-                  (other) => other.id !== s.id && other.name === s.name,
-                )
-                  ? ` · ${s.slug}`
-                  : ""}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Assistant"
-            name="agent"
-            defaultValue={agent ?? ""}
-            className="h-8 min-w-0 max-w-44 flex-1 rounded-md border border-line px-2 text-xs"
-          >
-            <option value="">Both assistants</option>
-            {agentNames.map((a) => (
-              <option key={a} value={a}>
-                {agentLabel[a]}
-              </option>
-            ))}
-          </select>
-          <button
-            className="rounded-md bg-curtain px-3 py-1.5 text-xs font-medium text-white hover:bg-curtain-deep"
-            type="submit"
-          >
-            Apply
-          </button>
-        </form>
         {sessions ? (
           <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 md:grid-cols-[19rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)]">
             <section
@@ -281,30 +291,16 @@ async function Content({ params, searchParams }: Props) {
             >
               <div className="grid gap-2 border-b border-line p-3">
                 <div className="flex items-center justify-between text-xs text-soft">
-                  <strong className="text-ink">
-                    {visible.length}
-                    {rows.length > pageSize ? "+" : ""}{" "}
-                    {visible.length === 1 ? "session" : "sessions"}
-                  </strong>
-                  <span className="flex gap-2">
-                    UTC
-                    {["7", "30"].map((n) => (
-                      <Link
-                        key={n}
-                        href={href({ ...filters, days: n, page: undefined })}
-                        aria-current={(days ?? "30") === n ? "page" : undefined}
-                        className="hover:underline aria-[current=page]:font-semibold aria-[current=page]:text-curtain"
-                      >
-                        {n} days
-                      </Link>
-                    ))}
+                  <strong className="text-ink">Conversations</strong>
+                  <span>
+                    {days === "1" ? "Last 24 hours" : `Last ${days} days`}
                   </span>
                 </div>
                 <form
                   action="/agentops"
                   className="flex rounded-md border border-line focus-within:border-curtain"
                 >
-                  {Object.entries({ ...scope, view, tool, days }).map(
+                  {Object.entries({ ...scope, view, tool, days, failure }).map(
                     ([k, v]) =>
                       v && <input key={k} type="hidden" name={k} value={v} />,
                   )}
@@ -337,10 +333,22 @@ async function Content({ params, searchParams }: Props) {
                       aria-current={view === key ? "page" : undefined}
                       className="grow rounded px-1 py-1 text-center text-xs font-medium text-soft hover:text-ink aria-[current=page]:bg-card aria-[current=page]:text-curtain aria-[current=page]:shadow-sm"
                     >
-                      {label}
+                      {label} {formatCount(counts[key])}
                     </Link>
                   ))}
                 </nav>
+                {failure && (
+                  <Link
+                    className="text-xs text-curtain wrap-anywhere"
+                    href={href({
+                      ...filters,
+                      page: undefined,
+                      failure: undefined,
+                    })}
+                  >
+                    Failed · {failure} ×
+                  </Link>
+                )}
                 {tool && (
                   <Link
                     href={href({
@@ -366,10 +374,20 @@ async function Content({ params, searchParams }: Props) {
                   rows={visible.map((c) => ({
                     id: c.id,
                     href: href({ ...filters, session: c.id }),
-                    store:
-                      stores.find((s) => s.id === c.storeId)?.name ??
-                      "Unknown store",
-                    time: stamp.format(c.lastAt),
+                    reason: c.reason ? firstLine(c.reason).slice(0, 160) : null,
+                    group: group(c.lastAt),
+                    store: store
+                      ? ""
+                      : (stores.find((s) => s.id === c.storeId)?.name ??
+                        "Unknown store"),
+                    time:
+                      (group(c.lastAt) === "Earlier"
+                        ? `${c.lastAt.toLocaleDateString("en-GB", {
+                            timeZone,
+                            day: "numeric",
+                            month: "short",
+                          })} · `
+                        : "") + stamp.format(c.lastAt),
                     agent: c.agent,
                     runs: c.runs,
                     status: c.status,
@@ -421,6 +439,8 @@ async function Content({ params, searchParams }: Props) {
                   conversation={conversation}
                   store={source}
                   back={listUrl}
+                  timeZone={timeZone}
+                  days={days}
                   outside={!visible.some((c) => c.id === id)}
                 />
               ) : (
@@ -434,15 +454,17 @@ async function Content({ params, searchParams }: Props) {
           <div className="min-h-0 overflow-y-auto p-4">
             {stats && section[0] === "overview" && (
               <Numbers
+                days={days}
                 stats={stats}
-                open={(session) => href({ ...scope, session, days: "7" })}
-                link={(view) => href({ ...scope, view, days: "7" })}
+                open={(session) => href({ ...scope, session, days })}
+                link={(view) => href({ ...scope, view, days })}
               />
             )}
             {stats && section[0] === "tools" && (
               <Tools
+                days={days}
                 tools={stats.tools}
-                link={(tool) => href({ ...scope, tool, days: "7" })}
+                link={(tool) => href({ ...scope, tool, days })}
               />
             )}
             {section[0] === "investigator" && (
@@ -466,12 +488,14 @@ async function Content({ params, searchParams }: Props) {
     </div>
   );
 }
-const statsDays = 7;
+
 function Numbers({
+  days,
   stats,
   open,
   link,
 }: {
+  days: string;
   stats: TraceStats;
   open: (id: string) => string;
   link: (view: string) => string;
@@ -479,7 +503,9 @@ function Numbers({
   const cost = costPerResolved(stats);
   return (
     <section className="grid gap-4">
-      <h2 className="text-lg font-semibold">Last 7 days</h2>
+      <h2 className="text-lg font-semibold">
+        {days === "1" ? "Last 24 hours" : `Last ${days} days`}
+      </h2>
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line xl:grid-cols-5">
         {(
           [
@@ -590,18 +616,23 @@ const toolNames: Record<string, string> = {
 };
 
 function Tools({
+  days,
   tools,
   link,
-}: Pick<TraceStats, "tools"> & { link: (tool: string) => string }) {
-  if (tools.length === 0) return <p>No tool calls in the last seven days.</p>;
+}: Pick<TraceStats, "tools"> & {
+  days: string;
+  link: (tool: string) => string;
+}) {
+  if (tools.length === 0) return <p>No tool calls in this time range.</p>;
   return (
     <section aria-labelledby="tools">
       <h2 id="tools" className="font-display text-xl font-semibold">
         Tools
       </h2>
       <p className="mt-1 max-w-prose text-sm text-soft">
-        In the last {statsDays} days. “Refused” is a rule doing its job, like no
-        seats left. “Failed” is a fault to look into.
+        {days === "1" ? "Last 24 hours" : `Last ${days} days`}. “Refused” is a
+        rule doing its job, like no seats left. “Failed” is a fault to look
+        into.
       </p>
       <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-card">
         <ToolGrid

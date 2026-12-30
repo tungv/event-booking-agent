@@ -32,6 +32,10 @@ const examples = [
     "Which tools failed in the past week, and did the assistant recover?",
   ],
   [
+    "Verify bookings",
+    "Inspect the three most recent failed bookSeats calls this week. Which writes committed, what are their current statuses, and which outcomes remain unknown?",
+  ],
+  [
     "Explain drop-off",
     "Where did abandoned conversations stop in the last 30 days?",
   ],
@@ -117,7 +121,7 @@ export function Investigator({
       {demoMode && (
         <p className="text-sm text-soft">
           {demoMode === "live"
-            ? "Live AI · Your question and trace metadata go to AI Gateway."
+            ? "Live AI · AI Gateway receives your question, trace metadata and booking statuses."
             : "Scripted preview · No model requests."}
         </p>
       )}
@@ -166,8 +170,8 @@ export function Investigator({
           </PrimaryButton>
         </div>
         <p className="text-sm text-soft">
-          Uses trace metadata from the last 7 or 30 days. Keep personal details
-          out of your question.
+          Uses traces from the last 7 or 30 days and current booking statuses.
+          Keep personal details out of your question.
         </p>
       </form>
       <div aria-live="polite">
@@ -276,6 +280,11 @@ export function Investigator({
                 >
                   Trace #{e.number} · {agentLabel[e.agent]} ↗
                 </Link>
+                {e.bookingChecks?.length ? (
+                  <p className="mt-1 whitespace-pre-line font-medium">
+                    {e.bookingChecks.join("\n")}
+                  </p>
+                ) : null}
                 <p className="mt-1 break-words text-soft">
                   {e.events.join(" · ")}
                 </p>

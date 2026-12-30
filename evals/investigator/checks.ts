@@ -43,6 +43,24 @@ export function checkReport(
       : !valid.some((e) => c.pattern.test(e.events.join(" ")))
   )
     errors.push("Missing or inappropriate evidence");
+  if (
+    c.id === "outcome" &&
+    (!valid.some((e) =>
+      e.bookingChecks?.some((check) =>
+        check.includes(
+          "bookSeats failed · Booking creation verified. Current status · confirmed",
+        ),
+      ),
+    ) ||
+      !valid.some(
+        (e) =>
+          e.events.join(" ").includes("listMyBookings ok") &&
+          e.bookingChecks?.some((check) =>
+            check.includes("Booking outcome unknown"),
+          ),
+      ))
+  )
+    errors.push("Missing committed or uncertain booking evidence");
   if (c.draft && !/given[\s\S]*when[\s\S]*then/i.test(report.scenario ?? ""))
     errors.push("Missing regression draft");
   // A timeout leaves the write outcome unknown. Conservatively flag retry

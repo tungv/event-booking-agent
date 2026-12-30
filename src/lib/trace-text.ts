@@ -14,6 +14,15 @@ const data = (value: unknown): Data =>
   typeof value === "object" && value !== null ? (value as Data) : {};
 const string = (value: unknown) => (typeof value === "string" ? value : "");
 
+/** Only a receipt committed with this exact tool execution proves a write. */
+export function bookingOutcome(step: Step) {
+  if (step.kind !== "tool" || step.tool !== "bookSeats") return "";
+  const statuses = step.bookingStatuses;
+  if (!statuses?.length)
+    return "Booking outcome unknown. Check before retrying.";
+  return `Booking creation verified. Current status · ${statuses.join(", ")}.`;
+}
+
 export const agentLabel: Record<AgentName, string> = {
   support: "Customer assistant",
   event: "Event assistant",

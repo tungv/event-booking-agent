@@ -36,7 +36,7 @@ type End = Partial<
     | "costUsd"
   >
 >;
-type Step = { end: (result: End) => void; ended: Promise<void> };
+type Step = { id: string; end: (result: End) => void; ended: Promise<void> };
 
 export type AgentTrace = ReturnType<typeof startTrace>;
 
@@ -108,12 +108,14 @@ export function startTrace({
     const place = position++;
     const { promise, resolve } = Promise.withResolvers<void>();
     const step: Step = {
+      id: crypto.randomUUID(),
       ended: promise,
       end(result) {
         if (!steps.delete(step) || closed) return;
         const durationMs = Math.max(0, Date.now() - at.getTime());
         save(() =>
           addStep(tenant, runId, {
+            id: step.id,
             kind,
             position: place,
             startedAt: at,
@@ -257,6 +259,9 @@ export function startTrace({
 
   return {
     telemetry,
+    toolStepId(toolCallId: string) {
+      return tools.get(toolCallId)?.id;
+    },
 
     /** An exception that a tool turned into a normal answer for the model. */
     caught(toolCallId: string, error: unknown) {

@@ -37,7 +37,7 @@ export function addIncident(
         createdAt: new Date(opened),
       });
       const call = idFor(conversationId, "bookSeats");
-      const seats = 1 + (index % 3);
+      const seats = affected && index === 0 ? 2 : 1 + (index % 3);
       const input = { seats };
       let clock = opened;
       function turn(
@@ -136,6 +136,7 @@ export function addIncident(
       ]);
       if (slot === 6) continue;
       const booking = {
+        id: idFor(conversationId, "execution"),
         kind: "tool" as const,
         tool: "bookSeats",
         toolCallId: call,

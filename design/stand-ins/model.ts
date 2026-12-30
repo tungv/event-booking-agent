@@ -280,7 +280,11 @@ export const investigatorModel = follow(({ results, wants }) => {
     };
   const numbers = scan.candidates.slice(0, 3).map((c) => c.number);
   if (!results.has("inspect")) return { tool: "inspect", input: { numbers } };
-  const inspected = results.get("inspect") as { events: string[] }[];
+  const inspected = results.get("inspect") as {
+    events: string[];
+    bookingChecks: string[];
+    number: number;
+  }[];
   const failures = inspected.filter((trace) =>
     trace.events.some((event) => event.includes("bookSeats failed")),
   );
@@ -297,11 +301,16 @@ export const investigatorModel = follow(({ results, wants }) => {
     comparison && comparison.previous.faultPercent !== null
       ? `Faults affected ${comparison.current.faultPercent}% of conversations this week and ${comparison.previous.faultPercent}% the previous week. `
       : "";
-  const observation = failures.length
-    ? `Of ${inspected.length} traces inspected, ${failures.length} had a failed booking call. The assistant still answered in ${recovered} of those cases.`
-    : wants(/abandon/)
-      ? "Check the last recorded action in each trace. The reason for leaving is unknown."
-      : "The most recent matching traces are shown below.";
+  const observation =
+    wants(/which writes committed/) && failures.length
+      ? failures
+          .map((t) => `#${t.number} · ${t.bookingChecks.join(" ")}`)
+          .join(" ")
+      : failures.length
+        ? `Of ${inspected.length} traces inspected, ${failures.length} had a failed booking call. The assistant still answered in ${recovered} of those cases.`
+        : wants(/abandon/)
+          ? "Check the last recorded action in each trace. The reason for leaving is unknown."
+          : "The most recent matching traces are shown below.";
   const { conversations, withProblems, abandoned } = scan;
   return {
     tool: "finish",

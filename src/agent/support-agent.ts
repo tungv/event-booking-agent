@@ -455,11 +455,15 @@ Write short, plain sentences without Markdown. The app shows events and bookings
           attempt(call, async () => {
             const sessionIds = [sessionId, ...moreSessionIds];
             await findSessions(sessionIds);
-            const made = await createBookings(tenant, accountId, {
-              sessionIds,
-              seats,
-              note,
-            });
+            const made = await createBookings(
+              { ...tenant, bookingStep: trace?.toolStepId(call.toolCallId) },
+              accountId,
+              {
+                sessionIds,
+                seats,
+                note,
+              },
+            );
             const ids = new Set(made.map(({ id }) => id));
             return {
               bookings: await describeBookings(async () =>

@@ -246,6 +246,13 @@
       "when": 1798609777573,
       "tag": "0034_operator_invitations",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798612726751,
+      "tag": "0035_booking_outcomes",
+      "breakpoints": true
     }
   ]
 }

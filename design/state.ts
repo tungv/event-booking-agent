@@ -386,6 +386,7 @@ export function expand(
     series: [] as (typeof eventSeries.$inferInsert)[],
     sessions: [] as (typeof eventSessions.$inferInsert)[],
     bookings: [] as (typeof bookings.$inferInsert)[],
+    receipts: [] as { booking: string; step: string }[],
     activity: [] as (typeof bookingActivity.$inferInsert)[],
     apps: [] as (typeof shopifyApps.$inferInsert)[],
     connections: [] as (typeof shopifyConnections.$inferInsert)[],
@@ -869,6 +870,30 @@ export function expand(
         }
       }
     }
+    // A committed reservation whose confirmation timed out. Leave the
+    // answered timeout unlinked so the demo also exercises uncertainty.
+    if (
+      result.data.sampleTraces === "incident" &&
+      slug === "saigon-supper-club"
+    ) {
+      const conversation = rows.conversations.find(
+        (c) => c.id === idFor(storeId, "incident", 0),
+      );
+      const booking = rows.bookings.find(
+        (b) =>
+          b.storeId === storeId &&
+          b.accountId === conversation?.accountId &&
+          b.seats === 2 &&
+          b.status === "confirmed",
+      );
+      if (booking?.id && conversation?.id) {
+        booking.createdAt = new Date(now - 3600000 + 16000);
+        rows.receipts.push({
+          booking: booking.id,
+          step: idFor(conversation.id, "execution"),
+        });
+      }
+    }
     for (const members of charged.values()) {
       const made = payFor(members, now, invoiceUrl);
       rows.payments.push({ ...made.row, currency });
@@ -931,6 +956,11 @@ export async function apply<T extends PgQueryResultHKT>(
     for (const [table, values] of tables) {
       if (values.length === 0) continue;
       await tx.insert(table).values(values as never);
+    }
+    for (const receipt of rows.receipts) {
+      await tx.execute(
+        sql`insert into app.booking_receipts values (${receipt.booking}, ${receipt.step})`,
+      );
     }
   });
 }

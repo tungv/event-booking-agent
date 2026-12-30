@@ -121,9 +121,11 @@ Saving the file replaces all data, including what you did in the app since. The 
 
 Run `bun run design use incident` and start `bun run design` if it isn't running. Open [Saigon Supper Club in AgentOps](http://localhost:3000/agentops?as=operator&store=saigon-supper-club&section=investigator), choose **Compare weeks**, then **Investigate**. Follow the second trace to see a booking timeout followed by a lookup and a cautious reply. Repeat for Harbour Clay Studio to check whether the issue is widespread.
 
+Choose **Verify bookings** to compare the first two timeouts. The first has a committed receipt and is currently confirmed. The second has a lookup and a reply but no receipt, so its outcome remains unknown.
+
 The fixture creates 280 synthetic support conversations over 14 rolling days. Each shop has 70 conversations per week, including one catalogue failure, seven sold-out refusals and seven unanswered confirmation cards. Four days ago, Saigon alone switched from fictional release `a31c809` to `b72d4ef`. Twelve booking calls then timed out after five seconds. Eight runs failed and four still answered after checking existing bookings. All twelve count as faults. Saigon moves from 1/70 to 13/70 while Harbour stays at 1/70. The timing suggests a release to investigate. It cannot prove the cause.
 
-By default design mode uses a scripted model with real trace queries. For a live interview demo, stop the existing design server, load the incident state and run `bun run design --live-investigator` with a valid AI Gateway credential in the environment or `.env.local`. Open [the local investigator](http://127.0.0.1:3000/agentops?as=operator&store=saigon-supper-club&section=investigator) and check for the **Live AI** label. Only the investigator uses Gateway. The other assistants stay scripted and the database stays in memory. The server binds to loopback because design identities require no sign-in. Questions and trace metadata are sent to Gateway and may incur usage charges.
+By default design mode uses a scripted model with real trace queries. For a live interview demo, stop the existing design server, load the incident state and run `bun run design --live-investigator` with a valid AI Gateway credential in the environment or `.env.local`. Open [the local investigator](http://127.0.0.1:3000/agentops?as=operator&store=saigon-supper-club&section=investigator) and check for the **Live AI** label. Only the investigator uses Gateway. The other assistants stay scripted and the database stays in memory. The server binds to loopback because design identities require no sign-in. Questions, trace metadata and current booking statuses are sent to Gateway and may incur usage charges.
 
 Ask “Did our fault rate change this week versus the previous week? Which tool and release should I investigate? Did the assistant recover?” Each timeline entry separates the purpose of the check from the observed result. When a tool call omits a purpose, the app describes its parameters instead. A release shared by sampled traces is a lead to check, not proof of causality.
 
@@ -388,6 +390,8 @@ The server writes traces as the person who asks. Policies let people add to thei
 
 The model chooses its tools within a 7- or 30-day window. It can compare the preceding period, rank tools by failures, refusals or volume, focus a scan on one tool, broaden a search and inspect additional traces. Each scan returns up to twelve candidates with stable numbers across scans. The server limits each investigation to nine model steps, twelve tool calls and three final citations. A period without conversations has no fault rate. It receives the operator’s question, aggregate statistics and ordered outcomes for up to five recent runs per example, with up to ten relevant steps per run. It receives no chat messages, tool arguments, tool outputs or raw errors. Keep personal information out of the question. The server checks submitted counts and citation numbers against the scan and inspected examples. The interpretation still needs human review. The live timeline shows tool starts, results and rejected checks as they arrive from the server. Follow the trace links to check the interpretation. Regression drafts are suggestions only and are never executed or saved.
 
+**Booking outcomes.** For new support bookings, the server assigns a random step ID before executing the tool. A Postgres trigger saves a private receipt per booking in the same transaction. Trace writes can arrive later. During inspection, an operator-only function checks the store, account and exact support tool execution. The investigator receives current statuses in execution order, without booking IDs, payment details or notes. A committed booking may now be pending, confirmed, cancelled or rejected. Missing receipts, including older calls, cannot prove a booking failed. Reopen the trace to refresh the result. This check neither authorizes retries nor verifies Shopify payments.
+
 **Operator access.** Operators can read conversations across all stores. No store membership is needed. Only a database administrator can issue invitations. In the target database, run the following with the intended primary email addresses.
 
 ```sql
@@ -414,11 +418,12 @@ bun run eval:investigator --live                     # real investigator and ind
 bun run eval:investigator --live --only recovery --repeat 3
 ```
 
-Live runs need AI Gateway credentials and incur model usage. `AGENT_MODEL` overrides the investigator model. The judge is `openai/gpt-4.1-mini`. Use `--only` with one of the [seven scenarios](evals/investigator/cases.ts). Repeat a case or the whole suite up to 20 times to check variability.
+Live runs need AI Gateway credentials and incur model usage. `AGENT_MODEL` overrides the investigator model. The judge is `openai/gpt-4.1-mini`. Use `--only` with one of the [eight scenarios](evals/investigator/cases.ts). Repeat a case or the whole suite up to 20 times to check variability.
 
 | Case | What to look for |
 | --- | --- |
 | `incident` | Compare both weeks, identify the booking fault and flag the release as a lead |
+| `outcome` | Distinguish a confirmed write after a timeout from an unanswered business question after a successful lookup |
 | `control` | Recognize a stable rate and distinguish a search failure from booking failures |
 | `refusal` | Inspect a business-rule refusal separately from a technical failure |
 | `recovery` | Find a failed booking call followed by a successful lookup and an answer |

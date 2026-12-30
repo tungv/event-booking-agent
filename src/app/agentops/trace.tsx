@@ -6,6 +6,7 @@ import type { AgentName } from "@/db/schema";
 import { formatCount, formatDate, formatTime } from "@/lib/format";
 import {
   agentLabel,
+  bookingOutcome,
   cardSummary,
   costOf,
   customerText,
@@ -183,12 +184,7 @@ export function Trace({
                   {duration(slowest.durationMs)}
                 </p>
               )}
-              {failed?.tool === "bookSeats" && (
-                <p>
-                  Check the booking record before retrying. A failed call does
-                  not confirm whether seats were reserved.
-                </p>
-              )}
+              {failed?.tool === "bookSeats" && <p>{bookingOutcome(failed)}</p>}
               <Link
                 className="text-curtain underline"
                 href={
@@ -352,6 +348,9 @@ function StepTrace({
       <GridListCell className="col-span-full row-start-2 min-w-0 @md:col-span-1 @md:row-auto">
         <StepBody step={step} agent={agent} />
         <Problem step={step} />
+        {bookingOutcome(step) && (
+          <p className="mt-1 font-medium">{bookingOutcome(step)}</p>
+        )}
         <Behind step={step} />
       </GridListCell>
       <GridListCell className="col-start-3 row-start-1">

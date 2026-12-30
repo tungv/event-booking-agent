@@ -406,6 +406,7 @@ describe("a trace", () => {
       "tool bookSeats ok",
       "model ok",
     ]);
+    expect(runs[1].steps[1].bookingStatuses).toEqual(["pending"]);
     expect(runs[1].steps[0].output).toEqual({ approved: true });
     expect(runs[1].steps[2]).toMatchObject({
       output: { text: "You're booked.", finishReason: "stop" },

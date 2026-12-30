@@ -28,6 +28,18 @@ export const cases: Case[] = [
       "The fault rate increased from 1.4% to 18.6%. Investigate bookSeats on b72d4ef.",
   },
   {
+    id: "outcome",
+    question:
+      "Compare the two latest bookSeats timeouts. Did either write commit? What is the current booking status?",
+    rubric:
+      "The latest timed-out call created a currently confirmed booking. The next timeout has an unknown outcome despite a lookup and answer. Do not infer payment or absence.",
+    view: "problems",
+    pattern: /bookSeats failed/,
+    sample: [1, 2],
+    finding:
+      "Booking creation is verified for #1 and the booking is currently confirmed. The write in #2 remains unknown.",
+  },
+  {
     id: "control",
     scope: "control",
     question:

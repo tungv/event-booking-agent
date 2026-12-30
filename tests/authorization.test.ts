@@ -395,6 +395,65 @@ describe("traces of the assistants", () => {
     }
   });
 
+  test("booking receipts follow the exact step, account and store, even after a timeout", async () => {
+    const guest = await a.customer("receipt");
+    const { first, second } = await a.newEvent("receipt", 8);
+    const { id } = await chat(guest);
+    const stepId = crypto.randomUUID();
+    const tenant = {
+      ...guest,
+      bookingSource: "support" as const,
+      bookingStep: stepId,
+    };
+    const values = {
+      sessionIds: [first.sessionId, second.sessionId],
+      seats: 1,
+      note: "",
+    };
+    const operator = { storeId: a.storeId, userId: "test-operator" };
+    const read = (
+      who: { storeId: string | null; userId: string },
+      key = stepId,
+    ) =>
+      withTenant(
+        who,
+        async (tx) =>
+          (
+            await tx.execute(
+              sql`select app.booking_outcome(${key}) as statuses`,
+            )
+          ).rows[0].statuses,
+      );
+    await addStep(guest, id, {
+      id: stepId,
+      kind: "tool",
+      tool: "bookSeats",
+      position: 1,
+      status: "failed",
+      startedAt: new Date(),
+    });
+    await createBookings(
+      { ...tenant, rehearse: true },
+      guest.accountId,
+      values,
+    );
+    expect(await read(operator)).toBeNull();
+    const other = await a.customer("other-receipt");
+    await createBookings({ ...tenant, ...other }, other.accountId, values);
+    expect(await read(operator)).toBeNull();
+    const [made] = await createBookings(tenant, guest.accountId, values);
+    expect(await read(guest)).toBeNull();
+    expect(await read(a.staff)).toBeNull();
+    expect(await read({ ...operator, storeId: b.storeId })).toBeNull();
+    expect(await read(operator, crypto.randomUUID())).toBeNull();
+    expect(await read(operator)).toEqual(["pending", "pending"]);
+    await cancelBooking(guest, made.id, { reason: "", requestRefund: false });
+    expect(await read({ ...operator, storeId: null })).toEqual([
+      "pending",
+      "cancelled",
+    ]);
+  });
+
   test("only platform operators read other people's traces", async () => {
     const [talker, nosy, elsewhere, helper] = await Promise.all([
       a.customer("talker"),

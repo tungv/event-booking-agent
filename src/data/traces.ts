@@ -16,10 +16,7 @@ type StoreTenant = Tenant & { storeId: string };
 // ---------------------------------------------------------------------------
 // Writing, as the person the assistant is working for
 
-export type NewStep = Omit<
-  typeof agentSteps.$inferInsert,
-  "id" | "storeId" | "runId"
->;
+export type NewStep = Omit<typeof agentSteps.$inferInsert, "storeId" | "runId">;
 
 export async function startRun(
   tenant: StoreTenant,
@@ -309,6 +306,10 @@ export async function getConversation(tenant: Tenant, id: string) {
     const steps = await tx
       .select({
         id: agentSteps.id,
+        bookingStatuses: sql<
+          string[] | null
+        >`case when ${agentSteps.kind} = 'tool' and ${agentSteps.tool} = 'bookSeats'
+          then app.booking_outcome(${agentSteps.id}) end`,
         runId: agentSteps.runId,
         kind: agentSteps.kind,
         status: agentSteps.status,

@@ -11,6 +11,7 @@ import type { Tenant } from "@/db/client";
 import { DomainError } from "@/db/errors";
 import type { AgentName } from "@/db/schema";
 import { formatCount } from "@/lib/format";
+import { bookingOutcome } from "@/lib/trace-text";
 import { createGuard } from "./guard";
 
 type Evidence = {
@@ -20,6 +21,7 @@ type Evidence = {
   outcome: string;
   events: string[];
   bookingFailureMs?: number;
+  bookingChecks?: string[];
 };
 type Counts = {
   conversations: number;
@@ -56,7 +58,7 @@ const instructions = `Investigate the operator's question using only trace metad
 Choose your own investigation path. For each tool supply a short public purpose: the question this check resolves, grounded in prior observations when available. Do not include private deliberation, unverified claims, or an answer before the tool runs. Use 7 days by default or 30 for a month. Keep the same window throughout.
 For changes or trends, comparePeriods before asserting a change. Use toolPerformance to locate failures or refusals and target a scan by exact tool name. For drop-off or a specific incident you can scan directly. Scan problems for technical faults, abandoned for drop-off, all for successes or refusals. Broaden an empty search or inspect additional candidates if needed. Never claim an increase without a baseline.
 Inspect representative traces before submitting. Batch up to three examples in one inspection and finish promptly when the question is answered. Release and duration are only known for inspected examples. Attribute those details explicitly to the sample, never to every fault in a scan. Write trace references only as #N and include each in citations. Cite at most three examples. A refused action is a business rule, not a fault. A failed step can be followed by an answer. An unconfirmed card means no reply in 30 minutes. Never infer a person's motives.
-Call finish with a concise observation supported by inspected examples and one next check. Distinguish the sample from the full window. Do not extrapolate or claim a root cause you cannot see. Limit the finding to two sentences about observed outcomes. Never attribute a failure to a provider, speculate about latency, or repeat totals. Only the last five runs and ten relevant steps per run are visible. The UI shows totals and evidence links. Use plain text, no URLs. If asked for a regression test, include a synthetic Given / When / Then draft tied to the observed behavior. A failed bookSeats call leaves the reservation outcome unknown. Check listMyBookings before advising on the outcome. Never recommend automatically retrying or reusing approval. For booking failure drafts the server supplies the recovery contract from the cited evidence. Otherwise leave scenario empty. If a tool rejects your submission, correct it.`;
+Call finish with a concise observation supported by inspected examples and one next check. Distinguish the sample from the full window. Do not extrapolate or claim a root cause you cannot see. Limit the finding to two sentences about observed outcomes. Never attribute a failure to a provider, speculate about latency, or repeat totals. Only the last five runs and ten relevant steps per run are visible. The UI shows totals and evidence links. Use plain text, no URLs. If asked for a regression test, include a synthetic Given / When / Then draft tied to the observed behavior. Inspection checks the database for each bookSeats execution. A verified creation proves the write committed even if the tool failed. Report current status separately. Pending is not confirmed. Never infer payment. An unknown outcome proves neither success nor absence. For unknown outcomes recommend a booking lookup before any new attempt. Never recommend automatically retrying or reusing approval. For booking failure drafts the server supplies the recovery contract from the cited evidence. Otherwise leave scenario empty. If a tool rejects your submission, correct it.`;
 
 const purposeSchema = z
   .string()
@@ -308,7 +310,7 @@ export async function investigate(
       }),
       inspect: tool({
         description:
-          "Read ordered outcomes, release identifiers and failed step durations for selected candidates. Shared releases alone do not establish causality.",
+          "Read verified booking outcomes, ordered actions, release identifiers and failed step durations for selected candidates. Shared releases alone do not establish causality.",
         inputSchema: z.object({
           purpose: purposeSchema,
           numbers: z.array(z.number().int().positive()).min(1).max(3),
@@ -341,6 +343,7 @@ export async function investigate(
                 )
                   return reject("Outcome changed. Choose another candidate.");
                 let bookingFailureMs: number | undefined;
+                const bookingChecks: string[] = [];
                 const events = recent.slice(-5).map((r) => {
                   const steps = r.steps
                     .filter(
@@ -350,6 +353,11 @@ export async function investigate(
                     )
                     .slice(-10);
                   for (const step of steps) {
+                    const outcome = bookingOutcome(step);
+                    if (outcome)
+                      bookingChecks.push(
+                        `bookSeats ${step.status} · ${outcome}`,
+                      );
                     if (
                       step.kind === "tool" &&
                       step.tool === "bookSeats" &&
@@ -374,6 +382,7 @@ export async function investigate(
                   agent: trace.agent,
                   outcome: last.status,
                   bookingFailureMs,
+                  bookingChecks,
                   events,
                 });
               }
@@ -387,11 +396,14 @@ export async function investigate(
                 "inspect · " +
                   evidence.map((e) => `#${e.number} ${e.outcome}`).join(", "),
               );
-              return evidence.map(({ number, agent, events }) => ({
-                number,
-                agent,
-                events,
-              }));
+              return evidence.map(
+                ({ number, agent, events, bookingChecks }) => ({
+                  bookingChecks,
+                  number,
+                  agent,
+                  events,
+                }),
+              );
             },
           ),
       }),

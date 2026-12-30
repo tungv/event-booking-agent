@@ -13,6 +13,7 @@ export type Tenant = {
   /** Undo it all at the end. It still fails if doing it for real would. */
   rehearse?: boolean;
   /** Attribution only. The assistant has the customer’s permissions. */
+  bookingStep?: string;
   bookingSource?: "support" | "mcp";
 };
 
@@ -94,6 +95,7 @@ async function inRole<T>(
     return await connect().transaction(async (tx) => {
       await tx.execute(sql`
         select set_config('role', ${role}, true),
+               set_config('app.booking_step', ${tenant.bookingStep ?? ""}, true),
                set_config('app.booking_source', ${tenant.bookingSource ?? ""}, true),
                set_config('app.user_id', ${tenant.userId ?? ""}, true),
                set_config('app.store_id', ${tenant.storeId ?? ""}, true)`);

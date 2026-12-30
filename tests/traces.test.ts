@@ -876,6 +876,12 @@ test("the list and the numbers point at what went wrong", async () => {
     ["This one breaks", 1],
     ["All good here", 0],
   ]);
+  expect(await listConversations(boss, { limit: 1, offset: 1 })).toEqual(
+    all.slice(1),
+  );
+  expect(
+    await listConversations(boss, { view: "problems", offset: 1 }),
+  ).toEqual([]);
   const problems = await listConversations(boss, { view: "problems" });
   expect(problems.map((c) => c.opening)).toEqual(["This one breaks"]);
   // The wildcard is a character to look for, not a pattern.

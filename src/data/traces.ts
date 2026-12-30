@@ -151,6 +151,7 @@ export async function listConversations(
     view = "all",
     days = 30,
     limit = 100,
+    offset = 0,
     search = "",
     end,
     toolName,
@@ -160,6 +161,7 @@ export async function listConversations(
     view?: ConversationView;
     days?: number;
     limit?: number;
+    offset?: number;
     search?: string;
     end?: Date;
     toolName?: string;
@@ -212,8 +214,12 @@ export async function listConversations(
             : undefined,
         ),
       )
-      .orderBy(desc(sql`max(${agentRuns.startedAt})`))
-      .limit(limit),
+      .orderBy(
+        desc(sql`max(${agentRuns.startedAt})`),
+        desc(agentConversations.id),
+      )
+      .limit(limit)
+      .offset(offset),
   );
 }
 

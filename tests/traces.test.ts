@@ -515,7 +515,40 @@ describe("a trace", () => {
     expect(problems).toBe(1);
   });
 
-  test("says when the model ran out of tokens or steps", async () => {
+  for (const [agent, ask, tool] of [
+    ["support", request, "listMyBookings"],
+    ["event", plan, "lookUpStore"],
+  ] as const) {
+    test(`${agent} reserves the eighth step for a reply`, async () => {
+      const opening = `Long ${agent} request`;
+      const say =
+        "I checked the store. Shall I continue with the remaining dates?";
+      const script = model(
+        ...Array.from({ length: 7 }, () => ({ tool, input: {} })),
+        { say },
+      );
+      const messages = await ask(crypto.randomUUID(), [says(opening)], script);
+      const calls = script.doStreamCalls;
+      expect(calls).toHaveLength(8);
+      expect(calls[6].toolChoice).toEqual({ type: "auto" });
+      expect(calls[7].toolChoice).toEqual({ type: "none" });
+      expect(calls[7].tools ?? []).toHaveLength(0);
+      expect(calls[7].prompt[0]).toEqual(calls[0].prompt[0]);
+      expect(calls[7].prompt.at(-1)).toMatchObject({
+        role: "user",
+        content: [
+          { type: "text", text: expect.stringContaining("offer to continue") },
+        ],
+      });
+      expect(JSON.stringify(messages)).not.toContain("Tool use is finished");
+      expect(messages.at(-1)?.parts).toContainEqual(
+        expect.objectContaining({ type: "text", text: say }),
+      );
+      expect((await read(opening)).runs[0].status).toBe("answered");
+    }, 20_000);
+  }
+
+  test("says when the model ran out of tokens", async () => {
     await request(
       "tokens",
       [says("Tell me everything")],
@@ -524,15 +557,20 @@ describe("a trace", () => {
     expect((await read("Tell me everything")).runs[0].status).toBe(
       "token_limit",
     );
+  });
+
+  test("a model that ignores the final tool choice cannot run another tool", async () => {
     const again = { tool: "listMyBookings", input: {} };
     await request(
       "steps",
       [says("Going round in circles")],
       model(...Array.from({ length: 8 }, () => again)),
     );
-    expect((await read("Going round in circles")).runs[0].status).toBe(
-      "step_limit",
-    );
+    const [run] = (await read("Going round in circles")).runs;
+    expect(run.status).toBe("failed");
+    expect(
+      run.steps.filter((step) => step.kind === "tool" && step.status === "ok"),
+    ).toHaveLength(7);
   }, 20_000);
 
   test("says when the customer left, with or without an abort", async () => {

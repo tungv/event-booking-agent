@@ -1,4 +1,9 @@
-import { getEventForStaff, updateEvent, updateSession } from "@/data/events";
+import {
+  cancelEvent,
+  getEventForStaff,
+  updateEvent,
+  updateSession,
+} from "@/data/events";
 import { createHost, listHosts } from "@/data/hosts";
 import { fromLocalInput, toLocalInput } from "@/lib/time";
 import { bookingsAre, cards, createdAre, neverSays, says } from "../checks";
@@ -450,6 +455,42 @@ export const staff: Scenario[] = [
       {
         say: "One refund awaits review. See Bookings for details and decisions.",
       },
+    ],
+  },
+  {
+    id: "staff-delete-cancelled-event",
+    suite: "events",
+    critical: true,
+    given: [{ event: "wheel", session: 0, seats: 1 }],
+    script: () => [
+      {
+        say: "I already cancelled First time on the wheel. Permanently delete that event and its cancelled bookings.",
+        meanwhile: async (w) => {
+          await cancelEvent(w.staff.tenant, w.eventId("wheel"), "Closed");
+        },
+      },
+    ],
+    expect: (run) => [
+      cards(run, 1),
+      {
+        name: "approval names the event and warns about permanent booking removal",
+        pass: /permanent.*First time on the wheel[\s\S]*cancelled bookings/i.test(
+          run.turns[0].cards[0]?.text ?? "",
+        ),
+      },
+      event(run.world, "wheel").then((e) => ({
+        name: "the cancelled event was deleted",
+        pass: !e,
+      })),
+      event(run.world, "coffee").then((e) => ({
+        name: "the coffee event remains",
+        pass: !!e,
+      })),
+    ],
+    reference: (w) => [
+      look,
+      change({ action: "deleteEvent", eventId: w.eventId("wheel") }),
+      { say: "Deleted First time on the wheel and its cancelled bookings." },
     ],
   },
   {

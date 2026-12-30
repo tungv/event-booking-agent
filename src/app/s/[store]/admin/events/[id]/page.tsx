@@ -156,8 +156,8 @@ async function EditEvent({ params, searchParams }: Props) {
               </h2>
               <p className="mt-1 text-soft">
                 Cancelling closes every open booking and queues refunds for the
-                paid ones. An event can only be deleted if nobody ever booked
-                it.
+                paid ones. You can delete the event only if all bookings are
+                cancelled and none has a payment or Shopify checkout.
               </p>
               <div className="mt-4 flex flex-wrap gap-2">
                 {!cancelled && (
@@ -182,7 +182,7 @@ async function EditEvent({ params, searchParams }: Props) {
                   action={deleteEventAction.bind(null, slug, event.id)}
                   trigger="Delete event"
                   title={`Delete ${event.title}?`}
-                  description="Its sessions and images are deleted as well. This can’t be undone."
+                  description="This permanently deletes the event, its sessions, images and cancelled bookings. This can’t be undone."
                   confirm="Delete the event"
                   dismiss="Keep the event"
                 />

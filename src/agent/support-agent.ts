@@ -1,13 +1,13 @@
 import "server-only";
 import {
   type InferAgentUIMessage,
-  isStepCount,
   type LanguageModel,
   type ModelMessage,
   ToolLoopAgent,
   tool,
 } from "ai";
 import { z } from "zod";
+import { chatSteps } from "@/agent/chat-steps";
 import { searchPublishedEvents } from "@/agent/event-search";
 import { createGuard, declined } from "@/agent/guard";
 import { cached, withContext } from "@/agent/history";
@@ -322,7 +322,7 @@ Write short, plain sentences without Markdown. The app shows events and bookings
 
   return new ToolLoopAgent({
     model,
-    stopWhen: isStepCount(8),
+    ...chatSteps,
     maxOutputTokens: 1200,
     providerOptions: cached(context.chatId),
     prepareCall: async ({ prompt, messages, ...call }) => ({

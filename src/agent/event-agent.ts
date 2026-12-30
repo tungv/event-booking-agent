@@ -1,12 +1,12 @@
 import "server-only";
 import {
   type InferAgentUIMessage,
-  isStepCount,
   type LanguageModel,
   ToolLoopAgent,
   tool,
 } from "ai";
 import { z } from "zod";
+import { chatSteps } from "@/agent/chat-steps";
 import { createGuard, declined } from "@/agent/guard";
 import { cached, withContext } from "@/agent/history";
 import { eventModel } from "@/agent/model";
@@ -517,7 +517,7 @@ Write short, plain sentences without Markdown.`;
 
   return new ToolLoopAgent({
     model,
-    stopWhen: isStepCount(8),
+    ...chatSteps,
     maxOutputTokens: 4000,
     providerOptions: cached(chatId),
     prepareCall: async ({ prompt, messages, tools, ...call }) => ({

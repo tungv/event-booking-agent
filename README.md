@@ -350,6 +350,7 @@ A chat is still there after a reload, on another device, or a week later. Histor
 **The server keeps it**, in `agent_messages` ([src/data/chats.ts](src/data/chats.ts)). The browser only sends what's new: a message, or an answer to a card. The server puts that into its own copy ([src/agent/chat.ts](src/agent/chat.ts)), so nobody can make up what was said before.
 
 - **A card is answered once**, also when it's open in two windows. The second one hears that the chat has changed, and can load the latest.
+- **Each reply gets up to eight model calls.** The customer and staff assistants reserve the eighth for a reply with tools disabled. If work remains, they explain what they checked and offer to continue when asked.
 - **An answer is saved after every step.** When someone leaves in the middle, the assistant stops, and they can ask again when they come back. What they had just confirmed is still done, and its answer is there later.
 - **A yes without a result** is left behind when the server is killed at the wrong moment. Nobody knows then whether it was done, so the chat says that and the model is told to look it up. It's never done a second time.
 - **Links to pay** are left out once they're 30 minutes old.

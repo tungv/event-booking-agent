@@ -388,7 +388,19 @@ The server writes traces as the person who asks. Policies let people add to thei
 
 The model chooses its tools within a 7- or 30-day window. It can compare the preceding period, rank tools by failures, refusals or volume, focus a scan on one tool, broaden a search and inspect additional traces. Each scan returns up to twelve candidates with stable numbers across scans. The server limits each investigation to nine model steps, twelve tool calls and three final citations. A period without conversations has no fault rate. It receives the operator’s question, aggregate statistics and ordered outcomes for up to five recent runs per example, with up to ten relevant steps per run. It receives no chat messages, tool arguments, tool outputs or raw errors. Keep personal information out of the question. The server checks submitted counts and citation numbers against the scan and inspected examples. The interpretation still needs human review. The live timeline shows tool starts, results and rejected checks as they arrive from the server. Follow the trace links to check the interpretation. Regression drafts are suggestions only and are never executed or saved.
 
-**Operator access.** After migrations, a database administrator grants access using `INSERT INTO app.platform_operators (user_id) VALUES ('<Clerk user ID>')` and revokes it using `DELETE FROM app.platform_operators WHERE user_id = '<Clerk user ID>'`. No store membership is needed. The application cannot edit this table. In design mode open `/agentops?as=operator`. Server logs record list and detail requests by operator and scope, without chat text or search terms.
+**Operator access.** Operators can read conversations across all stores. No store membership is needed. Only a database administrator can issue invitations. In the target database, run the following with the intended primary email addresses.
+
+```sql
+INSERT INTO app.operator_invitations (email)
+VALUES (lower('alex@example.com')), (lower('sam@example.com'))
+ON CONFLICT (email) DO UPDATE SET expires_at = DEFAULT;
+```
+
+Share the [AgentOps link](https://doorlist.tungv.com/agentops) privately. No email is sent automatically. An invitation lasts seven days. Running the statement again renews it. On the first AgentOps visit with a matching verified Clerk primary email, Doorlist consumes the invitation and grants access to the signed-in account. Email matching ignores case. Changing the email later does not transfer access. Existing operators skip the invitation check, so avoid inviting them again.
+
+Cancel a pending invitation with `DELETE FROM app.operator_invitations WHERE email = lower('alex@example.com')`. After a claim, revoke access with `DELETE FROM app.platform_operators WHERE user_id = '<account ID>'`. Cancel any outstanding invitations for that account too. To grant directly, use `INSERT INTO app.platform_operators (user_id) VALUES ('<account ID>')`. The account ID is the Clerk user ID or its mapped value in `CLERK_ACCOUNT_MAP`.
+
+In design mode open `/agentops?as=invitee` to claim a sample invitation or `/agentops?as=operator` for an existing operator. Server logs record list and detail requests by operator and scope, without chat text or search terms.
 
 **For coding agents:** Set `AGENTOPS_USER_ID` to a registered operator ID in the trusted local environment. The local server uses database credentials and assumes that identity, so never expose it to untrusted clients. [.mcp.json](.mcp.json) starts [scripts/trace-mcp.ts](scripts/trace-mcp.ts), an MCP server that can only read. It uses the database in `.env.local`, which has the production traces too. Ask something like "find out why bookings fail at saigon-supper-club, and reproduce it as an eval". Customers wrote part of what it returns, so it marks everything as data. Read what an agent wants to do next all the same.
 

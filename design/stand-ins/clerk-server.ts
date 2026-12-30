@@ -29,7 +29,10 @@ export async function currentUser() {
     id: person.id,
     fullName: person.name,
     username: null,
-    primaryEmailAddress: { emailAddress: person.email },
+    primaryEmailAddress: {
+      emailAddress: person.email,
+      verification: { status: "verified" },
+    },
   };
 }
 

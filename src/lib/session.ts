@@ -4,6 +4,7 @@ import { auth, currentUser } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { findMembership, joinStore } from "@/data/accounts";
+import { claimOperatorInvitation } from "@/data/operator-invitations";
 import { getStoreBySlug } from "@/data/stores";
 import { isOperator } from "@/data/traces";
 import { DomainError } from "@/db/errors";
@@ -47,7 +48,10 @@ export async function requireStaff(slug: string) {
 
 export const requireOperator = cache(async () => {
   const tenant = { userId: await requireUser("/agentops"), storeId: null };
-  if (!(await isOperator(tenant))) notFound();
+  if (!(await isOperator(tenant))) {
+    await claimOperatorInvitation(tenant.userId, await currentUser());
+    if (!(await isOperator(tenant))) notFound();
+  }
   return tenant;
 });
 

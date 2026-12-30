@@ -22,6 +22,7 @@
 ### Architecture and UX
 
 - [Database diagram](highlights/database.md) — Trace a tool execution to a booking within one store.
+- [Row-level security](highlights/row-level-security.md) — See why knowing another customer’s booking ID cannot authorize a cancellation.
 - [Shopify integration](highlights/shopify.md) — Follow seat holds, payments and late checkout events.
 - [React and Next.js structure](highlights/react-next.md) — See how cached events and live availability share a page.
 - [Grid list UX](highlights/grid-list.md) — Try keyboard navigation, pagination and error recovery.

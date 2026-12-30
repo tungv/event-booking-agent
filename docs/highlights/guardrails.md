@@ -18,7 +18,7 @@ When a report cites both, the unresolved case takes priority. The [server choose
 ## Where the safeguards run
 
 - **Before approval**, [askFirst](../../src/agent/guard.ts#L87) uses a rehearsal of the proposed change to build the card. If the price changes before approval, the old summary no longer matches. The [price-change test](../../tests/chats.test.ts#L441) shows why a fresh card is required.
-- **During the write**, Postgres checks tenant access and booking rules. A [receipt](booking-outcomes.md) commits in the same transaction as the booking. A rollback leaves neither behind.
+- **During the write**, Postgres enforces [row-level security](row-level-security.md) and booking rules. A [receipt](booking-outcomes.md) commits in the same transaction as the booking. A rollback leaves neither behind.
 - **During investigation**, the [route](../../src/app/agentops/investigate/route.ts) checks operator access and scope. The model gets the operator’s question and selected metadata. Customer messages, raw tool payloads and internal errors stay out of its evidence.
 - **Before publication**, [finish](../../src/agent/investigator.ts#L435) checks counts and citations. The model can correct a rejected report within its budget. Without an accepted report or a verified empty result, the investigation fails.
 

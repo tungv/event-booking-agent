@@ -4,9 +4,12 @@ import { SiteHeader } from "./site-header";
 
 export function LegalLinks() {
   return (
-    <footer className="mx-auto flex max-w-5xl justify-center gap-6 border-t border-line px-4 py-6 text-sm">
+    <footer className="mx-auto flex max-w-5xl flex-wrap justify-center gap-6 border-t border-line px-4 py-6 text-sm">
       <Link className={linkStyles} href="/privacy">
         Privacy policy
+      </Link>
+      <Link className={linkStyles} href="/agentops/privacy">
+        AgentOps privacy
       </Link>
       <Link className={linkStyles} href="/terms">
         Terms of service

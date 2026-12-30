@@ -1,6 +1,7 @@
 import {
   Activity01Icon,
   AiMagicIcon,
+  BookOpen01Icon,
   ChartBarLineIcon,
   DashboardSquare01Icon,
   MessageMultiple01Icon,
@@ -340,6 +341,17 @@ function Navigation({
           )}
         </Link>
       ))}
+      <Link
+        href="/agentops/docs"
+        className="flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-stage-soft hover:bg-stage-raised lg:py-2 lg:text-sm"
+      >
+        <HugeiconsIcon
+          icon={BookOpen01Icon}
+          size={17}
+          className="hidden sm:block"
+        />
+        Manual
+      </Link>
     </nav>
   );
 }

@@ -59,6 +59,7 @@ type Context = {
   onRefused?: (toolCallId: string, reason: string) => void;
   /** Called after saving an event or host, to refresh what's cached. */
   onCreated?: () => void;
+  removeImages?: (urls: string[]) => void;
 };
 
 const minute = 60_000;
@@ -269,20 +270,29 @@ function calendar(from: Date, timeZone: string, weeks: number): string {
  * Helps staff write a new event, and tells them how their events are doing. One
  * agent per request, closed over the person who asks: it saves events as them,
  * with the rules of the "New event" form, and row-level security refuses it to
- * anyone who isn't staff. It can't change or delete what's already there.
+ * anyone who isn't staff. Changes require approval.
  *
  * Reports only have totals. Who booked what stays out of the prompts, and out of
  * the traces, where only the name of the person who asks is taken out.
  */
 export function createEventAgent(
-  { store, tenant, staffName, chatId, sent, onCreated, onRefused }: Context,
+  {
+    store,
+    tenant,
+    staffName,
+    chatId,
+    sent,
+    onCreated,
+    onRefused,
+    removeImages,
+  }: Context,
   // The evals compare models, and replace them with scripted ones.
   model: LanguageModel = eventModel,
   trace?: AgentTrace,
 ) {
   const { attempt, askFirst } = createGuard(trace, onRefused);
   const usesShopify = shopifyOf(tenant);
-  const work = staffWork(tenant, store, usesShopify);
+  const work = staffWork(tenant, store, usesShopify, removeImages);
 
   async function saveHost(input: z.input<typeof hostForm>, rehearse = false) {
     const values = check(hostForm, input);
@@ -454,6 +464,7 @@ When adding hosts:
 For existing events:
 - Start with lookUpStore. Search by title for older events or use eventId for more sessions. Ask if the event, host or session is ambiguous. Never guess IDs.
 - Use manageStore for edits, host assignments, new sessions, rescheduling, cancelling one session or duplicating an event. Only send fields they asked to change. hostIds replaces the full list. Preserve existing hosts when adding one. Only publish or unlist on explicit request. Never create a second event to edit an existing one.
+- Use manageStore with deleteEvent only when staff explicitly request permanent deletion, never for cancellation or unlisting. This also works for cancelled events. Every booking must be cancelled and none can have a payment or checkout. If blocked, explain the restriction. Never cancel sessions to enable deletion.
 - For a copy, use duplicate with new dates, duration and seats. It copies text, location, hosts and local price as a draft. Images, bookings and product links stay behind. Ask about missing timing or capacity unless they asked to reuse them.
 - Each change has its own approval card. Don't ask for confirmation in text. Honor declines, apply requested revisions, and report success only after the tool saves. Never promise notifications or refunds. For changing a whole series, cancelling an entire event or adding images, direct staff to the event page under Events.
 
@@ -551,7 +562,7 @@ Write short, plain sentences without Markdown.`;
     tools: {
       manageStore: tool({
         description:
-          "Propose one edit, copy or session change. Use IDs from lookUpStore. Changes require staff approval.",
+          "Propose one edit, copy, permanent event deletion or session change. Use IDs from lookUpStore. Changes require staff approval.",
         inputSchema: staffChange,
         execute: (input, call) =>
           attempt(call, async () => {

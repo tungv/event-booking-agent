@@ -437,17 +437,32 @@ export async function updateEvent(
 export async function deleteEvent(
   tenant: StoreTenant,
   eventId: string,
+  approved?: { title: string; slug: string; status: EventStatus },
 ): Promise<string[]> {
   return withTenant(tenant, async (tx) => {
     const media = await tx
       .select({ url: eventMedia.url })
       .from(eventMedia)
       .where(eq(eventMedia.eventId, eventId));
-    const rows = await tx
+    const [deleted] = await tx
       .delete(events)
       .where(and(eq(events.storeId, tenant.storeId), eq(events.id, eventId)))
-      .returning({ id: events.id });
-    if (rows.length === 0) throw notFound();
+      .returning({
+        title: events.title,
+        slug: events.slug,
+        status: events.status,
+      });
+    if (!deleted) throw notFound();
+    if (
+      approved &&
+      (deleted.title !== approved.title ||
+        deleted.slug !== approved.slug ||
+        deleted.status !== approved.status)
+    )
+      throw new DomainError(
+        "CHANGED",
+        "The event changed. Nothing was deleted. Check the event again.",
+      );
     return media.map(({ url }) => url);
   });
 }

@@ -118,6 +118,7 @@ function Part({
                     {
                       editHost: "Save host",
                       editEvent: "Save event",
+                      deleteEvent: "Permanently delete event",
                       duplicate: "Create draft",
                       addSession: "Add session",
                       reschedule: "Save session",
@@ -159,7 +160,7 @@ function Part({
       if (part.type === "tool-manageStore") {
         return (
           <Link
-            href={`/s/${slug}/admin/${part.output.eventId ? `events/${part.output.eventId}` : "hosts"}`}
+            href={`/s/${slug}/admin/${part.input.change.action === "deleteEvent" ? "events" : part.output.eventId ? `events/${part.output.eventId}` : "hosts"}`}
             onClick={onNavigate}
             className={twMerge(
               panelStyles,

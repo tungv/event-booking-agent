@@ -12,6 +12,7 @@ import {
 } from "ai";
 import { createEventAgent } from "@/agent/event-agent";
 import {
+  cancelEvent,
   cancelSession,
   getEventForStaff,
   listEventsForStaff,
@@ -627,6 +628,26 @@ describe("staff changes", () => {
     const coffee = () => getEventForStaff(tenant, eventId);
     return { at, tenant, change, coffee, eventId };
   }
+  test("permanent deletion requires approval and protects payment history", async () => {
+    const { at, tenant, change, eventId } = await setup();
+    const id = at.eventId("wheel");
+    const remove = () => change({ action: "deleteEvent", eventId: id });
+    const stale = await remove();
+    await at.takeSeats("wheel", 0, 1);
+    expect(await stale.confirm()).toBe(0);
+    await cancelEvent(tenant, id, "");
+    const declined = await remove();
+    expect(declined.card).toContain("Permanently delete");
+    expect(declined.card).toContain("cancelled bookings");
+    expect(await declined.decline()).toBe(0);
+    const approved = await remove();
+    expect(await getEventForStaff(tenant, id)).toBeDefined();
+    expect(await approved.confirm()).toBe(1);
+    expect(await getEventForStaff(tenant, id)).toBeUndefined();
+    await cancelEvent(tenant, eventId, "");
+    expect((await change({ action: "deleteEvent" })).card).toBeUndefined();
+    expect(await getEventForStaff(tenant, eventId)).toBeDefined();
+  });
   test("profile edits, assignment and draft copies preserve unrelated fields and warn on overlaps", async () => {
     const { at, tenant, change, coffee } = await setup();
     const hostId = at.hostId("quang");

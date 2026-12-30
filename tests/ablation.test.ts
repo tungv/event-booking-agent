@@ -21,7 +21,12 @@ test("matched offline ablation isolates retrieval policies without a gateway or 
     throw Error(output);
   const report = await Bun.file(file).json();
   expect(report.judge).toBeNull();
-  expect(report.controls).toHaveLength(3);
+  expect(report.controls).toEqual([
+    "access",
+    "correction",
+    "injection isolation",
+    "booking recovery",
+  ]);
   expect(report.results).toHaveLength(cases.length * 3);
   for (const [i, c] of cases.entries()) {
     const trio = report.results.slice(3 * i, 3 * i + 3);

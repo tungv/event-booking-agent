@@ -7,6 +7,7 @@
 ### AI agents
 
 - [Customer and staff assistants](highlights/assistants.md) — Follow a booking from approval to a database write.
+- [Guardrails and AI safety](highlights/guardrails.md) — See who approves a booking and how the server handles a timeout that may have reserved seats.
 - [Detect hidden failures](highlights/hidden-failures.md) — Find booking timeouts even when the assistant replied.
 - [Follow an investigation](highlights/investigator.md) — See how the agent chooses tools, cites traces and corrects an invalid reference.
 - [Verify booking outcomes](highlights/booking-outcomes.md) — Compare a confirmed reservation with an uncertain result after the same timeout.

@@ -26,6 +26,10 @@
 - [Grid list UX](highlights/grid-list.md) — Try keyboard navigation, pagination and error recovery.
 - [State management](highlights/state-management.md) — See what belongs in the URL, React and Postgres.
 
+### Limitations and future expansion
+
+[Explore the proposed improvements](highlights/roadmap.md) or follow the [GitHub roadmap and seven sub-issues](https://github.com/tungv/event-booking-agent/issues/71). Start with what a verified booking can prove and where an operator still needs to check the evidence.
+
 ## Production
 
 1. Open [AgentOps](https://doorlist.tungv.com/agentops) and sign in with your invited, verified primary email. Invitations expire after seven days. If you see a missing page, check the email or request operator access.

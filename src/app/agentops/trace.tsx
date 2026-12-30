@@ -23,7 +23,15 @@ import {
   wasRetry,
 } from "@/lib/trace-text";
 import { AgentIcon } from "./agent-icon";
-import { CopyLink, RunNavigation } from "./run-navigation";
+import {
+  CopyLink,
+  Fold,
+  GridListCell,
+  GridListRow,
+  GridListRowHeader,
+  RunGroup,
+  RunNavigation,
+} from "./run-navigation";
 
 function runDuration(run: Run) {
   const start = run.startedAt.getTime();
@@ -40,14 +48,14 @@ export function Trace({
   conversation,
   store,
   back,
-  outside,
+  notice,
   timeZone,
   days,
 }: {
   conversation: Conversation;
   store: { name: string; slug: string };
   back: string;
-  outside: boolean;
+  notice: ReactNode;
   timeZone: string;
   days: string;
 }) {
@@ -197,11 +205,7 @@ export function Trace({
             </div>
           </details>
         </div>
-        {outside && (
-          <p className="text-xs text-few">
-            This session is outside the current list.
-          </p>
-        )}
+        {notice}
       </header>
       <RunNavigation
         key={id}
@@ -212,18 +216,13 @@ export function Trace({
         }))}
       >
         {runs.map((run, i) => (
-          <li
+          <RunTrace
             key={run.id}
-            id={`run-${run.id}`}
-            className="min-w-0 overflow-hidden rounded-lg border border-line bg-card target:border-curtain"
-          >
-            <RunTrace
-              run={run}
-              agent={agent}
-              timeZone={timeZone}
-              number={i + 1}
-            />
-          </li>
+            run={run}
+            agent={agent}
+            timeZone={timeZone}
+            number={i + 1}
+          />
         ))}
       </RunNavigation>
     </article>
@@ -248,59 +247,81 @@ function RunTrace({
   const problem = shown ? undefined : run.error || runHint[run.status];
   const cost = costOf(run);
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-slate-50 px-3 py-2 text-[13px]">
-        <h2 className="font-sans font-semibold">
-          Run {number}{" "}
-          <span className="ml-1 font-normal text-soft">
-            {formatDate(run.startedAt, timeZone)} ·{" "}
-            {formatTime(run.startedAt, timeZone)}
-          </span>
-        </h2>
-        <RunBadge status={run.status} />
-        <p className="ml-auto text-soft tabular-nums">
-          {duration(total)} · {formatCount(tokensOf(run))} tokens
-          {cost !== null && ` · ${dollars(cost)}`}
-        </p>
-      </div>
+    <RunGroup id={run.id}>
+      <GridListRow
+        id={`run-${run.id}`}
+        value={`run-${run.id}`}
+        className="bg-slate-50"
+      >
+        <GridListRowHeader
+          aria-colspan={3}
+          className="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-[13px]"
+        >
+          <h3 id={`title-${run.id}`} className="font-sans font-semibold">
+            Run {number}{" "}
+            <span className="ml-1 font-normal text-soft">
+              {formatDate(run.startedAt, timeZone)} ·{" "}
+              {formatTime(run.startedAt, timeZone)}
+            </span>
+          </h3>
+          <RunBadge status={run.status} />
+          <p className="ml-auto text-soft tabular-nums">
+            {duration(total)} · {formatCount(tokensOf(run))} tokens
+            {cost !== null && ` · ${dollars(cost)}`}
+          </p>
+        </GridListRowHeader>
+      </GridListRow>
       {problem && (
-        <div className="border-b border-line bg-fault-wash px-3 py-2 text-[13px]">
-          <p className="break-words text-fault">{firstLine(problem)}</p>
-          {run.error.includes("\n") && (
-            <Fold label="Full error">
-              <Raw>{run.error}</Raw>
-            </Fold>
-          )}
-        </div>
-      )}
-      <ol className="divide-y divide-line">
-        {run.steps.map((step) => (
-          <li
-            key={step.id}
-            className="grid gap-x-3 gap-y-1 px-3 py-2 text-[13px] leading-5 wrap-anywhere @md:grid-cols-[4.5rem_minmax(0,1fr)_5rem]"
+        <GridListRow
+          value={`error-${run.id}`}
+          className="border-t border-line bg-fault-wash"
+        >
+          <GridListRowHeader
+            aria-colspan={3}
+            className="col-span-full px-3 py-2 text-[13px]"
           >
-            <StepTrace
-              step={step}
-              agent={agent}
-              offset={
-                (step.startedAt.getTime() - run.startedAt.getTime()) / total
-              }
-              share={step.durationMs / total}
-            />
-          </li>
-        ))}
-      </ol>
-      <p className="border-t border-line px-3 py-1.5 text-[11px] text-soft">
-        {run.model}
-        {run.release && (
-          <>
-            {" "}
-            · release{" "}
-            <span className="font-mono">{run.release.slice(0, 7)}</span>
-          </>
-        )}
-      </p>
-    </>
+            <p className="break-words text-fault">{firstLine(problem)}</p>
+            {run.error.includes("\n") && (
+              <Fold label="Full error">
+                <Raw>{run.error}</Raw>
+              </Fold>
+            )}
+          </GridListRowHeader>
+        </GridListRow>
+      )}
+      {run.steps.map((step) => (
+        <GridListRow
+          key={step.id}
+          value={step.id}
+          className="items-start border-t border-line px-3 py-2 text-[13px] leading-5 wrap-anywhere"
+        >
+          <StepTrace
+            step={step}
+            agent={agent}
+            offset={
+              (step.startedAt.getTime() - run.startedAt.getTime()) / total
+            }
+            share={step.durationMs / total}
+          />
+        </GridListRow>
+      ))}
+      <GridListRow value={`model-${run.id}`} className="border-t border-line">
+        <GridListRowHeader
+          aria-colspan={3}
+          className="col-span-full px-3 py-1.5 text-xs text-soft"
+        >
+          <span className="sr-only">Model </span>
+          {run.model}
+          {run.release && (
+            <>
+              {" "}
+              · release{" "}
+              <span className="font-mono">{run.release.slice(0, 7)}</span>
+            </>
+          )}
+        </GridListRowHeader>
+      </GridListRow>
+    </RunGroup>
   );
 }
 
@@ -325,17 +346,19 @@ function StepTrace({
 }) {
   return (
     <>
-      <p className="text-xs text-soft">
+      <GridListRowHeader className="text-xs text-soft">
         {step.kind === "customer" ? personLabel[agent] : who[step.kind]}
-      </p>
-      <div className="min-w-0">
+      </GridListRowHeader>
+      <GridListCell className="col-span-full row-start-2 min-w-0 @md:col-span-1 @md:row-auto">
         <StepBody step={step} agent={agent} />
         <Problem step={step} />
         <Behind step={step} />
-      </div>
-      {step.kind !== "customer" && (
-        <Timing step={step} offset={offset} share={share} />
-      )}
+      </GridListCell>
+      <GridListCell className="col-start-3 row-start-1">
+        {step.kind !== "customer" && (
+          <Timing step={step} offset={offset} share={share} />
+        )}
+      </GridListCell>
     </>
   );
 }
@@ -438,27 +461,11 @@ function Behind({ step }: { step: Step }) {
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2) ?? "";
 
-function Fold({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <details className="mt-0.5">
-      <summary className="w-fit text-xs text-soft hover:text-ink">
-        {label}
-      </summary>
-      <div className="mt-2 grid gap-3">{children}</div>
-    </details>
-  );
-}
-
 function Raw({ label, children }: { label?: string; children: string }) {
   return (
     <div className="min-w-0">
       {label && <p className="mb-1 text-xs text-soft">{label}</p>}
-      {/* Focusable, so that a keyboard can scroll it. */}
-      <pre
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: see above
-        tabIndex={0}
-        className="max-h-80 overflow-auto rounded-lg bg-paper p-3 font-mono text-xs leading-relaxed"
-      >
+      <pre className="rounded-lg bg-paper p-3 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap">
         {children}
       </pre>
     </div>
@@ -478,10 +485,10 @@ function Timing({
   const left = Math.min(1, Math.max(0, offset));
   const width = Math.min(1 - left, share);
   return (
-    <div className="flex items-center gap-3 @md:block @md:pt-1.5">
+    <div className="text-right @md:pt-1.5">
       <div
         aria-hidden
-        className="relative h-1.5 w-24 rounded-sm bg-paper @md:w-full"
+        className="relative hidden h-1.5 rounded-sm bg-paper @md:block"
       >
         <div
           className={`absolute inset-y-0 min-w-0.5 rounded-sm ${step.status === "failed" ? "bg-fault" : "bg-edge"}`}

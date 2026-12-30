@@ -15,4 +15,14 @@ In [design mode](../reviewer-guide.md#design-mode), run `bun run design use shop
 
 ![The booking queue shows separate booking and Shopify payment statuses, including an expired checkout](../images/shopify.png)
 
-[Payment logic](../../src/data/payments.ts) · [Webhook](../../src/app/api/shopify/webhooks/route.ts) · [Fake shop](../../src/shopify/fake.ts) · [Payment tests](../../tests/payments.test.ts)
+## What if the customer pays in an old tab?
+
+A customer opens checkout A, changes the seat count and pays through replacement checkout B. Now suppose the store also receives a charge against A. The correct outcome is one valid payment for B and one refund for the stale charge.
+
+The [late-charge test](../../tests/payments.test.ts#L423) deliberately restores the original draft in the fake shop to simulate that ordering. It makes the refund call fail once, then starts two synchronization attempts. The assertions check that the shop records exactly one refund, the replacement order remains untouched and the payment stays paid. Whether a real shop permits this exact sequence remains an integration question.
+
+## Where consistency comes from
+
+The [webhook handler](../../src/app/api/shopify/webhooks/route.ts) authenticates the notification. [`syncPayment`](../../src/data/payments.ts#L435) asks Shopify for the current state. A second delivery can therefore trigger another check without counting as another payment.
+
+Keeping network requests outside the transaction avoids holding database locks during Shopify calls. It also means another request can change local state in the meantime. Look for the payment lock and recheck in [payment reconciliation](../../src/data/payments.ts), then compare the [duplicate and misleading webhook tests](../../tests/shopify-webhooks.test.ts#L272).

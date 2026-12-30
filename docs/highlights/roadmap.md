@@ -22,3 +22,17 @@ The improvements below are proposals. Each linked issue includes acceptance crit
 - **Operator value.** Passing synthetic evaluations does not tell us how quickly people reach the right decision. [Run a matched incident pilot #78](https://github.com/tungv/event-booking-agent/issues/78) to compare the dashboard alone, the investigator and, for engineers, Claude with MCP.
 
 The [product brief](../product/agentops-brief.md) proposes cutting median time to a correct diagnosis by 50% while maintaining accuracy. That target remains unverified. The pilot should count timeouts and unsafe recommendations too.
+
+## Which change should come first?
+
+Consider two possible improvements. An operator could get a faster comparison across stores, or a stronger check that the report’s conclusion follows from a citation. A fast report that incorrectly recommends a second booking puts the customer at risk. That makes evidence checks and access restrictions the first priorities for a wider pilot.
+
+The next investment depends on where operators spend time. During the pilot, record when they leave a report to inspect raw traces, switch stores or verify a booking. Ask what evidence they needed at that point.
+
+| Observation to test | Decision it would inform |
+| --- | --- |
+| Operators repeatedly open several stores to answer the same question. | Prototype a scoped comparison and measure how many manual checks it replaces. |
+| Engineers diagnose incidents just as accurately and quickly with their existing tools. | Prioritize shared verification functions that both the UI and MCP can use. |
+| Investigations slow down customer bookings. | Profile the shared queries under load before choosing precomputed summaries or separate storage. |
+
+These are decision criteria for future work. The [retrieval experiment](../evaluations/agentops-ablation.md) compares model strategies. The [field study](field-tests.md) would evaluate the people using them. A better model score alone cannot establish that the product saves time.

@@ -39,4 +39,4 @@ With AI Gateway access to both models, run from the repository root:
 bun run eval --model deepseek/deepseek-v4.1-flash-1017,moonshotai/kimi-k3.2-flash --repeat 3
 ```
 
-The runner saves transcripts under `evals/results/`. See the [evaluation guide](../README.md#ab-tests) for how to compare runs. Timing, cache use and model responses can vary between runs.
+The runner saves transcripts under `evals/results/`. See the [evaluation guide](../../README.md#ab-tests) for how to compare runs. Timing, cache use and model responses can vary between runs.

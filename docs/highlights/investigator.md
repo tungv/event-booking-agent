@@ -16,4 +16,4 @@ The default demo scripts tool choices against real queries. Use the guide’s **
 
 Run `bun run eval:investigator --only incident` from the repository root. Look for **correction** in the scripted controls. One control submits an uninspected citation, #99. The server rejects it and accepts the corrected submission. The server also checks structured counts. Review the written interpretation yourself.
 
-[Tool loop and validation](../../src/agent/investigator.ts) · [Fixed versus adaptive retrieval](../../doc/agentops-ablation.md)
+[Tool loop and validation](../../src/agent/investigator.ts) · [Fixed versus adaptive retrieval](../evaluations/agentops-ablation.md)

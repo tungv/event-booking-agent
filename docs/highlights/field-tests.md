@@ -14,4 +14,4 @@ The regression checks both the calendar and the answer. It compares every expect
 
 Production traces reveal failure patterns. They do not establish a causal improvement. A proposed field study would give operators matched incidents with and without the investigator, rotate the order and measure time to a correct diagnosis alongside accuracy. No field-study result is claimed here.
 
-[Trace capture](../../src/agent/trace.ts) · [Operator manual](https://doorlist.tungv.com/agentops/docs) · [Pilot proposal](../../doc/agentops-brief.md)
+[Trace capture](../../src/agent/trace.ts) · [Operator manual](https://doorlist.tungv.com/agentops/docs) · [Pilot proposal](../product/agentops-brief.md)

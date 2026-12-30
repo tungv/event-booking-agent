@@ -6,7 +6,7 @@ A store can take payments through its own Shopify shop. In a store that isn't co
 
 Live: https://doorlist.tungv.com
 
-[Product brief](doc/agentops-brief.pdf) · [Reviewer guide](docs/reviewer-guide.md) · [Contributing](contribution.md)
+[Product brief](docs/product/agentops-brief.pdf) · [Reviewer guide](docs/reviewer-guide.md) · [Contributing](contribution.md)
 
 ## Stack
 
@@ -271,7 +271,7 @@ Whether Vercel accepts a query string in a cron path hasn't been checked.
 
 - **Cached and prerendered:** stores and events, with `"use cache"`, tagged per store and refreshed with `updateTag`. So are the prices from Shopify, which its `products/update` webhook refreshes.
 - **Streamed on each request:** seats left, and anything about the person signed in.
-- **[Staff lists](doc/staff-grid.png)** use [GridList](https://github.com/tungv/react-primitives/tree/main/packages/ui-sdk-grid-list) for Events, Bookings, Hosts and Accounts. Postgres filters and sorts the rows. The URL keeps the search, filters and order. Tab into the grid, move between rows with Up and Down and reach controls with Left and Right. The lists default to 25 rows per page. The URL keeps the page number and size, and changing a filter or sort starts at page one. The booking queue checks for later dates in a group before filtering by reference or paging. Each list can retry a failed render without leaving the current page.
+- **[Staff lists](docs/images/staff-grid.png)** use [GridList](https://github.com/tungv/react-primitives/tree/main/packages/ui-sdk-grid-list) for Events, Bookings, Hosts and Accounts. Postgres filters and sorts the rows. The URL keeps the search, filters and order. Tab into the grid, move between rows with Up and Down and reach controls with Left and Right. The lists default to 25 rows per page. The URL keeps the page number and size, and changing a filter or sort starts at page one. The booking queue checks for later dates in a group before filtering by reference or paging. Each list can retry a failed render without leaving the current page.
 - **Forms** are native `<form action={serverAction}>` elements with native inputs. UI SDK adds what HTML doesn't have: confirmation dialogs, the date and time pickers, the calendar menu, the seat stepper, the time zone picker, image drop, toasts and the chat sheet.
 - **The time zone map** is drawn from [src/lib/time-zone-map.json](src/lib/time-zone-map.json). `bun scripts/time-zone-map.ts` makes that file, and only needs to run again when time zones change.
 
@@ -454,7 +454,7 @@ The judge initially accepted a draft that recommended retrying a timed-out booki
 
 ### Evals
 
-Compare a single dashboard answer, a fixed retrieval plan and the adaptive investigator with `bun run eval:ablation`. See [experiment design and live runs](doc/agentops-ablation.md). The booking assistant also supports [hybrid event search](doc/hybrid-search.md).
+Compare a single dashboard answer, a fixed retrieval plan and the adaptive investigator with `bun run eval:ablation`. See [experiment design and live runs](docs/evaluations/agentops-ablation.md). The booking assistant also supports [hybrid event search](docs/architecture/hybrid-search.md).
 
 `bun run eval` holds real conversations with the assistants and checks what they did. Run it after changing the instructions, a tool or the model.
 

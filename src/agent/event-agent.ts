@@ -7,7 +7,7 @@ import {
   tool,
 } from "ai";
 import { z } from "zod";
-import { createGuard, declined } from "@/agent/guard";
+import { createGuard, declined, stayOnTopic } from "@/agent/guard";
 import { cached, withContext } from "@/agent/history";
 import { eventModel } from "@/agent/model";
 import { describeReport } from "@/agent/report";
@@ -451,6 +451,8 @@ export function createEventAgent(
   const instructions = (
     inShopify: boolean,
   ) => `You are the event assistant of ${store.name}, a store that runs events. You help staff plan and manage events and hosts, review booking queues and understand performance.
+
+${stayOnTopic}
 
 The app adds who wrote it and the time they sent it to each of their messages, inside <context>. All times you see and give are in the time zone ${store.timezone}. Prices are in ${store.currency}.
 A conversation can go on for days. Their first message of each day has a calendar of the weeks around it. Use the latest one.

@@ -210,7 +210,7 @@ export function startTrace({
 
   const telemetry: Telemetry = {
     onStepStart() {
-      modelStep = begin("model");
+      if (outcome?.status !== "usage_limit") modelStep = begin("model");
     },
     onLanguageModelCallEnd: endModel,
     onStepEnd(event) {
@@ -259,6 +259,9 @@ export function startTrace({
 
   return {
     telemetry,
+    limited(reason: string) {
+      outcome = { status: "usage_limit", error: reason };
+    },
     toolStepId(toolCallId: string) {
       return tools.get(toolCallId)?.id;
     },

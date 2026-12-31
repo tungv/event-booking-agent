@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { RunBadge } from "@/components/status";
 import type { Conversation, Run, Step } from "@/data/traces";
 import type { AgentName } from "@/db/schema";
+import { requestBudget } from "@/lib/assistant-limits";
 import { formatCount, formatDate, formatTime } from "@/lib/format";
 import {
   agentLabel,
@@ -263,7 +264,8 @@ function RunTrace({
           <RunBadge status={run.status} />
           <p className="ml-auto text-soft tabular-nums">
             {duration(total)} · {formatCount(tokensOf(run))} tokens
-            {cost !== null && ` · ${dollars(cost)}`}
+            {cost !== null && ` · ${dollars(cost)} spent`}
+            {` · ${dollars(requestBudget[agent])} current budget`}
           </p>
         </GridListRowHeader>
       </GridListRow>

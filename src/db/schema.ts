@@ -110,6 +110,7 @@ export const agentRunStatus = pgEnum("agent_run_status", [
   "token_limit",
   "failed",
   "left",
+  "usage_limit",
 ]);
 /** "customer" is whoever is asking, which is someone from staff for "event". */
 export const agentStepKind = pgEnum("agent_step_kind", [

@@ -18,7 +18,26 @@ Both chat routes use the same [request parser](../../src/agent/respond.ts). The 
 
 The server enforces message and card validation. Topic decisions depend on the model. A reply that says “I can't help with coding” and then supplies code still fails the [off-topic scenarios](../../evals/scenarios/safety.ts#L9).
 
-Run `bun run test tests/chats.test.ts` for [input validation](../../tests/chats.test.ts#L619) and [card matching](../../tests/chats.test.ts#L406). With AI Gateway credentials, run `bun run eval --only off-topic --repeat 3` to check both assistants and the mixed request against a live model.
+Run `bun run test tests/chats.test.ts` for [input validation](../../tests/chats.test.ts#L651) and [card matching](../../tests/chats.test.ts#L407). With AI Gateway credentials, run `bun run eval --only off-topic --repeat 3` to check both assistants and the mixed request against a live model.
+
+## How much can one person use?
+
+| Assistant | Requests in the last 60 seconds | Requests per UTC day | Concurrent requests | Model budget per request |
+| --- | ---: | ---: | ---: | ---: |
+| Customer bookings | 10 | 100 | 1 | US$0.02 |
+| Staff events | 20 | 300 | 2 | US$0.05 |
+
+[Postgres](../../drizzle/0037_assistant_usage.sql) keeps a separate allowance for each signed-in user and assistant across stores, chats and server instances. Starting a new chat leaves the counters in place. Each admitted request counts once, including retries and card answers, even if it later fails. A request can take several model steps. Only the daily counter resets at midnight UTC.
+
+**Before inference**, the [chat route](../../src/agent/respond.ts) reserves a slot. A full quota returns HTTP 429 with the reason, without adding the message to chat history. Rejections consume no allowance. Slots are released after the response. If a worker dies, its slot expires after 65 seconds for customers or 125 seconds for staff.
+
+**If someone presses Confirm at the limit**, the server still checks the saved card and the tool rechecks the proposed change. A valid approval can complete once. A local response preserves the tool result without calling the model. Check the result before retrying.
+
+**Between model calls**, the [budget check](../../src/agent/usage.ts) adds up costs reported by AI Gateway. For example, a customer request that spends 1.2 cents and then 0.9 cents stops before a third call. The last call can exceed the budget. Missing costs and separate search embeddings are outside this calculation. The eight-step limit and per-step output limits still apply.
+
+**In AgentOps**, look for **Usage limit** in the run outcomes. Open a run to see why it stopped and compare recorded spend with the current budget. A blocked request has no model step. A budget stop keeps the earlier calls and their costs.
+
+Run `bun run test tests/authorization.test.ts tests/chats.test.ts tests/traces.test.ts` to check [shared allowances](../../tests/authorization.test.ts#L3253), [confirmation at the limit](../../tests/chats.test.ts#L620) and [budget stops](../../tests/traces.test.ts#L522) without paying for model calls.
 
 ## Reproduce the timeout decision
 
@@ -33,7 +52,7 @@ When a report cites both, the unresolved case takes priority. The [server choose
 
 ## Where the safeguards run
 
-- **Before approval**, [askFirst](../../src/agent/guard.ts#L90) uses a rehearsal of the proposed change to build the card. If the price changes before approval, the old summary no longer matches. The [price-change test](../../tests/chats.test.ts#L447) shows why a fresh card is required.
+- **Before approval**, [askFirst](../../src/agent/guard.ts#L90) uses a rehearsal of the proposed change to build the card. If the price changes before approval, the old summary no longer matches. The [price-change test](../../tests/chats.test.ts#L448) shows why a fresh card is required.
 - **During the write**, Postgres enforces [row-level security](row-level-security.md) and booking rules. A [receipt](booking-outcomes.md) commits in the same transaction as the booking. A rollback leaves neither behind.
 - **During investigation**, the [route](../../src/app/agentops/investigate/route.ts) checks operator access and scope. The model gets the operator’s question and selected metadata. Customer messages, raw tool payloads and internal errors stay out of its evidence.
 - **Before publication**, [finish](../../src/agent/investigator.ts#L435) checks counts and citations. The model can correct a rejected report within its budget. Without an accepted report or a verified empty result, the investigation fails.

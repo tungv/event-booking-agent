@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq, inArray, sql } from "drizzle-orm";
 import { Client } from "pg";
 import { joinStore, listAccounts, setAccountRole } from "@/data/accounts";
+import { admitAssistant } from "@/data/assistant-usage";
 import { listBookingActivity } from "@/data/booking-activity";
 import {
   cancelBooking,
@@ -3245,4 +3246,47 @@ describe("back office", () => {
       "LAST_OWNER",
     );
   }, 20_000);
+});
+
+describe("assistant quotas", () => {
+  test("one customer allowance spans stores and cannot be edited directly", async () => {
+    const first = await a.customer("quota");
+    const second = await b.customer("quota");
+    const admit = (tenant: typeof first) =>
+      admitAssistant({ tenant, agent: "support" });
+    const slots = await Promise.all([admit(first), admit(second)]);
+    expect(slots.filter((slot) => slot.release)).toHaveLength(1);
+    expect(slots.find((slot) => slot.denied)?.denied).toContain("finish");
+    await expect(
+      admitAssistant({ tenant: first, agent: "event" }),
+    ).rejects.toThrow();
+    await expect(
+      withTenant(first, (tx) =>
+        tx.execute(sql`delete from app.assistant_usage`),
+      ),
+    ).rejects.toThrow();
+    await slots.find((slot) => slot.release)?.release?.();
+    for (let i = 1; i < 10; i++) {
+      const next = await admit(second);
+      expect(next.release).toBeDefined();
+      await next.release?.();
+    }
+    expect((await admit(first)).denied).toContain("minute");
+  });
+
+  test("staff have two slots and a stale release cannot clear a newer one", async () => {
+    const admit = () => admitAssistant({ tenant: a.staff, agent: "event" });
+    const first = await admit();
+    const second = await admit();
+    expect(first.release).toBeDefined();
+    expect(second.release).toBeDefined();
+    expect((await admit()).denied).toContain("finish");
+    await first.release?.();
+    const third = await admit();
+    expect(third.release).toBeDefined();
+    await first.release?.();
+    expect((await admit()).denied).toContain("finish");
+    await second.release?.();
+    await third.release?.();
+  });
 });

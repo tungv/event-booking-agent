@@ -23,6 +23,7 @@ import {
   startTrace,
 } from "@/agent/trace";
 import { findMembership } from "@/data/accounts";
+import { admitAssistant } from "@/data/assistant-usage";
 import { inChat } from "@/data/chats";
 import {
   conversationCounts,
@@ -44,7 +45,7 @@ type Line =
       /** Doesn't tell what it was billed, like a model outside AI Gateway. */
       unbilled?: boolean;
     }
-  | { tool: string; input: object }
+  | { tool: string; input: object; cost?: string }
   | { hang: true }
   | { fail: Error };
 
@@ -111,7 +112,9 @@ function model(...lines: Line[]) {
                 outputTokens: { total: 10, text: 10, reasoning: undefined },
               },
               ...(!("unbilled" in line) && {
-                providerMetadata: { gateway: { cost: "0.00025" } },
+                providerMetadata: {
+                  gateway: { cost: ("cost" in line && line.cost) || "0.00025" },
+                },
               }),
             });
             controller.close();
@@ -328,8 +331,8 @@ async function requestAndLeave(
       return {
         owner,
         trace,
-        createAgent: ({ sent }) =>
-          createSupportAgent({ ...customer, sent }, script, trace),
+        createAgent: ({ sent, denied }) =>
+          createSupportAgent({ ...customer, sent, denied }, script, trace),
       };
     },
   );
@@ -516,6 +519,45 @@ describe("a trace", () => {
     expect(problems).toBe(1);
   });
 
+  test("the budget stops the next call, keeping completed tool results and costs", async () => {
+    const opening = "Check my bookings within budget";
+    const script = model(
+      { tool: "listMyBookings", input: {}, cost: "0.012" },
+      { tool: "listMyBookings", input: {}, cost: "0.008" },
+      { say: "Over budget" },
+    );
+    const messages = await request("budget", [says(opening)], script);
+    expect(script.doStreamCalls).toHaveLength(2);
+    expect(JSON.stringify(messages.at(-1))).toContain("spending limit");
+    const [run] = (await read(opening)).runs;
+    expect(run.status).toBe("usage_limit");
+    expect(outline(run)).toEqual([
+      "customer ok",
+      "model ok",
+      "tool listMyBookings ok",
+      "model ok",
+      "tool listMyBookings ok",
+    ]);
+    expect(
+      run.steps.reduce((sum, step) => sum + (step.costUsd ?? 0), 0),
+    ).toBeCloseTo(0.02);
+  });
+
+  test("staff can continue past the customer budget, up to five cents", async () => {
+    const script = model(
+      { tool: "lookUpStore", input: {}, cost: "0.03" },
+      { tool: "lookUpStore", input: {}, cost: "0.021" },
+      { say: "Over budget" },
+    );
+    const messages = await plan(
+      "staff-budget",
+      [says("Budget for staff")],
+      script,
+    );
+    expect(script.doStreamCalls).toHaveLength(2);
+    expect(JSON.stringify(messages.at(-1))).toContain("spending limit");
+  });
+
   test("says when the model ran out of tokens or steps", async () => {
     await request(
       "tokens",
@@ -560,52 +602,81 @@ describe("a trace", () => {
     }
   });
 
-  test("does what was confirmed, also when they leave right after", async () => {
-    // Other tests book in this store too.
-    const booked = async () =>
-      (await world.bookings()).filter(({ event }) => event === "wheel").length;
-    for (const how of ["abort", "disconnect"] as const) {
-      const opening = `Confirm and ${how}`;
-      const chat = `confirm-${how}`;
-      const before = await booked();
-      const asked = await request(
-        chat,
+  // These route tests share a customer, whose concurrent allowance is one.
+  test.serial("a quota refusal is visible without a model step", async () => {
+    const opening = "Quota refusal in AgentOps";
+    const held = await admitAssistant({
+      tenant: world.customer.tenant,
+      agent: "support",
+    });
+    try {
+      const script = model({ say: "Unused" });
+      const response = await requestAndLeave(
+        "rejected",
         [says(opening)],
-        model({
-          tool: "bookSeats",
-          input: { sessionId: world.sessionId("wheel", 0), seats: 1 },
-        }),
+        script,
       );
-      await requestAndLeave(
-        chat,
-        answer(asked, true),
-        model({ say: "You're booked." }),
-        how,
-      );
-      expect(await booked()).toBe(before + 1);
-      const { runs } = await read(opening);
-      // The answer is there when they come back. It only counts as one if
-      // nothing said that they had left.
-      expect(runs.map((run) => run.status)).toEqual([
-        "waiting",
-        how === "abort" ? "left" : "answered",
-      ]);
-      expect(outline(runs[1])).toEqual([
-        "customer bookSeats ok",
-        "tool bookSeats ok",
-        "model ok",
-      ]);
+      expect(response.status).toBe(429);
+      expect(script.doStreamCalls).toHaveLength(0);
+      const [run] = (await read(opening)).runs;
+      expect(run.status).toBe("usage_limit");
+      expect(run.error).toContain("finish");
+      expect(outline(run)).toEqual(["customer ok"]);
+    } finally {
+      await held.release?.();
     }
   });
 
-  test("stops answering a customer who left", async () => {
+  test.serial(
+    "does what was confirmed, also when they leave right after",
+    async () => {
+      // Other tests book in this store too.
+      const booked = async () =>
+        (await world.bookings()).filter(({ event }) => event === "wheel")
+          .length;
+      for (const how of ["abort", "disconnect"] as const) {
+        const opening = `Confirm and ${how}`;
+        const chat = `confirm-${how}`;
+        const before = await booked();
+        const asked = await request(
+          chat,
+          [says(opening)],
+          model({
+            tool: "bookSeats",
+            input: { sessionId: world.sessionId("wheel", 0), seats: 1 },
+          }),
+        );
+        await requestAndLeave(
+          chat,
+          answer(asked, true),
+          model({ say: "You're booked." }),
+          how,
+        );
+        expect(await booked()).toBe(before + 1);
+        const { runs } = await read(opening);
+        // The answer is there when they come back. It only counts as one if
+        // nothing said that they had left.
+        expect(runs.map((run) => run.status)).toEqual([
+          "waiting",
+          how === "abort" ? "left" : "answered",
+        ]);
+        expect(outline(runs[1])).toEqual([
+          "customer bookSeats ok",
+          "tool bookSeats ok",
+          "model ok",
+        ]);
+      }
+    },
+  );
+
+  test.serial("stops answering a customer who left", async () => {
     const script = model({ hang: true });
     await requestAndLeave("gone", [says("Never mind")], script);
     const { runs } = await read("Never mind");
     expect(runs.map((run) => run.status)).toEqual(["left"]);
   });
 
-  test("keeps a conversation that was too long to answer", async () => {
+  test.serial("keeps a conversation that was too long to answer", async () => {
     const opening = "Message number one";
     const reply = { role: "assistant" as const, parts: says("Hi").parts };
     const long = Array.from({ length: 81 }, (_, index) =>

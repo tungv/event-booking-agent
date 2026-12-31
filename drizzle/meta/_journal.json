@@ -260,6 +260,20 @@
       "when": 1798648194736,
       "tag": "0036_delete_cancelled_bookings",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798698389955,
+      "tag": "0037_assistant_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798698446263,
+      "tag": "0038_usage_limit_outcome",
+      "breakpoints": true
     }
   ]
 }

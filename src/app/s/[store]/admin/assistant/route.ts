@@ -37,7 +37,7 @@ export async function POST(request: Request, { params }: Context) {
     return {
       owner: { tenant, accountId, agent: "event" },
       trace,
-      createAgent: ({ sent, refused }) =>
+      createAgent: ({ sent, refused, denied }) =>
         createEventAgent(
           {
             store,
@@ -50,6 +50,7 @@ export async function POST(request: Request, { params }: Context) {
             onCreated: () =>
               revalidateTag(tags.storeEvents(store.id), { expire: 0 }),
             removeImages: (urls) => after(() => del(urls)),
+            denied,
             onRefused: refused,
           },
           eventModel,

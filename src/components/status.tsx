@@ -59,6 +59,7 @@ const run: Record<RunStatus, keyof typeof tones> = {
   running: "few",
   answered: "open",
   waiting: "curtain",
+  usage_limit: "few",
   step_limit: "fault",
   token_limit: "fault",
   failed: "fault",

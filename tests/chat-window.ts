@@ -73,8 +73,14 @@ export async function openWindow(
           (task) => tasks.push(task),
           async ({ id: chatId }) => ({
             owner,
-            createAgent: ({ sent, refused }) => {
-              const context = { store, chatId, sent, onRefused: refused };
+            createAgent: ({ sent, refused, denied }) => {
+              const context = {
+                store,
+                chatId,
+                sent,
+                denied,
+                onRefused: refused,
+              };
               return (agent === "support"
                 ? createSupportAgent({ ...customer, ...context }, model)
                 : createEventAgent(

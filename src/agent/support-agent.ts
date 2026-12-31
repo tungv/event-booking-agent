@@ -13,6 +13,7 @@ import { createGuard, declined, stayOnTopic } from "@/agent/guard";
 import { cached, withContext } from "@/agent/history";
 import { supportModel } from "@/agent/model";
 import { shopifyOf } from "@/agent/shopify";
+import { checkBudget } from "@/agent/usage";
 import {
   type Booking,
   cancelBooking,
@@ -49,6 +50,7 @@ import { mostBooked } from "@/lib/repeat";
 import type { AgentTrace } from "./trace";
 
 type Context = {
+  denied?: string;
   store: PublicStore;
   tenant: { storeId: string; userId: string };
   accountId: string;
@@ -324,6 +326,7 @@ Write short, plain sentences without Markdown. The app shows events and bookings
 
   return new ToolLoopAgent({
     model,
+    prepareStep: checkBudget("support", trace, context.denied),
     stopWhen: isStepCount(8),
     maxOutputTokens: 1200,
     providerOptions: cached(context.chatId),

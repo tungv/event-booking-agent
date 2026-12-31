@@ -3,6 +3,7 @@ import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { isToolUIPart, type UIMessage } from "ai";
 import { asChange } from "@/agent/change";
 import { incoming, receive, restore } from "@/agent/chat";
+import { admitAssistant } from "@/data/assistant-usage";
 import {
   chatHistory,
   forgetChats,
@@ -613,6 +614,37 @@ describe("when the connection is lost", () => {
       "bookSeats output-available",
     ]);
     expect(outcomeOf(messages.at(-1))).toBe("done");
+  });
+});
+
+describe("request limits", () => {
+  test("a blocked request never reaches the model or chat, but a confirmed booking still runs once", async () => {
+    const world = await newWorld();
+    const owner = await ownerOf(world, "support");
+    const chat = await openWindow(world, "support", {
+      steps: [booking(world), { say: "Must not call the provider" }],
+    });
+    await chat.say("Two seats for coffee");
+    await chat.settled();
+    const slot = await admitAssistant(owner);
+    expect(slot.release).toBeDefined();
+    const other = await openWindow(world, "support", {
+      steps: [{ say: "Unused" }],
+    });
+    await other.say("A second request");
+    expect(other.status()).toBe(429);
+    expect(other.prompts()).toHaveLength(0);
+    expect(
+      JSON.stringify((await reload(world, "support")).messages),
+    ).not.toContain("A second request");
+    await chat.answer(true);
+    await chat.settled();
+    expect(chat.prompts()).toHaveLength(1);
+    expect(await world.bookings()).toHaveLength(1);
+    const saved = (await reload(world, "support")).messages;
+    expect(JSON.stringify(saved)).toContain("result of your confirmation");
+    expect(outcomeOf(saved.at(-1))).toBe("done");
+    await slot.release?.();
   });
 });
 

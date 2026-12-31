@@ -21,6 +21,7 @@ import {
   staffWork,
 } from "@/agent/staff-work";
 import type { AgentTrace } from "@/agent/trace";
+import { checkBudget } from "@/agent/usage";
 import { countBookings } from "@/data/bookings";
 import {
   createEvent,
@@ -48,6 +49,7 @@ import { fromLocalInput, today, toLocalInput } from "@/lib/time";
 import { eventForm, hostForm, newSessionForm } from "@/lib/validation";
 
 type Context = {
+  denied?: string;
   store: PublicStore;
   tenant: { storeId: string; userId: string | null };
   staffName: string;
@@ -280,6 +282,7 @@ export function createEventAgent(
     store,
     tenant,
     staffName,
+    denied,
     chatId,
     sent,
     onCreated,
@@ -530,6 +533,7 @@ Write short, plain sentences without Markdown.`;
 
   return new ToolLoopAgent({
     model,
+    prepareStep: checkBudget("event", trace, denied),
     stopWhen: isStepCount(8),
     maxOutputTokens: 4000,
     providerOptions: cached(chatId),

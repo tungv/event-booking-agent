@@ -38,6 +38,7 @@ export const runLabel: Record<RunStatus, string> = {
   running: "In progress",
   answered: "Answered",
   waiting: "Asked to confirm",
+  usage_limit: "Usage limit",
   step_limit: "Ran out of steps",
   token_limit: "Cut short",
   failed: "Failed",

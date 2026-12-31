@@ -15,7 +15,7 @@ export type ChatSummary = z.infer<typeof chatHistorySchema>[number];
 export const longestMessage = 2000;
 
 /** Why the server turned a message away, if they can do something about it. */
-export type Problem = "START_OVER" | "MOVED_ON";
+export type Problem = "START_OVER" | "MOVED_ON" | "USAGE_LIMIT";
 
 type Part = UIMessage["parts"][number];
 

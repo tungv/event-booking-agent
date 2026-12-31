@@ -35,9 +35,16 @@ export async function POST(request: Request, { params }: Context) {
     return {
       owner: { tenant, accountId, agent: "support" },
       trace,
-      createAgent: ({ sent, refused }) =>
+      createAgent: ({ sent, refused, denied }) =>
         createSupportAgent(
-          { ...context, customerName, chatId: id, sent, onRefused: refused },
+          {
+            ...context,
+            customerName,
+            chatId: id,
+            sent,
+            denied,
+            onRefused: refused,
+          },
           supportModel,
           trace,
         ),

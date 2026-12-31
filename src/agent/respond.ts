@@ -10,6 +10,7 @@ import { z } from "zod";
 import { tooBusy } from "@/agent/busy";
 import { type Chat, type Incoming, incoming, receive } from "@/agent/chat";
 import type { AgentTrace } from "@/agent/trace";
+import { admitAssistant } from "@/data/assistant-usage";
 import type { ChatOwner } from "@/data/chats";
 import { DomainError } from "@/db/errors";
 import type { Problem } from "@/lib/chat";
@@ -28,7 +29,9 @@ export type ChatRequest = z.output<typeof body>;
 export type Started<TOOLS extends ToolSet> = {
   owner: ChatOwner;
   trace?: AgentTrace;
-  createAgent: (chat: Pick<Chat, "sent" | "refused">) => Agent<never, TOOLS>;
+  createAgent: (
+    chat: Pick<Chat, "sent" | "refused"> & { denied?: string },
+  ) => Agent<never, TOOLS>;
 };
 
 /**
@@ -52,9 +55,14 @@ export async function respond<TOOLS extends ToolSet>(
   const { id, message } = parsed.data;
   let trace: AgentTrace | undefined;
   let running: Promise<void> | undefined;
+  let release: (() => Promise<void>) | undefined;
   later(async () => {
-    await running;
-    await trace?.close();
+    try {
+      await running;
+      await trace?.close();
+    } finally {
+      await release?.();
+    }
   });
   const report = (error: unknown) => {
     trace?.error(error);
@@ -67,10 +75,17 @@ export async function respond<TOOLS extends ToolSet>(
     if (!process.env.TOOL_APPROVAL_SECRET) {
       throw new Error("TOOL_APPROVAL_SECRET is not set");
     }
-    const chat = await receive(owner, id, message);
     const confirmed = hasYes(message);
+    const admission = await admitAssistant(owner);
+    release = admission.release;
+    if (admission.denied && !confirmed) {
+      trace?.limited(admission.denied);
+      return refuse("USAGE_LIMIT", admission.denied);
+    }
+    // Only a matching, still-open approval can reach the local-only fallback.
+    const chat = await receive(owner, id, message);
     return await createAgentUIStreamResponse({
-      agent: createAgent(chat),
+      agent: createAgent({ ...chat, denied: admission.denied }),
       uiMessages: chat.messages,
       generateMessageId: () => chat.answerId,
       // Stops when the person has left, except for what they just confirmed.
@@ -110,7 +125,11 @@ export async function respond<TOOLS extends ToolSet>(
   }
 }
 
-const statuses: Record<Problem, number> = { START_OVER: 400, MOVED_ON: 409 };
+const statuses: Record<Problem, number> = {
+  START_OVER: 400,
+  MOVED_ON: 409,
+  USAGE_LIMIT: 429,
+};
 
 function refuse(code: string, error: string) {
   const status = statuses[code as Problem] ?? 401;

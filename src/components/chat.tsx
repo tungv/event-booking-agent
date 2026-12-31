@@ -511,7 +511,7 @@ function OpenConversation<Message extends UIMessage>({
 function problemIn({ message }: Error) {
   try {
     const { code, error } = JSON.parse(message);
-    const known: Problem[] = ["START_OVER", "MOVED_ON"];
+    const known: Problem[] = ["START_OVER", "MOVED_ON", "USAGE_LIMIT"];
     if (known.includes(code)) return { code: code as Problem, text: error };
   } catch {
     // Not from us.

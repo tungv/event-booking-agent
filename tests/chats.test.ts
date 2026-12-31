@@ -422,7 +422,13 @@ describe("a card is answered once", () => {
           }) as UIMessage["parts"][number],
       ),
     });
+    const duplicate = answer();
+    duplicate.parts.push(...answer().parts);
+    const wrongTool = answer();
+    Object.assign(wrongTool.parts[0], { type: "tool-cancelBooking" });
     for (const forged of [
+      duplicate,
+      wrongTool,
       answer("made-up"),
       answer(undefined, "made-up"),
       { ...answer(), id: "made-up" },
@@ -567,7 +573,7 @@ describe("when the connection is lost", () => {
     const part = card.parts.find(isToolUIPart);
     if (!part?.approval) throw new Error("There's no card.");
     Object.assign(part, { state: "approval-responded" });
-    Object.assign(part.approval, { approved: true });
+    Object.assign(part.approval, { approved: true, reason: undefined });
     await send(world, chat.id, card);
 
     const { messages } = await reload(world, "support");
@@ -634,6 +640,41 @@ describe("what the browser sends", () => {
       },
     ]);
     expect(thanks).not.toContain("coffee");
+  });
+
+  test("the text budget covers all parts together", () => {
+    const parse = (...texts: string[]) =>
+      incoming.safeParse({
+        ...says(""),
+        parts: texts.map((text) => ({ type: "text", text })),
+      }).success;
+    expect(parse("a".repeat(longestMessage - 1), "ấ")).toBe(true);
+    expect(parse("a".repeat(longestMessage), "b")).toBe(false);
+    expect(parse("Xin chào\n👩‍🍳")).toBe(true);
+    for (const invalid of ["", " \n\t\u200b", "a\0b", "a\ud800"]) {
+      expect(parse(invalid)).toBe(false);
+    }
+  });
+
+  test("only a decline can carry a valid revision", () => {
+    const parse = (approved: boolean, reason: string, toolCallId = "call") =>
+      incoming.safeParse({
+        id: "x",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-bookSeats",
+            toolCallId,
+            state: "approval-responded",
+            approval: { id: "card", approved, reason },
+          },
+        ],
+      }).success;
+    expect(parse(false, asChange("a".repeat(longestMessage)))).toBe(true);
+    expect(parse(false, asChange("a".repeat(longestMessage + 1)))).toBe(false);
+    expect(parse(false, asChange(" "))).toBe(false);
+    expect(parse(true, "Actually book four")).toBe(false);
+    expect(parse(false, "Three", "bad\0id")).toBe(false);
   });
 
   test("can't be anything but text or an answer", () => {

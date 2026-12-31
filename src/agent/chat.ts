@@ -6,6 +6,7 @@
 import "server-only";
 import { isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
+import { asChange, changeIn } from "@/agent/change";
 import {
   type ChatOwner,
   inChat,
@@ -25,6 +26,32 @@ const pause = 60 * 60_000;
 
 const messageId = z.string().regex(/^[\w-]{1,64}$/);
 
+// Provider call IDs are opaque. Keep control characters out of traces.
+const cardId = z
+  .string()
+  .min(1)
+  .refine((id) => id.isWellFormed() && !/[\p{Cc}\s]/u.test(id));
+
+// PostgreSQL jsonb can't store NUL or unpaired surrogates. Preserve line
+// breaks, combining marks and joiners in otherwise visible text.
+const chatText = z
+  .string()
+  .max(longestMessage)
+  .refine(
+    (text) =>
+      text.isWellFormed() &&
+      !text.includes("\0") &&
+      /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(text),
+  );
+
+// The chat window wraps changes in a note. Validate the person's words and
+// supply the note ourselves before sending the reason to the model.
+const revision = z
+  .string()
+  .transform(changeIn)
+  .pipe(chatText)
+  .transform(asChange);
+
 /** What they wrote, or how they answered the cards of the last answer. */
 export const incoming = z.discriminatedUnion("role", [
   z.object({
@@ -34,10 +61,15 @@ export const incoming = z.discriminatedUnion("role", [
       .array(
         z.object({
           type: z.literal("text"),
-          text: z.string().max(longestMessage),
+          text: chatText,
         }),
       )
-      .min(1),
+      .min(1)
+      .refine(
+        (parts) =>
+          parts.reduce((size, part) => size + part.text.length, 0) <=
+          longestMessage,
+      ),
   }),
   z.object({
     id: messageId,
@@ -45,18 +77,21 @@ export const incoming = z.discriminatedUnion("role", [
     parts: z
       .array(
         z.object({
-          type: z.string().startsWith("tool-"),
-          toolCallId: z.string(),
+          type: z.string().regex(/^tool-[\w-]+$/),
+          toolCallId: cardId,
           state: z.literal("approval-responded"),
-          approval: z.object({
-            id: z.string(),
-            approved: z.boolean(),
-            // What they typed instead, with a note for the model around it.
-            reason: z
-              .string()
-              .max(longestMessage + 500)
-              .optional(),
-          }),
+          approval: z.discriminatedUnion("approved", [
+            z.object({
+              id: cardId,
+              approved: z.literal(true),
+              reason: z.undefined().optional(),
+            }),
+            z.object({
+              id: cardId,
+              approved: z.literal(false),
+              reason: revision.optional(),
+            }),
+          ]),
         }),
       )
       .min(1),
@@ -83,10 +118,13 @@ const mapParts = (message: UIMessage, map: (part: Part) => Part) => ({
 /** Puts their answers on the cards they're for. Every open card needs one. */
 function answered(message: UIMessage, answers: Answers): UIMessage {
   const left = new Map(answers.map((answer) => [answer.toolCallId, answer]));
+  if (left.size !== answers.length) throw movedOn();
   const result = mapParts(message, (part) => {
     if (!isToolUIPart(part) || part.state !== "approval-requested") return part;
-    const { id, approved, reason } = left.get(part.toolCallId)?.approval ?? {};
-    if (id !== part.approval.id || approved === undefined) throw movedOn();
+    const answer = left.get(part.toolCallId);
+    if (answer?.type !== part.type) throw movedOn();
+    const { id, approved, reason } = answer.approval;
+    if (id !== part.approval.id) throw movedOn();
     left.delete(part.toolCallId);
     return {
       ...part,

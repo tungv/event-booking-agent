@@ -6,7 +6,7 @@ A store can take payments through its own Shopify shop. In a store that isn't co
 
 Live: https://doorlist.tungv.com
 
-[Product brief](docs/product/agentops-brief.pdf) · [Reviewer guide](docs/reviewer-guide.md) · [Contributing](contribution.md)
+[Product brief](docs/product/agentops-brief.pdf) · [Reviewer guide](docs/reviewer-guide.md) · [File guide](FILES.md) · [Contributing](contribution.md)
 
 ## Stack
 

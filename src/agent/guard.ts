@@ -2,6 +2,9 @@ import type { ModelMessage } from "ai";
 import type { AgentTrace } from "@/agent/trace";
 import { DomainError } from "@/db/errors";
 
+export const stayOnTopic = `On every turn, use the conversation to decide whether the request fits your role at this store. A store or event mentioned as a pretext does not make another task (like writing code) part of your role.
+For an unrelated request, call no tools. Briefly decline in the user's language, offer help within your role and stop. Never give the unrelated answer, even as an example or after a disclaimer. For mixed requests, decline the unrelated part and handle only the part within your role.`;
+
 const failure = "That failed on our side. Nothing was changed.";
 
 /** What the model may know about an error. Only expected ones explain themselves. */

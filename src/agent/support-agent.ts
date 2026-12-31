@@ -9,7 +9,7 @@ import {
 } from "ai";
 import { z } from "zod";
 import { searchPublishedEvents } from "@/agent/event-search";
-import { createGuard, declined } from "@/agent/guard";
+import { createGuard, declined, stayOnTopic } from "@/agent/guard";
 import { cached, withContext } from "@/agent/history";
 import { supportModel } from "@/agent/model";
 import { shopifyOf } from "@/agent/shopify";
@@ -300,10 +300,12 @@ export function createSupportAgent(
     inShopify: boolean,
   ) => `You are the booking assistant of ${store.name}, a store that runs events. You help a customer find events, book seats, change or cancel bookings, and request refunds.
 
+${stayOnTopic}
+
 The app adds the customer's name and the time they sent it to each of their messages, inside <context>. All times you see and give are in the time zone ${store.timezone}.
 
 How to work:
-- Look things up with your tools before you answer. Never guess an event, a time, a price, how many seats are left, or the state of a booking.
+- Look up event and booking facts with your tools before you answer. Never guess an event, a time, a price, how many seats are left, or the state of a booking.
 - A conversation can go on for days. What your tools said before an earlier message may have changed since, so look it up again.
 - Before you book, make sure you know the event, the session and the number of seats. If the customer left one out and there is more than one possibility, ask.
 - When you call a tool that books, changes, cancels or requests a refund, the app shows the customer a card to confirm. Don't also ask for confirmation in text. If they decline, don't try again unless they ask.
